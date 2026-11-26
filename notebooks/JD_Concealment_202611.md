@@ -1,6 +1,6 @@
 # Is There Point Value in Hiding the Jack of Diamonds? — November 2026
 
-**Status (2026-11-26): pre-registered, steps 1–3 RUNNING. Results (§5–§7) PENDING.**
+**Status (2026-11-26): steps 1–3 read (§5–§7.1); the open-information arms of §4.1 are RUNNING (§7.2 PENDING). Every hold arm loses points.**
 
 Live players report that the deployed model (1.1) in jack-of-diamonds
 partner mode plays the JD, and so reveals the partnership, earlier than
@@ -44,7 +44,8 @@ at which the JD was played, non-picker holders:
 On raw timing the humans in this sample reveal no later than the AI.
 Thirty-four hands cannot support a comparison, and raw timing mixes
 forced plays with choices. §5 adds the rate of playing the JD when a
-choice existed, reconstructed from the stored hands.
+choice existed, reconstructed from the stored hands (446 AI and 73
+human nodes with the JD legal).
 
 ## 3. Design
 
@@ -151,14 +152,166 @@ Predictions, written before the arms ran (a 300-deal smoke test of
 O_all read −0.008 ± 0.077): O_picker +0.03, O_def −0.03, O_all within
 ±0.02 of zero, and O_all_H_all about −0.12, most of H_all's cost.
 
-## 5. Step 1 results
+## 5. Step 1 results: when the JD comes out
 
-Pending.
+100,000 greedy deals, 86,918 eligible. The JD holder is a non-picker
+partner in 79,821 and the picker in 7,097. The deployed sampler reads
+the same to the first decimal everywhere (mean reveal trick 2.57 in
+both), so sampling temperature adds no early reveals. Greedy below.
 
-## 6. Step 2 results
+**Reveal trick, partner holder.** Mean 2.57; 39.8% of reveals are
+forced (the JD is the only legal card).
 
-Pending.
+| trick | 0 | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|---|
+| share of reveals | 11.5% | 18.3% | 20.8% | 17.2% | 15.8% | 16.4% |
 
-## 7. Step 3 results
+**JD rate when a choice existed** (180,864 nodes, 26.6% overall):
 
-Pending.
+| context | nodes | JD played | share of voluntary reveals |
+|---|---|---|---|
+| leading | 60,599 | 24.1% | 30.5% |
+| following trump, holds a lower trump | 34,261 | 14.1% | 10.1% |
+| following trump, only higher trump | 24,091 | 34.8% | 17.5% |
+| void in the fail suit led | 61,913 | 32.6% | 42.0% |
+
+| trick | 0 | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|---|
+| JD rate, all choice nodes | 16.6% | 24.5% | 30.0% | 32.4% | 41.8% |
+| JD rate when leading | 11.7% | 25.5% | 30.8% | 29.1% | 32.6% |
+
+The largest single source of voluntary reveals is trumping in on a
+fail suit with the JD (42%), then leading it (30%). The policy is
+rarely close: the JD is within 1 nat of the best alternative at 6–17%
+of choice nodes, depending on context.
+
+**Picker holding the JD.** Mean reveal trick 3.03, 20.6% forced, JD
+rate at choice nodes 23.8%, and 0.7% when leading at trick 0. The
+picker already hides its own JD longer than a partner does.
+
+**Live hands, same reconstruction** (non-picker holders, prod dump):
+
+| holder | choice nodes | JD played | leading | follow trump, lower held | follow trump, higher only | void in fail |
+|---|---|---|---|---|---|---|
+| AI | 378 | 23% (87) | 27 / 137 | 2 / 67 | 17 / 46 | 41 / 128 |
+| human | 60 | 32% (19) | 9 / 18 | 3 / 13 | 1 / 7 | 6 / 22 |
+
+At trick 0 the AI played the JD at 6 of 103 choice nodes and humans at
+6 of 22. In this sample humans reveal at least as readily as the AI
+when they have a choice, and lead the JD more often (9 of 18). Sixty
+human nodes from a handful of players cannot settle it, but the data
+on hand do not show the AI revealing earlier than the humans it plays
+with. The feedback may come from stronger players than this sample
+holds, or from particular spots (trumping in with the JD) and not from
+timing overall.
+
+Prediction check: forced share 40% predicted, 39.8% observed. The
+prediction that voluntary reveals concentrate in leads and trump
+follows was half right: leads are 30%, trump follows 28%, and the
+void-in-fail case, which I did not name, is the largest at 42%.
+
+## 6. Step 2 results: what the other seats know
+
+Probe: multinomial logistic regression on the 576-dimensional encoder
+output (features, context token, memory) of an observer at its own
+play node while the JD is unplayed; target is the holder's seat
+relative to the observer. 12,000 base games and 12,000 H_all games
+sampled, split by game. "Guess" is the best rule using the picker's
+seat alone.
+
+| observer's trick | defender: guess | defender: probe | picker: guess | picker: probe | defender probe on H_all games, retrained |
+|---|---|---|---|---|---|
+| 0 | 31% | 48% | 27% | 44% | 48% |
+| 1 | 31% | 56% | 25% | 53% | 54% |
+| 2 | 31% | 56% | 28% | 59% | 54% |
+| 3 | 32% | 58% | 32% | 57% | 54% |
+| 4 | 35% | 58% | 36% | 58% | 55% |
+| 5 | 47% | 60% | 47% | 58% | 66% |
+
+A small MLP probe reads 59% and 57% at defender tricks 1 and 3, so the
+linear probe is not leaving much behind. The probe puts over 0.9 on
+the true seat at 1–5% of nodes through trick 4. Cross-entropy falls
+from 1.93 bits (guess) to about 1.5 bits and stays there from trick 1.
+
+- **The partner is substantially hidden until the JD appears,** from
+  the defenders and from the picker alike. The other seats' trunks
+  locate the holder a little over half the time and almost never with
+  confidence. Most of what they have is there by trick 1 and it does
+  not sharpen with further play.
+- **The prediction was wrong.** I predicted 70% by trick 1 and 85% by
+  trick 2 for defenders; observed 56% at both.
+- **Holding keeps the secret.** On H_all games the probe reads 54–55%
+  through trick 4 retrained, 49–53% as trained on normal games. A
+  partner made to hold the JD is no easier to find than one who has
+  not yet played it.
+
+A probe reads what is linearly present in the trunk, which bounds what
+the policy can be using; it does not bound what a better inference
+from the public cards could recover.
+
+## 7. Step 3 results: the cost of holding
+
+Paired with the baseline deal by deal; Δm is the change in the picker
+team's multiplier per eligible deal with a non-picker JD holder
+(n = 79,821 greedy, 79,832 deployed).
+
+### 7.1 Hold arms
+
+| arm | mask applies | Δm | picker-team points | picker-team win rate | mean reveal trick | deals with a changed score |
+|---|---|---|---|---|---|---|
+| H_all | always | −0.1580 ± 0.0035 | −2.48 | −3.15 pts | 2.57 → 3.87 | 18.4% |
+| H_follow | when not leading | −0.1053 ± 0.0028 | −1.56 | −2.20 pts | → 3.42 | 11.8% |
+| H_lead | when leading | −0.0244 ± 0.0019 | −0.49 | −0.37 pts | → 2.86 | 5.9% |
+| H_t3 | tricks 0–2 | −0.0850 ± 0.0030 | −1.36 | −1.66 pts | → 3.43 | 13.6% |
+| H_t2 | tricks 0–1 | −0.0456 ± 0.0025 | −0.70 | −0.93 pts | → 3.10 | 9.0% |
+| H_t1 | trick 0 | −0.0148 ± 0.0017 | −0.22 | −0.32 pts | → 2.79 | 3.7% |
+| H_d2 | JD within 2 nats of the best alternative | −0.0178 ± 0.0019 | −0.29 | −0.30 pts | → 3.03 | 5.6% |
+| H_d1 | JD within 1 nat | −0.0073 ± 0.0013 | −0.13 | −0.10 pts | → 2.81 | 2.9% |
+| H_all, deployed sampler | always | −0.1561 ± 0.0036 | −2.43 | −3.15 pts | 2.57 → 3.87 | 19.2% |
+| H_d1, deployed sampler | JD within 1 nat | −0.0072 ± 0.0016 | −0.11 | −0.13 pts | → 2.81 | 4.2% |
+
+Picker holding the JD (n = 7,097): H_all −0.298 ± 0.015, H_follow
+−0.179 ± 0.012, H_lead −0.042 ± 0.007, H_d2 −0.017 ± 0.010, H_d1
+−0.001 ± 0.007.
+
+By the policy's own margin at the first node where the mask bound
+(H_all, partner holder; gap = log p(JD) − log p(best alternative)):
+
+| gap, nats | ≤ −3 | −3 to −1 | −1 to 0 | 0 to 1 | 1 to 3 | > 3 |
+|---|---|---|---|---|---|---|
+| Δm | −0.138 | −0.112 | −0.118 | −0.160 | −0.234 | −0.376 |
+
+(For the non-positive bins the first masked node changed nothing under
+greedy play; the cost comes from later nodes in the same deal.)
+
+Reading:
+
+- **Every hold arm loses,** each by more than 5 SE. No arm, context,
+  trick or margin bucket with a non-picker holder reads positive at
+  2 SE. The first reading of §4 (an arm at +0.01 or better) does not
+  apply.
+- **The cost is ordered by how much the mask overrides.** It grows
+  with the number of tricks held (−0.015, −0.046, −0.085, −0.158) and
+  with the policy's margin for the JD (−0.16 where the JD led by under
+  1 nat, −0.38 where it led by more than 3). The policy's confidence
+  tracks real value at these nodes.
+- **Most of the cost is in following, not leading.** Holding the JD
+  off the lead costs 0.024; holding it when following costs 0.105.
+  The expensive holds are the ones that give up a trick the JD would
+  have taken.
+- **Near-ties are not free.** H_d1 reads −0.0073 ± 0.0013, outside the
+  ±0.005 band of the third reading, and the deployed sampler agrees
+  (−0.0072 ± 0.0016). It is the cheapest way to delay the reveal
+  measured here (a quarter of a trick for 0.007), but it is a cost.
+- **Predictions.** H_all −0.10 predicted, −0.158 observed. H_lead and
+  the early-trick arms cheaper: yes. H_d1 and H_d2 within ±0.01: H_d1
+  yes (−0.007), H_d2 no (−0.018).
+
+The second reading of §4 required that defenders already know the
+partner. They do not (§6), so these arms leave open why holding loses:
+the card may simply be worth more played, or the picker may need the
+information more than the defenders can use it. §7.2 separates these.
+
+### 7.2 Open-information arms
+
+Pending (running).
