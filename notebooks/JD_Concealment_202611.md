@@ -123,6 +123,34 @@ Readings:
   change how the model feels to play against at no measured cost and
   with no retraining.
 
+### 4.1 Added after the probe read (2026-11-26, not pre-registered)
+
+The first probe read contradicted the step 2 prediction: the other
+seats locate the holder only about 56% of the time while the JD is
+unplayed (§6). The JD therefore does carry information, and the hold
+mask cannot say whether its cost comes from withholding that
+information from the picker or from not using the card. Four arms
+separate the two. In each, the named seats' observations show the JD
+holder as the revealed partner from the first play on, with no change
+to anyone's cards or legal moves:
+
+| arm | who is shown the partner | mask |
+|---|---|---|
+| O_all | every seat | none |
+| O_picker | the picker only | none |
+| O_def | the defenders only | none |
+| O_all_H_all | every seat | H_all, read against O_all |
+
+O_picker and O_def measure what the information is worth to each side
+when the other does not have it. O_all_H_all measures the cost of
+holding the card when holding hides nothing. A state with the partner
+known and the JD unplayed never occurs in training, so these reads are
+off-distribution for the network and are indicative only.
+
+Predictions, written before the arms ran (a 300-deal smoke test of
+O_all read −0.008 ± 0.077): O_picker +0.03, O_def −0.03, O_all within
+±0.02 of zero, and O_all_H_all about −0.12, most of H_all's cost.
+
 ## 5. Step 1 results
 
 Pending.
