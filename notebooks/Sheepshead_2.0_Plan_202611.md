@@ -9,19 +9,22 @@ cert rule. The acting-mode twin, dropped on 11-22, was reopened on 11-24 and rea
 on 11-25: policy sampling matched committee acting in one step
 (`Acting_Mode_Twin_202611.md`). On 11-25 the operator decided that 2.0's corpus
 samples the policy at every node, and on 11-26 that distillation uses the search
-labels directly, without the advantage model and Fay–Herriot blend (§5). That
-leaves one decision open: the play-logit-spread cert bar.
+labels directly, without the advantage model and Fay–Herriot blend (§5). The
+play-logit-spread cert bar becomes relative to θ_k (11-26). No decision is open; the
+operator may revisit auto-tuning the tilt temperature before launch.
 
 ## Open before launch
 
-One operator decision is open (item 4). The rest is work:
+No operator decisions remain. What is left is work, plus one item the operator may
+revisit (item 5):
 
 | # | Item | What is needed |
 |---|---|---|
 | 1 | Build | History oracle, bury head, leaster search with terminal routing, shadow critic and offline gate driver (§5 build order). None started |
 | 2 | Pre-launch gates | The four in §5 |
 | 3 | Panel references | Check that 1.0's recorded panel reads pair with reads on today's panels; if not, re-read 1.0's tripwire checkpoints (§5) |
-| 4 | **Spread bar (operator)** | The cert's play-logit-spread bar of 3.6 would fail label-only distillation at iteration 1 for a reason unrelated to the candidate (§5, "Distillation target"). Proposed: make it relative to θ_k |
+| 4 | Spread bar | Build the relative play-logit-spread bar: fail when the candidate is more than 0.3 below θ_k (§5, "Distillation target") |
+| 5 | Tilt temperature (may revisit) | η is fixed at 0.014 for now. The operator may replace it with an auto-tuned η before launch, for example solving η each iteration to hit a target KL p50. Not decided; nothing is built for it |
 
 ## Scope of 2.0
 
@@ -379,7 +382,9 @@ at 1e-3, λ_ret 10, last-epoch candidate, the same cert.
   0.071 against 0.044) and read 0.005 lower on play-only. The ablation matched the step size
   instead: 0.0140 at iteration 1 and 0.0149 at iteration 4. One value is used for both,
   as 1.0 used one; the two differ by 6%. Each iteration's target KL p50 is logged; 1.0's
-  were 0.044 at iteration 1 and 0.018 at iteration 4.
+  were 0.044 at iteration 1 and 0.018 at iteration 4. *May be revisited (operator,
+  11-26):* auto-tuning η per iteration, for example to a target KL p50, instead of a
+  fixed value. If nothing changes before launch, 0.014 stands.
 - **Evidence.** Label-only minus blend, direct duplicate h2h on fresh deals: −0.0009 ±
   0.0016 at iteration 1 (16,000 deals per mode) and −0.0001 ± 0.0007 at iteration 4
   (64,000), each inside the blend's own seed spread. Trick-0 called-suit lead and
@@ -403,15 +408,15 @@ Not covered by the ablation, and so watched in the run:
   5.07 at iteration 4) with no difference in strength or conventions. The spread is
   logged each iteration.
 
-**Open (operator): the spread bar.** The cert fails a candidate whose median play-logit
+**Spread bar: relative to θ_k (operator, 11-26).** The cert fails a candidate whose median play-logit
 spread is under 3.6. That number was the starting spread of an earlier lineage (3.56–3.60)
 and guarded against the collapse seen there (3.56 → 2.12). 1.0's θ₀ itself read 3.22,
 and the label-only iteration-1 students read 3.12–3.28 while gaining +0.015 to +0.022
 play-only. With bars enforced, 2.0's iteration 1 would probably halt on this bar alone.
-Proposed: fail when the candidate's spread is more than 0.3 below θ_k's, read in the same
+Decided: fail when the candidate's spread is more than 0.3 below θ_k's, read in the same
 cert. Every label-only student so far would pass (the lowest is 0.10 under θ₀), and the
-earlier collapse would still fail. The alternative is to report the spread and gate
-nothing on it.
+earlier collapse would still fail. The alternative, reporting the spread and gating
+nothing on it, was not taken.
 
 **Gate tooling (to build).** `stop_after` only accepts `iter{k}.{stage}`, so the offline
 gate needs a pause point after oracle pretraining.
@@ -805,5 +810,7 @@ read at the WRONG nodes (§7.1 there) has not been run.
   guard (§5).
 - **2026-11-26.** Operator decision: 2.0 distills from the search labels alone
   (`--blend search`, η 0.014), per the pooling ablation; the advantage model and
-  Fay–Herriot blend are not used. Open: the play-logit-spread cert bar, which label-only
-  students would fail at iteration 1 (§5).
+  Fay–Herriot blend are not used. The play-logit-spread cert bar becomes relative: fail
+  when more than 0.3 below θ_k, since label-only students would fail the fixed 3.6 at
+  iteration 1 (§5). η stays fixed at 0.014 for now; the operator may revisit auto-tuning
+  it before launch.
