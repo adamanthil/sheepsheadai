@@ -8,17 +8,20 @@ search to terminal rollouts. On 11-22 the operator settled every open decision
 cert rule. The acting-mode twin, dropped on 11-22, was reopened on 11-24 and read
 on 11-25: policy sampling matched committee acting in one step
 (`Acting_Mode_Twin_202611.md`). On 11-25 the operator decided that 2.0's corpus
-samples the policy at every node (§5).
+samples the policy at every node, and on 11-26 that distillation uses the search
+labels directly, without the advantage model and Fay–Herriot blend (§5). That
+leaves one decision open: the play-logit-spread cert bar.
 
 ## Open before launch
 
-No operator decisions remain. What is left is work:
+One operator decision is open (item 4). The rest is work:
 
 | # | Item | What is needed |
 |---|---|---|
 | 1 | Build | History oracle, bury head, leaster search with terminal routing, shadow critic and offline gate driver (§5 build order). None started |
 | 2 | Pre-launch gates | The four in §5 |
 | 3 | Panel references | Check that 1.0's recorded panel reads pair with reads on today's panels; if not, re-read 1.0's tripwire checkpoints (§5) |
+| 4 | **Spread bar (operator)** | The cert's play-logit-spread bar of 3.6 would fail label-only distillation at iteration 1 for a reason unrelated to the candidate (§5, "Distillation target"). Proposed: make it relative to θ_k |
 
 ## Scope of 2.0
 
@@ -33,7 +36,9 @@ the model and the training recipe:
 | 3 | **Separate bury head** | BURY and UNDER share the play pointer, so they stop improving after the league | Their own pointer and bilinear term, trained in the bidding PPO phase | Architecture | Designed; not built | §3 |
 | 4 | **Leaster search** | Leaster play is held to θ_k by retention and never improves in policy iteration | Leasters are searched, with rollouts played to the end of the hand | Training recipe | Designed; not built | §4 |
 
-Everything else about the trunk and program is unchanged: the `perceiver-recall`
+Two recipe simplifications ride along, both decided from ablations on 1.0's corpora
+(§5): the corpus samples the policy at every node, and distillation targets are built
+from the search labels alone. Everything else about the trunk and program is unchanged: the `perceiver-recall`
 encoder and play pointer, and the bootstrap → oracle → league → policy iteration
 phases.
 
@@ -42,7 +47,7 @@ phases.
 | Bootstrap | Seat is visible from episode 1; the bury head learns on its own |
 | Oracle pretraining | Fits the history oracle (and a recurrent control for the gate) |
 | League | History oracle is the GAE baseline; online gate over the first 200k episodes |
-| Policy iteration, corpus and distill | Leasters are searched; retention covers bidding heads only; the corpus samples the policy at every node (no committee acting) |
+| Policy iteration, corpus and distill | Leasters are searched; retention covers bidding heads only; the corpus samples the policy at every node (no committee acting); targets come from the search labels alone (no advantage model) |
 | Policy iteration, bidding PPO | Bury trains alongside pick and partner |
 
 Release version and architecture name are independent, as they are for 1.0, so
@@ -322,7 +327,7 @@ see them, so improving them further is not a goal of this run.
 
 **Build order.** Rename the architecture; card-location table and its tests (D3);
 oracle network (D4–D5); registry and load guard (D6–D7); plumbing (D8); bury head
-(§3); leaster search with terminal routing (§4); corpus acting mode (below); gate
+(§3); leaster search with terminal routing (§4); corpus acting mode and distillation target (below); gate
 tooling and final references (below). Build from `main`.
 
 **Before launch.**
@@ -360,6 +365,53 @@ Not covered by the twin, and so watched in the run:
 - **Trick-0 defender trump lead in JD.** It was seed-sensitive in the twin (3.3% and 6.2%
   for the two committee seeds, 7.2% policy-sampled, θ₀ 5.4%) and did not separate the
   arms. It is read at each iteration's cert along with the trick-0 called-suit lead.
+
+**Distillation target: search labels alone (operator, 11-26).** 1.0 fitted an advantage
+model on θ_k's frozen features, blended it with each node's search label (Fay–Herriot) and
+tilted the policy by the blend. 2.0 tilts by the node's own centered search Q:
+`policy_iteration --blend search`, the arm the pooling ablation ran
+(`Pooling_Ablation_202611.md`). The rest of the recipe is as 1.0's final: tilt
+t ∝ p · exp(clip(Q̃/η, ±8)), uniform CE weights, 6 trunk epochs at 3e-5 and 4 head epochs
+at 1e-3, λ_ret 10, last-epoch candidate, the same cert.
+
+- **η = 0.014**, fixed for every iteration. The blend shrinks noisy labels toward the
+  model, so at 1.0's η of 0.0097 the raw labels give a 60% larger step (target KL p50
+  0.071 against 0.044) and read 0.005 lower on play-only. The ablation matched the step size
+  instead: 0.0140 at iteration 1 and 0.0149 at iteration 4. One value is used for both,
+  as 1.0 used one; the two differ by 6%. Each iteration's target KL p50 is logged; 1.0's
+  were 0.044 at iteration 1 and 0.018 at iteration 4.
+- **Evidence.** Label-only minus blend, direct duplicate h2h on fresh deals: −0.0009 ±
+  0.0016 at iteration 1 (16,000 deals per mode) and −0.0001 ± 0.0007 at iteration 4
+  (64,000), each inside the blend's own seed spread. Trick-0 called-suit lead and
+  defender trump lead tied at both. The acting-mode twin ran label-only throughout.
+- **What goes away.** The advantage-model fit, its cross-fit, the class noise model and
+  the model-variance setting no longer affect the target. `fit` still builds the row
+  table. The code stays, since 1.0's recipe must remain reproducible; the 2.0 config
+  selects `search`.
+- **Build.** `blend` and `eta` are not in `PolicyIterationConfig` today
+  (`run_training_program.py` passes neither). Add both, set `search` and 0.014 for 2.0,
+  and let `target` skip the model when the blend is `search`.
+
+Not covered by the ablation, and so watched in the run:
+
+- **A chain of label-only iterations.** Both ablation steps started from a θ_k that the
+  blend had produced. Compounding is read the same way as for the acting mode above.
+- **Leaster nodes.** They are new in 2.0, and their labels come from terminal rollouts.
+  The existing leaster-hand cert rule covers them.
+- **Head sharpness.** Label-only students were slightly less sharp than blend students
+  at equal step size (play-logit spread 3.28 against 3.69 at iteration 1, 4.64 against
+  5.07 at iteration 4) with no difference in strength or conventions. The spread is
+  logged each iteration.
+
+**Open (operator): the spread bar.** The cert fails a candidate whose median play-logit
+spread is under 3.6. That number was the starting spread of an earlier lineage (3.56–3.60)
+and guarded against the collapse seen there (3.56 → 2.12). 1.0's θ₀ itself read 3.22,
+and the label-only iteration-1 students read 3.12–3.28 while gaining +0.015 to +0.022
+play-only. With bars enforced, 2.0's iteration 1 would probably halt on this bar alone.
+Proposed: fail when the candidate's spread is more than 0.3 below θ_k's, read in the same
+cert. Every label-only student so far would pass (the lowest is 0.10 under θ₀), and the
+earlier collapse would still fail. The alternative is to report the spread and gate
+nothing on it.
 
 **Gate tooling (to build).** `stop_after` only accepts `iter{k}.{stage}`, so the offline
 gate needs a pause point after oracle pretraining.
@@ -751,3 +803,7 @@ read at the WRONG nodes (§7.1 there) has not been run.
 - **2026-11-25.** Operator decision: 2.0's corpus samples the policy at every node
   (`committee_act_frac` 0.0). Per-iteration cert and trick-0 convention reads are the
   guard (§5).
+- **2026-11-26.** Operator decision: 2.0 distills from the search labels alone
+  (`--blend search`, η 0.014), per the pooling ablation; the advantage model and
+  Fay–Herriot blend are not used. Open: the play-logit-spread cert bar, which label-only
+  students would fail at iteration 1 (§5).
