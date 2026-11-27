@@ -557,40 +557,13 @@ def distill_losses(agent, minibatch, forward, flat, dchan, args):
         + agent.value_loss_coeff * value_loss
     )
     if agent.critic.has_aux_heads:
-        win_loss = F.binary_cross_entropy_with_logits(
-            flat.win_logits_flat, flat.win_labels_flat
-        )
-        return_loss = F.smooth_l1_loss(
-            flat.returns_pred_flat / RETURN_SCALE,
-            flat.final_returns_labels_flat / RETURN_SCALE,
-        )
-        secret_loss = F.binary_cross_entropy_with_logits(
-            flat.secret_logits_flat, flat.secret_labels_flat
-        )
-        points_pred = forward.points_pred_bt.view(-1, forward.points_pred_bt.size(-1))[
-            minibatch.is_action_bt.view(-1)
-        ]
-        points_lbl = minibatch.points_bt.view(-1, minibatch.points_bt.size(-1))[
-            minibatch.is_action_bt.view(-1)
-        ]
-        points_loss = F.smooth_l1_loss(
-            points_pred / ppo_module.POINTS_SCALE, points_lbl / ppo_module.POINTS_SCALE
-        )
-        seen_loss = F.binary_cross_entropy_with_logits(
-            flat.seen_trump_mask_logits_flat, flat.seen_trump_mask_labels_flat
-        )
-        unseen_loss = F.binary_cross_entropy_with_logits(
-            flat.unseen_trump_higher_than_hand_logits_flat,
-            flat.unseen_trump_higher_than_hand_labels_flat,
-        )
-        total = total + (
-            agent.win_loss_coeff * win_loss
-            + agent.return_loss_coeff * return_loss
-            + agent.secret_loss_coeff * secret_loss
-            + agent.points_loss_coeff * points_loss
-            + agent.seen_trump_mask_loss_coeff * seen_loss
-            + agent.unseen_trump_higher_than_hand_loss_coeff * unseen_loss
-        )
+        aux = agent.aux_head_losses(flat, forward.points_pred_bt, minibatch)
+        coeffs = agent.aux_loss_coeffs()
+        heads = list(coeffs)
+        aux_total = coeffs[heads[0]] * aux[heads[0]]
+        for head in heads[1:]:
+            aux_total = aux_total + coeffs[head] * aux[head]
+        total = total + aux_total
     return total, stats
 
 

@@ -155,18 +155,30 @@ class _UpdateEpochAccumulator:
         self.pick_adv_count = 0
         self.pass_adv_sum = 0.0
         self.pass_adv_count = 0
-        self.win_loss_sum = 0.0
-        self.win_loss_count = 0
-        self.return_loss_sum = 0.0
-        self.return_loss_count = 0
-        self.seen_trump_mask_loss_sum = 0.0
-        self.seen_trump_mask_loss_count = 0
-        self.unseen_trump_higher_than_hand_loss_sum = 0.0
-        self.unseen_trump_higher_than_hand_loss_count = 0
-        self.points_loss_sum = 0.0
-        self.points_loss_count = 0
-        self.secret_loss_sum = 0.0
-        self.secret_loss_count = 0
+        # Unweighted aux-head losses, summed per minibatch (AUX_HEADS).
+        self.aux_loss_sums = dict.fromkeys(AUX_HEADS, 0.0)
+        self.aux_loss_count = 0
+
+
+class HeadIndices(NamedTuple):
+    """The action indices of each head group, as tensors on the training
+    device."""
+
+    pick: torch.Tensor
+    partner: torch.Tensor
+    bury: torch.Tensor
+    play: torch.Tensor
+
+
+# The six aux heads, in the order their losses enter the total.
+AUX_HEADS = (
+    "win",
+    "return",
+    "secret_partner",
+    "points",
+    "seen_trump_mask",
+    "unseen_trump_higher_than_hand",
+)
 
 
 class PrivilegedCritic(NamedTuple):
@@ -1831,6 +1843,118 @@ class PPOAgent:
             value_target_stats=value_target_stats,
         )
 
+    def aux_loss_coeffs(self) -> dict[str, float]:
+        """Each aux head's loss coefficient, in ``AUX_HEADS`` order."""
+        return {
+            "win": self.win_loss_coeff,
+            "return": self.return_loss_coeff,
+            "secret_partner": self.secret_loss_coeff,
+            "points": self.points_loss_coeff,
+            "seen_trump_mask": self.seen_trump_mask_loss_coeff,
+            "unseen_trump_higher_than_hand": (
+                self.unseen_trump_higher_than_hand_loss_coeff
+            ),
+        }
+
+    def aux_head_losses(self, flat, points_pred_bt, minibatch) -> dict:
+        """The six aux heads' unweighted losses on a minibatch's action
+        rows, by ``AUX_HEADS`` name: win and secret-partner (BCE), final
+        return and per-seat known points (smooth L1 on scaled values), the
+        seen-trump mask and unseen-trump-higher (BCE). All zero for a critic
+        built without aux heads, whose placeholder logits carry no
+        gradient."""
+        if not self.critic.has_aux_heads:
+            zero = torch.zeros((), device=device)
+            return dict.fromkeys(AUX_HEADS, zero)
+        is_action = minibatch.is_action_bt.view(-1)
+        # Per-seat totals, 0-120, (N, 5).
+        points_pred_flat = points_pred_bt.view(-1, points_pred_bt.size(-1))[is_action]
+        points_labels_flat = minibatch.points_bt.view(-1, minibatch.points_bt.size(-1))[
+            is_action
+        ]
+        return {
+            "win": F.binary_cross_entropy_with_logits(
+                flat.win_logits_flat, flat.win_labels_flat
+            ),
+            "return": F.smooth_l1_loss(
+                flat.returns_pred_flat / RETURN_SCALE,
+                flat.final_returns_labels_flat / RETURN_SCALE,
+            ),
+            "secret_partner": F.binary_cross_entropy_with_logits(
+                flat.secret_logits_flat, flat.secret_labels_flat
+            ),
+            "points": F.smooth_l1_loss(
+                points_pred_flat / POINTS_SCALE, points_labels_flat / POINTS_SCALE
+            ),
+            "seen_trump_mask": F.binary_cross_entropy_with_logits(
+                flat.seen_trump_mask_logits_flat, flat.seen_trump_mask_labels_flat
+            ),
+            "unseen_trump_higher_than_hand": F.binary_cross_entropy_with_logits(
+                flat.unseen_trump_higher_than_hand_logits_flat,
+                flat.unseen_trump_higher_than_hand_labels_flat,
+            ),
+        }
+
+    def _record_pick_pass_advantages(self, flat, acc) -> None:
+        """Sum the advantages of PICK rows and of PASS rows into ``acc``."""
+        with torch.no_grad():
+            pick_mask_specific = flat.actions_flat == self.pick_action_index
+            if pick_mask_specific.any():
+                acc.pick_adv_sum += (
+                    flat.advantages_flat[pick_mask_specific].sum().item()
+                )
+                acc.pick_adv_count += int(pick_mask_specific.sum().item())
+            pass_mask_specific = flat.actions_flat == self.pass_action_index
+            if pass_mask_specific.any():
+                acc.pass_adv_sum += (
+                    flat.advantages_flat[pass_mask_specific].sum().item()
+                )
+                acc.pass_adv_count += int(pass_mask_specific.sum().item())
+
+    def _record_normalized_entropy(self, minibatch, flat, heads, acc) -> None:
+        """Normalized-entropy telemetry: per-node policy entropy over the
+        LEGAL action set, divided by its maximum ln(n_legal), grouped by the
+        acting head, with the count of nodes above ``SOFTBAND_HNORM``.
+
+        Called on the FIRST epoch only (theta_old, the behavior policy), so
+        the reading matches what an offline probe of the last checkpoint
+        measures and can seed a target-entropy controller "bumplessly"
+        (initialize the setpoint at the measured operating point; Astrom &
+        Wittenmark, Adaptive Control, 2nd ed. 1995). Controlling measured
+        entropy against a target rather than hand-scheduling the coefficient
+        follows SAC's automatic temperature adjustment (Haarnoja et al.,
+        arXiv:1812.05905; discrete form Christodoulou, arXiv:1910.07207,
+        where targets are naturally a fraction of max entropy). Forced moves
+        (n_legal == 1) are excluded: their H/H_max is 0/0."""
+        with torch.no_grad():
+            masks_flat = minibatch.masks_bt.view(-1, minibatch.masks_bt.size(-1))[
+                minibatch.is_action_bt.view(-1)
+            ]
+            n_legal = masks_flat.sum(dim=1).float()
+            p = F.softmax(flat.logits_flat, dim=-1) * masks_flat.float()
+            h = -(p * torch.log(p.clamp(min=1e-12))).sum(dim=1)
+            eligible = n_legal >= 2
+            h_norm = torch.zeros_like(h)
+            h_norm[eligible] = h[eligible] / torch.log(n_legal[eligible])
+            is_pick_row = torch.isin(flat.actions_flat, heads.pick)
+            is_partner_row = torch.isin(flat.actions_flat, heads.partner)
+            is_bury_row = torch.isin(flat.actions_flat, heads.bury)
+            head_rows = {
+                "pick": is_pick_row,
+                "partner": is_partner_row,
+                "bury": is_bury_row,
+                "play": ~(is_pick_row | is_partner_row | is_bury_row),
+            }
+            for head, rows in head_rows.items():
+                sel = rows & eligible
+                n = int(sel.sum().item())
+                if n:
+                    acc.ent_norm_sums[head] += float(h_norm[sel].sum().item())
+                    acc.ent_norm_rows[head] += n
+                    acc.ent_soft_rows[head] += int(
+                        (h_norm[sel] > SOFTBAND_HNORM).sum().item()
+                    )
+
     def _update_minibatch(
         self,
         batch,
@@ -1839,10 +1963,7 @@ class PPOAgent:
         flat,
         points_pred_bt,
         oracle_active,
-        pick_idx_tensor_static,
-        partner_idx_tensor_static,
-        bury_idx_tensor_static,
-        play_idx_tensor_static,
+        heads: HeadIndices,
         acc,
         defer_step=False,
         loss_scale=1.0,
@@ -1860,20 +1981,7 @@ class PPOAgent:
         ``batch_size``. ``loss_scale`` (rows in this minibatch / rows in
         the buffer) converts the sum of per-minibatch mean losses into
         the full-buffer mean."""
-        # Record PICK/PASS advantages across minibatches
-        with torch.no_grad():
-            pick_mask_specific = flat.actions_flat == self.pick_action_index
-            if pick_mask_specific.any():
-                acc.pick_adv_sum += (
-                    flat.advantages_flat[pick_mask_specific].sum().item()
-                )
-                acc.pick_adv_count += int(pick_mask_specific.sum().item())
-            pass_mask_specific = flat.actions_flat == self.pass_action_index
-            if pass_mask_specific.any():
-                acc.pass_adv_sum += (
-                    flat.advantages_flat[pass_mask_specific].sum().item()
-                )
-                acc.pass_adv_count += int(pass_mask_specific.sum().item())
+        self._record_pick_pass_advantages(flat, acc)
 
         # Losses and metrics
         (
@@ -1889,10 +1997,7 @@ class PPOAgent:
             flat.values_flat,
             flat.returns_flat,
             flat.advantages_flat,
-            pick_idx_tensor_static,
-            partner_idx_tensor_static,
-            bury_idx_tensor_static,
-            play_idx_tensor_static,
+            *heads,
         )
         acc.last_approx_kl = float(approx_kl_t.item())
 
@@ -1906,115 +2011,14 @@ class PPOAgent:
         acc.ent_play_sum += play_entropy.detach().item()
         acc.ent_batches += 1
 
-        # Normalized-entropy telemetry (adaptive-entropy Phase 1): per-node
-        # policy entropy over the LEGAL action set, normalized by its maximum
-        # ln(n_legal), grouped by the acting head. Measured only on the FIRST
-        # epoch (theta_old — the behavior policy), so the reading matches what
-        # an offline probe of the last checkpoint measures and can seed a
-        # target-entropy controller "bumplessly" (initialize the setpoint at
-        # the measured operating point; Astrom & Wittenmark, Adaptive Control,
-        # 2nd ed. 1995). Controlling measured entropy against a target rather
-        # than hand-scheduling the coefficient follows SAC's automatic
-        # temperature adjustment (Haarnoja et al., arXiv:1812.05905; discrete
-        # form Christodoulou, arXiv:1910.07207, where targets are naturally
-        # expressed as a fraction of max entropy). Forced moves
-        # (n_legal == 1) are excluded: their H/H_max is 0/0.
         if measure_norm_entropy:
-            with torch.no_grad():
-                masks_flat = minibatch.masks_bt.view(-1, minibatch.masks_bt.size(-1))[
-                    minibatch.is_action_bt.view(-1)
-                ]
-                n_legal = masks_flat.sum(dim=1).float()
-                p = F.softmax(flat.logits_flat, dim=-1) * masks_flat.float()
-                h = -(p * torch.log(p.clamp(min=1e-12))).sum(dim=1)
-                eligible = n_legal >= 2
-                h_norm = torch.zeros_like(h)
-                h_norm[eligible] = h[eligible] / torch.log(n_legal[eligible])
-                is_pick_row = torch.isin(flat.actions_flat, pick_idx_tensor_static)
-                is_partner_row = torch.isin(
-                    flat.actions_flat, partner_idx_tensor_static
-                )
-                is_bury_row = torch.isin(flat.actions_flat, bury_idx_tensor_static)
-                head_rows = {
-                    "pick": is_pick_row,
-                    "partner": is_partner_row,
-                    "bury": is_bury_row,
-                    "play": ~(is_pick_row | is_partner_row | is_bury_row),
-                }
-                for head, rows in head_rows.items():
-                    sel = rows & eligible
-                    n = int(sel.sum().item())
-                    if n:
-                        acc.ent_norm_sums[head] += float(h_norm[sel].sum().item())
-                        acc.ent_norm_rows[head] += n
-                        acc.ent_soft_rows[head] += int(
-                            (h_norm[sel] > SOFTBAND_HNORM).sum().item()
-                        )
+            self._record_normalized_entropy(minibatch, flat, heads, acc)
 
-        # Auxiliary losses (skipped entirely for critics built without
-        # aux heads: the placeholder logits carry no gradients, so the
-        # losses would be meaningless constants anyway).
-        if self.critic.has_aux_heads:
-            win_loss = F.binary_cross_entropy_with_logits(
-                flat.win_logits_flat, flat.win_labels_flat
-            )
-            return_loss = F.smooth_l1_loss(
-                flat.returns_pred_flat / RETURN_SCALE,
-                flat.final_returns_labels_flat / RETURN_SCALE,
-            )
-            secret_loss = F.binary_cross_entropy_with_logits(
-                flat.secret_logits_flat, flat.secret_labels_flat
-            )
-            # Per-player points auxiliary loss (regression on per-seat totals, 0–120)
-            # points_pred_flat and labels are (N, 5); smooth L1 stabilizes training.
-            points_pred_flat = points_pred_bt.view(-1, points_pred_bt.size(-1))[
-                minibatch.is_action_bt.view(-1)
-            ]
-            points_labels_flat = minibatch.points_bt.view(
-                -1, minibatch.points_bt.size(-1)
-            )[minibatch.is_action_bt.view(-1)]
-            points_loss = F.smooth_l1_loss(
-                points_pred_flat / POINTS_SCALE,
-                points_labels_flat / POINTS_SCALE,
-            )
+        aux = self.aux_head_losses(flat, points_pred_bt, minibatch)
+        for head in AUX_HEADS:
+            acc.aux_loss_sums[head] += aux[head].detach().item()
+        acc.aux_loss_count += 1
 
-            seen_trump_mask_loss = F.binary_cross_entropy_with_logits(
-                flat.seen_trump_mask_logits_flat,
-                flat.seen_trump_mask_labels_flat,
-            )
-            unseen_trump_higher_than_hand_loss = F.binary_cross_entropy_with_logits(
-                flat.unseen_trump_higher_than_hand_logits_flat,
-                flat.unseen_trump_higher_than_hand_labels_flat,
-            )
-        else:
-            aux_zero = torch.zeros((), device=device)
-            win_loss = aux_zero
-            return_loss = aux_zero
-            secret_loss = aux_zero
-            points_loss = aux_zero
-            seen_trump_mask_loss = aux_zero
-            unseen_trump_higher_than_hand_loss = aux_zero
-        acc.win_loss_sum += win_loss.detach().item()
-        acc.win_loss_count += 1
-        acc.return_loss_sum += return_loss.detach().item()
-        acc.return_loss_count += 1
-        acc.secret_loss_sum += secret_loss.detach().item()
-        acc.secret_loss_count += 1
-        acc.points_loss_sum += points_loss.detach().item()
-        acc.points_loss_count += 1
-        acc.seen_trump_mask_loss_sum += seen_trump_mask_loss.detach().item()
-        acc.seen_trump_mask_loss_count += 1
-        acc.unseen_trump_higher_than_hand_loss_sum += (
-            unseen_trump_higher_than_hand_loss.detach().item()
-        )
-        acc.unseen_trump_higher_than_hand_loss_count += 1
-
-        # Oracle value loss: with-grad forward of the privileged
-        # critic on the same minibatch, clipped-MSE against its own
-        # lambda-returns (same form as the limited critic's loss).
-        # Its graph is disjoint from encoder/actor/critic, so sharing
-        # total_loss.backward() cannot leak privileged gradients into
-        # the policy trunk.
         # Privileged critics: each one's graph is disjoint from the policy
         # stack and from the other's, and each takes its own backward, so
         # privileged gradients cannot reach the policy trunk and a shadow
@@ -2037,17 +2041,9 @@ class PPOAgent:
 
         # Backward + step per minibatch
         t_bwd = time.time()
-        total_loss = (
-            actor_loss
-            + self.value_loss_coeff * critic_loss
-            + self.win_loss_coeff * win_loss
-            + self.return_loss_coeff * return_loss
-            + self.secret_loss_coeff * secret_loss
-            + self.points_loss_coeff * points_loss
-            + self.seen_trump_mask_loss_coeff * seen_trump_mask_loss
-            + self.unseen_trump_higher_than_hand_loss_coeff
-            * unseen_trump_higher_than_hand_loss
-        )
+        total_loss = actor_loss + self.value_loss_coeff * critic_loss
+        for head, coeff in self.aux_loss_coeffs().items():
+            total_loss = total_loss + coeff * aux[head]
         if defer_step:
             (total_loss * loss_scale).backward()
             for _, loss in privileged_losses:
@@ -2099,13 +2095,12 @@ class PPOAgent:
         states, masks_t, kinds = self._prepare_training_views()
         segments = self._segments_from_events(kinds)
 
-        # Precompute static index tensors once
-        pick_idx_tensor_static = torch.tensor(self.action_groups["pick"], device=device)
-        partner_idx_tensor_static = torch.tensor(
-            self.action_groups["partner"], device=device
+        heads = HeadIndices(
+            *(
+                torch.tensor(self.action_groups[name], device=device)
+                for name in HeadIndices._fields
+            )
         )
-        bury_idx_tensor_static = torch.tensor(self.action_groups["bury"], device=device)
-        play_idx_tensor_static = torch.tensor(self.action_groups["play"], device=device)
 
         t_build_end = time.time()
 
@@ -2153,10 +2148,7 @@ class PPOAgent:
                     flat,
                     forward.points_pred_bt,
                     oracle_active,
-                    pick_idx_tensor_static,
-                    partner_idx_tensor_static,
-                    bury_idx_tensor_static,
-                    play_idx_tensor_static,
+                    heads,
                     acc,
                     defer_step=grad_accum,
                     loss_scale=(mb_rows / max(total_rows, 1)) if grad_accum else 1.0,
@@ -2240,6 +2232,11 @@ class PPOAgent:
                 acc.oracle_loss_sum / max(acc.oracle_loss_count, 1)
             )
 
+        aux_means = {
+            head: acc.aux_loss_sums[head] / max(acc.aux_loss_count, 1)
+            for head in AUX_HEADS
+        }
+
         # Clear storage
         self.reset_storage()
 
@@ -2310,41 +2307,14 @@ class PPOAgent:
             },
             # Unweighted per-minibatch means of the aux losses: comparable
             # across coefficient settings (the trainer logs these).
-            "aux_losses_raw": {
-                "win": acc.win_loss_sum / max(acc.win_loss_count, 1),
-                "return": acc.return_loss_sum / max(acc.return_loss_count, 1),
-                "points": acc.points_loss_sum / max(acc.points_loss_count, 1),
-                "secret_partner": acc.secret_loss_sum / max(acc.secret_loss_count, 1),
-                "seen_trump_mask": (
-                    acc.seen_trump_mask_loss_sum
-                    / max(acc.seen_trump_mask_loss_count, 1)
-                ),
-                "unseen_trump_higher_than_hand": (
-                    acc.unseen_trump_higher_than_hand_loss_sum
-                    / max(acc.unseen_trump_higher_than_hand_loss_count, 1)
-                ),
-            },
+            "aux_losses_raw": dict(aux_means),
             "critic_losses": {
                 "value": self.value_loss_coeff
                 * (acc.value_loss_sum / max(acc.value_loss_count, 1)),
-                "win": self.win_loss_coeff
-                * (acc.win_loss_sum / max(acc.win_loss_count, 1)),
-                "return": self.return_loss_coeff
-                * (acc.return_loss_sum / max(acc.return_loss_count, 1)),
-                "points": self.points_loss_coeff
-                * (acc.points_loss_sum / max(acc.points_loss_count, 1)),
-                "secret_partner": self.secret_loss_coeff
-                * (acc.secret_loss_sum / max(acc.secret_loss_count, 1)),
-                "seen_trump_mask": self.seen_trump_mask_loss_coeff
-                * (
-                    acc.seen_trump_mask_loss_sum
-                    / max(acc.seen_trump_mask_loss_count, 1)
-                ),
-                "unseen_trump_higher_than_hand": self.unseen_trump_higher_than_hand_loss_coeff
-                * (
-                    acc.unseen_trump_higher_than_hand_loss_sum
-                    / max(acc.unseen_trump_higher_than_hand_loss_count, 1)
-                ),
+                **{
+                    head: coeff * aux_means[head]
+                    for head, coeff in self.aux_loss_coeffs().items()
+                },
             },
         }
 
