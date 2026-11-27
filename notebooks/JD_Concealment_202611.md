@@ -1,6 +1,6 @@
 # Is There Point Value in Hiding the Jack of Diamonds? — November 2026
 
-**Status (2026-11-26): steps 1–3 read (§5–§7.1); the open-information arms of §4.1 are RUNNING (§7.2 PENDING). Every hold arm loses points.**
+**Status (2026-11-26): COMPLETE (steps 1–3 and the open-information arms). The hidden partner is worth about 0.06 a deal to the picker team, but every way of holding the JD longer loses points; conclusion in §8.**
 
 Live players report that the deployed model (1.1) in jack-of-diamonds
 partner mode plays the JD, and so reveals the partnership, earlier than
@@ -314,4 +314,99 @@ information more than the defenders can use it. §7.2 separates these.
 
 ### 7.2 Open-information arms
 
-Pending (running).
+The named seats see the JD holder as the revealed partner from the
+first card; nobody's cards or legal moves change. Non-picker holder,
+n = 79,821, paired with the greedy baseline (m = 0.739 there).
+
+| arm | who is told | Δm | picker-team points | picker-team win rate |
+|---|---|---|---|---|
+| O_picker | the picker | +0.0400 ± 0.0024 | +0.64 | +0.67 pts |
+| O_def | the defenders | −0.0846 ± 0.0038 | −1.42 | −1.93 pts |
+| O_all | everyone | −0.0566 ± 0.0042 | −0.97 | −1.38 pts |
+| O_all_H_all, against O_all | everyone, holder made to hold | −0.1644 ± 0.0034 | −2.52 | −3.46 pts |
+
+Picker holding the JD (n = 7,097): defenders told −0.131 ± 0.015,
+everyone told −0.098 ± 0.017.
+
+By the trick at which the baseline deal revealed the JD (the
+information arrives that many tricks early):
+
+| baseline reveal trick | 0 | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|---|
+| O_def Δm | −0.018 | −0.079 | −0.124 | −0.081 | −0.083 | −0.094 |
+| O_picker Δm | +0.004 | +0.024 | +0.032 | +0.056 | +0.067 | +0.051 |
+
+(SE 0.006–0.011 for O_def, 0.002–0.007 for O_picker. Deals that reveal
+at different tricks are different deals, so the row is not a clean
+dose-response.)
+
+Reading:
+
+- **The secret is worth points, and worth more to the defenders.**
+  Telling the defenders costs the picker team 0.085 a deal; telling
+  the picker gains it 0.040; telling everyone nets −0.057. The current
+  defenders do use the information when they have it, which answers
+  much of quantity 2 of §1 without training. The policy's reveal is a
+  net transfer to the defenders in information terms.
+- **Holding still loses, and for the card, not the information.** With
+  everyone already told, holding the JD costs 0.164. In the normal
+  game, where holding also hides the partner for 1.3 more tricks, it
+  costs 0.158. The paired difference, +0.006 ± 0.004, is all the
+  information those extra tricks bought.
+- **The information value is early.** Defenders gain about 0.08–0.12
+  from knowing before trick 1 or 2 and nothing further from knowing
+  through tricks 3–5. A reveal is expensive at tricks 0–1 and close to
+  free in information terms after trick 2. The policy already plays
+  the JD at 17% of trick-0 choice nodes against 42% at trick 4, and
+  holding it through trick 0 where it wanted to play still cost 0.015
+  (H_t1).
+- **Off-distribution caveat.** A known partner with the JD unplayed
+  never occurs in training. Seats handed that state may misplay it,
+  which would understate what the information is worth to them; the
+  signs and the O_all_H_all comparison do not depend on it. Told the
+  partner, the picker-holder's own play also shifts (mean reveal 3.03
+  to 2.47), so the picker-holder rows mix two effects.
+- **Predictions (§4.1).** O_picker +0.03 predicted, +0.040 observed.
+  O_def −0.03 predicted, −0.085 observed. O_all within ±0.02
+  predicted, −0.057 observed: wrong, I underrated the defenders' use
+  of the information. O_all_H_all −0.12 predicted, −0.164 observed.
+
+## 8. Conclusion
+
+1. **Hidden partner identity has measurable point value:** about 0.06
+   a deal net to the picker team, 0.085 gross, if the defenders never
+   learned it early. The premise behind the player feedback is sound.
+2. **Holding the JD longer does not collect that value.** Every
+   constrained arm loses, from 0.007 (holding only where the policy is
+   nearly indifferent) to 0.158 (always), with the cost ordered by the
+   policy's own margin. The card played is worth roughly ten times
+   what the extra concealment buys, and the concealment that matters
+   (tricks 0–1) is where the policy already holds most.
+3. **No sign of a nearby better optimum.** A local optimum that
+   reveals too early would show holds near the policy's ties reading
+   zero or positive. They read −0.007 ± 0.001. This does not exclude a
+   distant convention in which the picker and partner both play
+   differently; the masks change only the holder.
+4. **The live sample does not show the AI revealing earlier than
+   humans** (§5), at 60 human choice nodes.
+
+Limits: one model (1.1), self-play opponents, greedy and deployed
+samplers only. Human defenders may use an early reveal more or less
+than the model's defenders do. The masks hold the JD without the rest
+of the hand's play adapting to a plan of holding.
+
+**Steps 4 and 5.** Step 4 (training defenders to exploit the reveal)
+is largely answered by O_def: the current defenders already take
+0.085 when told. Step 5 (a population seeded with concealing partners)
+has little to find on these numbers: the whole information prize is
+0.06, most of it sits in the first two tricks, and each trick of
+holding costs 0.015–0.05. Recommendation: do not run either, and do
+not change the 2.0 plan. 2.0's search labels re-examine these nodes
+every iteration; the reveal-trick distribution and the JD rate at
+trick-0 choice nodes are cheap to add to the per-iteration probes if
+drift there is worth watching.
+
+If the feel of the reveal matters apart from points, the cheapest
+measured lever is a deployment-side rule that holds the JD where the
+policy has it within 1 nat of its next choice: a quarter-trick later
+reveal for 0.007 a deal on hands with a JD partner.
