@@ -135,6 +135,8 @@ class Program:
         os.makedirs(self.program_dir, exist_ok=True)
         self.state = self._load_state()
         self._lock_fd: int | None = None
+        # Read before anything saves the new config over the old one.
+        self._config_changes_at_launch = self.config_changes()
 
     # ------------------------------------------------------------------ #
     # State / logging / subprocesses
@@ -252,12 +254,38 @@ class Program:
             "phase_times": {},
         }
 
+    def _config_path(self) -> str:
+        return os.path.join(self.program_dir, "config.json")
+
+    def config_changes(self) -> list[str]:
+        """How the configuration being launched differs from the one this
+        run last saved, one "path: old -> new" per changed field. A
+        relaunch rebuilds the config from the code's defaults, so a default
+        edited between launches changes the run without anyone asking."""
+        if not os.path.exists(self._config_path()):
+            return []
+        with open(self._config_path()) as f:
+            before = json.load(f)
+        after = json.loads(self.cfg.to_json())
+
+        def walk(a, b, where):
+            if isinstance(a, dict) and isinstance(b, dict):
+                for key in sorted(a.keys() | b.keys()):
+                    yield from walk(
+                        a.get(key, "<absent>"), b.get(key, "<absent>"), f"{where}{key}."
+                    )
+            elif a != b:
+                yield f"{where.rstrip('.')}: {a!r} -> {b!r}"
+
+        # stop_after and smoke are per-launch switches, not the recipe.
+        return [c for c in walk(before, after, "") if not c.startswith("stop_after:")]
+
     def _save_state(self) -> None:
         tmp = self._state_path() + ".tmp"
         with open(tmp, "w") as f:
             json.dump(self.state, f, indent=2)
         os.replace(tmp, self._state_path())
-        with open(os.path.join(self.program_dir, "config.json"), "w") as f:
+        with open(self._config_path(), "w") as f:
             f.write(self.cfg.to_json())
 
     def _event(
@@ -1961,6 +1989,10 @@ class Program:
             f"arch {cfg.arch}, seed {cfg.seed}, workers {cfg.num_workers}, "
             f"start_phase {cfg.start_phase}" + (", SMOKE" if cfg.smoke else ""),
         )
+        for change in self._config_changes_at_launch:
+            self._event(
+                f"config changed since the last launch: {change}", decision=True
+            )
         if self.state["status"] == "needs_review":
             self._event("resuming a needs_review run (operator override implied)")
             self.state["status"] = "running"
@@ -2103,7 +2135,10 @@ def _validate_stop_after(value: str | None) -> str | None:
 
 def build_config(args) -> ProgramConfig:
     if args.config:
-        cfg = ProgramConfig.load(args.config)
+        try:
+            cfg = ProgramConfig.load(args.config)
+        except ValueError as err:
+            raise SystemExit(f"{args.config}: {err}") from None
         if args.run_name:
             cfg.run_name = args.run_name
     elif args.smoke:

@@ -23,6 +23,13 @@ from dataclasses import MISSING, asdict, dataclass, field, fields, is_dataclass
 from sheepshead.eval.panels import panel_files
 from sheepshead.training.stop_rules import AuxReadinessConfig
 
+# The recipe this tree runs. A config file must name it: the fields of a
+# file written for another recipe do not mean here what they meant there
+# (1.0's file would otherwise be filled in with 2.0's defaults), and the
+# code that ran the other recipe is at its tag.
+RECIPE = "2.0"
+RECIPE_TAGS = {"1.0": "pipeline-1.0"}
+
 
 @dataclass
 class BootstrapConfig:
@@ -271,6 +278,7 @@ class GateConfig:
 
 @dataclass
 class ProgramConfig:
+    recipe: str = RECIPE
     run_name: str = "202611_recall_v2"
     arch: str = "perceiver-recall-v2"
     seed: int = 42
@@ -305,7 +313,19 @@ class ProgramConfig:
 
     @classmethod
     def from_dict(cls, d: dict) -> "ProgramConfig":
-        return _from_dict(cls, d)
+        """A config from its JSON dict. The dict must name this tree's
+        recipe and may name only fields that exist; fields it leaves out
+        take their defaults."""
+        recipe = d.get("recipe", "1.0")
+        if recipe != RECIPE:
+            tag = RECIPE_TAGS.get(recipe)
+            raise ValueError(
+                f"this config is for recipe {recipe!r}"
+                + ("" if "recipe" in d else " (it names none, so it predates 2.0)")
+                + f"; this tree runs {RECIPE!r}"
+                + (f". Check out the tag {tag} to run it" if tag else "")
+            )
+        return _from_dict(cls, d, "")
 
     @classmethod
     def load(cls, path: str) -> "ProgramConfig":
@@ -409,9 +429,17 @@ class ProgramConfig:
         return cfg
 
 
-def _from_dict(cls, d: dict):
+def _from_dict(cls, d: dict, where: str):
     """Rebuild a config tree from its JSON dict (nested dataclasses are
-    recognized by their default factories)."""
+    recognized by their default factories). A key that is no field is an
+    error: it is a typo, or a knob this recipe no longer has, and either
+    way the run would not be the one the file describes."""
+    known = {f.name for f in fields(cls)}
+    unknown = sorted(set(d) - known)
+    if unknown:
+        raise ValueError(
+            f"unknown config field(s) {', '.join(where + k for k in unknown)}"
+        )
     kwargs = {}
     for f in fields(cls):
         if f.name not in d:
@@ -419,7 +447,7 @@ def _from_dict(cls, d: dict):
         v = d[f.name]
         default = f.default_factory() if f.default_factory is not MISSING else None
         if isinstance(v, dict) and default is not None and is_dataclass(default):
-            kwargs[f.name] = _from_dict(type(default), v)
+            kwargs[f.name] = _from_dict(type(default), v, f"{where}{f.name}.")
         else:
             kwargs[f.name] = v
     return cls(**kwargs)

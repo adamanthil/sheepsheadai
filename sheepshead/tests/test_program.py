@@ -788,3 +788,46 @@ def test_the_final_phase_reads_the_release_under_the_reference_sampling(
     rec2: dict = {}
     p._sampled_release_read(rec2, "release.pt", final_dir)
     assert rec2 == {}
+
+
+def test_a_config_file_must_be_for_this_recipe(tmp_path):
+    good = json.loads(ProgramConfig(run_name="x").to_json())
+    assert good["recipe"] == "2.0"
+    # Fields left out take their defaults.
+    partial = ProgramConfig.from_dict({"recipe": "2.0", "league": {"h2h_deals": 7}})
+    assert partial.league.h2h_deals == 7 and partial.oracle.shadow_until == 200_000
+    # 1.0's saved config names no recipe: it must not be filled in with
+    # this recipe's defaults.
+    with pytest.raises(ValueError, match="pipeline-1.0"):
+        ProgramConfig.from_dict(
+            {"run_name": "202609_recall_rc", "arch": "perceiver-recall"}
+        )
+    with pytest.raises(ValueError, match="recipe '3.0'"):
+        ProgramConfig.from_dict({**good, "recipe": "3.0"})
+    # A knob this recipe dropped, or a typo, at any depth.
+    with pytest.raises(ValueError, match="policy_iteration.committee_act_frac"):
+        ProgramConfig.from_dict(
+            {"recipe": "2.0", "policy_iteration": {"committee_act_frac": 1.0}}
+        )
+    with pytest.raises(ValueError, match="unknown config field.*leauge"):
+        ProgramConfig.from_dict({"recipe": "2.0", "leauge": {}})
+    path = tmp_path / "old.json"
+    path.write_text(json.dumps({"run_name": "old"}))
+    with pytest.raises(SystemExit, match="pipeline-1.0"):
+        rtp.build_config(rtp.parse_args(["--config", str(path)]))
+
+
+def test_a_relaunch_reports_what_changed_in_the_config(tmp_path, monkeypatch):
+    p = _program(tmp_path, monkeypatch)
+    assert p.config_changes() == []  # nothing saved yet
+    p._event("first launch")
+    cfg = ProgramConfig(run_name="t", stop_after="oracle")
+    cfg.policy_iteration.eta = 0.02
+    cfg.gates.handoff_composite_min = 0.075
+    again = Program(cfg)
+    assert again.config_changes() == [
+        "gates.handoff_composite_min: 0.094 -> 0.075",
+        "policy_iteration.eta: 0.014 -> 0.02",
+    ]
+    again._event("second launch")  # saves the new config
+    assert Program(cfg).config_changes() == []  # saved now
