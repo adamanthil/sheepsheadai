@@ -218,6 +218,23 @@ class FinalConfig:
     # The release bar (operator, 2026-11-22): the reference the strength
     # read is taken against, clean when the edge is above -2 SE.
     release_reference: str = "v1_1"
+    # The release reference's deployed sampling (models/manifest.json: the
+    # per-head temperatures and the logit band 1.1 plays under). The final
+    # phase reads the release UNDER THESE SAME SETTINGS against the
+    # reference under them: what swapping the weights and changing nothing
+    # else would do. The settings were tuned on 1.0's sharper play head, so
+    # for a softer head this is a lower bound on the deployed comparison,
+    # and its gap to the greedy read is what a temperature sweep on the
+    # release has to recover. Informational; empty = not read.
+    release_sampling: dict[str, float] = field(
+        default_factory=lambda: {
+            "pick": 0.5,
+            "partner": 0.5,
+            "bury": 0.0,
+            "play": 0.5,
+            "band": 1.0,
+        }
+    )
     # 1.0's final convention reads (defender trump lead at trick 0, partner
     # trump lead, called-suit lead, %), and the greedy probe's noise on
     # identical weights. A read is clean when it is no more than the
@@ -397,7 +414,11 @@ class ProgramConfig:
             probe_games=0,
         )
         cfg.final = FinalConfig(
-            references={}, h2h_deals=3, exploit_episodes=20, exploit_gate_deals=4
+            references={},
+            release_sampling={},
+            h2h_deals=3,
+            exploit_episodes=20,
+            exploit_gate_deals=4,
         )
         cfg.gates = GateConfig(
             bootstrap_composite_min=-10.0,

@@ -358,12 +358,14 @@ def load_model(ckpt: str, sampling: Optional[DeploySampling] = None):
     return model
 
 
-def _h2h_worker_init(build_cand, prev_ckpt: str) -> None:
+def _h2h_worker_init(
+    build_cand, prev_ckpt: str, field_sampling: Optional[DeploySampling] = None
+) -> None:
     import torch
 
     torch.set_num_threads(1)
     _H2H_WORKER["cand"] = build_cand()
-    _H2H_WORKER["anchor"] = load_model(prev_ckpt)
+    _H2H_WORKER["anchor"] = load_model(prev_ckpt, field_sampling)
 
 
 def _h2h_worker_chunk(task):
@@ -385,13 +387,19 @@ def _h2h_worker_chunk(task):
 
 
 def h2h_parallel_eval(
-    build_cand, prev_ckpt: str, deal_seeds: Sequence[int], mode: int, workers: int
+    build_cand,
+    prev_ckpt: str,
+    deal_seeds: Sequence[int],
+    mode: int,
+    workers: int,
+    field_sampling: Optional[DeploySampling] = None,
 ):
     """evaluate_hero_in_field over ``deal_seeds`` sharded across ``workers``
     processes (spawn; one torch thread each), merged in deal order.
     ``build_cand`` is a picklable zero-argument callable returning the
     candidate Model (``functools.partial(load_model, path)`` for a plain
-    checkpoint; head_routed_h2h passes a chimera builder)."""
+    checkpoint; head_routed_h2h passes a chimera builder). ``field_sampling``
+    installs a deployment sampler on the anchor."""
     from multiprocessing import get_context
 
     from sheepshead.eval.rigorous_eval import HeroEval
@@ -407,7 +415,7 @@ def h2h_parallel_eval(
     with ctx.Pool(
         processes=workers,
         initializer=_h2h_worker_init,
-        initargs=(build_cand, prev_ckpt),
+        initargs=(build_cand, prev_ckpt, field_sampling),
     ) as pool:
         for start, sc, mg, le, rc in pool.imap_unordered(_h2h_worker_chunk, tasks):
             k = len(sc)
@@ -433,6 +441,7 @@ def h2h_duplicate(
     n_boot: int = 5000,
     workers: Optional[int] = None,
     hero_sampling: Optional[DeploySampling] = None,
+    field_sampling: Optional[DeploySampling] = None,
 ) -> Dict:
     """Duplicate-bridge h2h (Extended_League amendment 2026-07-19).
 
@@ -440,6 +449,10 @@ def h2h_duplicate(
     field stays argmax), reseeded per deal inside play_hand so arms that
     differ only in temperature share their uniforms. The candidate is then
     loaded separately from the registry even when it is the anchor's file.
+    ``field_sampling``: a deployment sampler for the anchor at every field
+    seat, for a read of two deployed policies against each other. The
+    anchor's score in its own field is 0 in expectation under sampling
+    too, so the candidate's score is still the paired edge.
 
     The candidate is seated in all 5 seats per CRN deal against a field made
     entirely of the previous checkpoint (rigorous_eval gauntlet with a
@@ -480,7 +493,11 @@ def h2h_duplicate(
         if hero_sampling is not None
         else registry.get(Path(gen_ckpt))
     )
-    anchor = registry.get(Path(prev_ckpt))
+    anchor = (
+        load_model(prev_ckpt, field_sampling)
+        if field_sampling is not None
+        else registry.get(Path(prev_ckpt))
+    )
     seed_rng = _random.Random(seed)
     deal_seeds = [seed_rng.randint(0, 2**31 - 1) for _ in range(n_deals_per_mode)]
     boot_idx = bootstrap_deal_indices(
@@ -503,6 +520,7 @@ def h2h_duplicate(
                 deal_seeds,
                 mode,
                 workers,
+                field_sampling,
             )
             score = bootstrap_mean(ev.deal_score, boot_idx)
             mode_edges[name] = {"edge": score.mean, "se": score.se}

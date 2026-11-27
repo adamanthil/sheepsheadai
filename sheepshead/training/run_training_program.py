@@ -1622,6 +1622,7 @@ class Program:
                 f"final h2h vs {name}: {res['edge']:+.4f}±{res['se']:.4f}",
                 decision=True,
             )
+        self._sampled_release_read(rec, release, final_dir)
         rec["conventions"] = self._conventions(release, "final")
         self._single_panels(release, "final", "final", rec)
         rec["release_review"] = self._release_review(rec, release)
@@ -1664,6 +1665,58 @@ class Program:
         self._save_state()
         self._write_report()
 
+    def _sampled_release_read(self, rec: dict, release: str, final_dir: str) -> None:
+        """Duplicate h2h of the release against the release reference with
+        BOTH under the reference's deployed sampling
+        (``FinalConfig.release_sampling``): a lower bound on the deployed
+        comparison until the sampling is re-tuned on the release.
+        Informational; no rule reads it."""
+        from sheepshead.agent.sampling import HEAD_GROUPS, DeploySampling
+
+        final = self.cfg.final
+        ref = final.references.get(final.release_reference)
+        if not final.release_sampling or not ref or not os.path.exists(ref):
+            return
+        path = os.path.join(final_dir, f"h2h_sampled_vs_{final.release_reference}.json")
+        if not os.path.exists(path):
+            spec = final.release_sampling
+
+            def sampler() -> DeploySampling:
+                return DeploySampling(
+                    temperature={h: float(spec.get(h, 0.0)) for h in HEAD_GROUPS},
+                    band=spec.get("band"),
+                )
+
+            self.log(
+                f"final sampled h2h vs {final.release_reference} "
+                f"({sampler().label()} on both): {final.h2h_deals} deals/mode ..."
+            )
+            res = h2h_duplicate(
+                release,
+                ref,
+                n_deals_per_mode=final.h2h_deals,
+                hero_sampling=sampler(),
+                field_sampling=sampler(),
+            )
+            res["sampling"] = spec
+            with open(path, "w") as f:
+                json.dump(res, f, indent=2)
+        with open(path) as f:
+            res = json.load(f)
+        rec["h2h_sampled_vs_reference"] = {"edge": res["edge"], "se": res["se"]}
+        greedy = rec.get(f"h2h_vs_{final.release_reference}")
+        self._event(
+            f"final sampled h2h vs {final.release_reference} (both under its "
+            f"deployed sampling): {res['edge']:+.4f}±{res['se']:.4f}"
+            + (
+                f"; greedy read {greedy['edge']:+.4f}±{greedy['se']:.4f}"
+                if greedy
+                else ""
+            )
+            + " (lower bound until the sampling is re-tuned on the release)",
+            decision=True,
+        )
+
     def _release_review(self, rec: dict, release: str) -> dict:
         """The release criterion's reads (operator, 2026-11-22): strength
         against the release reference (clean when not statistically worse:
@@ -1697,6 +1750,11 @@ class Program:
             }
         if conventions:
             review["conventions"] = conventions
+        sampled = rec.get("h2h_sampled_vs_reference")
+        if sampled:
+            # Not part of the criterion: the deployed comparison awaits a
+            # temperature sweep on the release.
+            review["sampled_lower_bound"] = dict(sampled)
         review["overtrump_scan"] = (
             "uv run python -m sheepshead.research.scan_called_suit_overtrumps "
             f"--model {release} --num-seeds 4000"
@@ -1866,6 +1924,13 @@ class Program:
             lines.append(
                 f"- release read, over-trump scan (operator): `{review['overtrump_scan']}`"
             )
+            sampled = review.get("sampled_lower_bound")
+            if sampled:
+                lines.append(
+                    f"- sampled h2h vs {review['reference']}, both under its "
+                    f"deployed sampling (lower bound, informational): "
+                    f"{sampled['edge']:+.4f}±{sampled['se']:.4f}"
+                )
         if s["final"].get("release"):
             lines.append(f"- release: `{s['final']['release']}`")
         if "exploit_audit" in s["final"]:
