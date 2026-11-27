@@ -73,6 +73,12 @@ def test_league_commands_distinguish_generation_one(tmp_path, monkeypatch):
     gen2 = p.league_trainer_cmd(2, p.boundary_ckpt(1))
     assert "--no-entropy-controller" in gen1 and "--no-entropy-controller" not in gen2
     assert "--oracle-init" in gen1 and "--oracle-init" not in gen2
+    # A relaunch inside generation 1 resumes a checkpoint that already
+    # carries a trained oracle.
+    mid = p.league_trainer_cmd(
+        1, os.path.join(p.league_ckpt_dir, "checkpoint_150000.pt")
+    )
+    assert "--oracle-init" not in mid and "--shadow-arch" in mid
     assert "--seed-checkpoints" in gen1 and "--seed-checkpoints" not in gen2
     assert gen1[gen1.index("--until") + 1] == str(p.cfg.league.generation_episodes)
     assert gen2[gen2.index("--until") + 1] == str(2 * p.cfg.league.generation_episodes)
@@ -565,9 +571,45 @@ def test_a_failed_online_gate_names_the_way_on(tmp_path, monkeypatch):
         err.value
     )
     assert p.state["oracle_gates"]["online"]["passed"] is False
-    # Relaunch: the gate is on record, so the trainer's exit is its own.
-    p._run = lambda label, cmd, log_name: open(p.boundary_ckpt(1), "w").close()
+    # Relaunch: the gate is on record, so the generation trains on. It
+    # resumes the 200k checkpoint, whose trained oracle --oracle-init must
+    # not overwrite (after adopt-control it would not even load).
+    open(os.path.join(p.league_ckpt_dir, "checkpoint_200000.pt"), "w").close()
+    cmds = []
+
+    def trainer_finishes(label, cmd, log_name):
+        cmds.append(cmd)
+        open(p.boundary_ckpt(1), "w").close()
+
+    p._run = trainer_finishes
     p.ensure_generation_trained(1)
+    assert cmds[0][cmds[0].index("--resume") + 1].endswith("checkpoint_200000.pt")
+    assert "--oracle-init" not in cmds[0] and "--seed-checkpoints" in cmds[0]
+
+
+def test_a_failed_gate_left_by_an_orphaned_trainer_still_halts(tmp_path, monkeypatch):
+    """The orchestrator died, its trainer lived on and failed the gate at
+    200k. The relaunch reads the verdict before training any further."""
+    p = _program(tmp_path, monkeypatch)
+    os.makedirs(p.league_ckpt_dir)
+    os.makedirs(p.bootstrap_dir)
+    open(p.bootstrap_final, "w").close()
+    with open(os.path.join(p.league_ckpt_dir, "shadow_gate.json"), "w") as f:
+        json.dump(
+            {
+                "episode": 200_000,
+                "evaluated": True,
+                "passed": False,
+                "failures": ["explained variance 0.50 is more than 0.01 below"],
+                "ev_oracle": 0.50,
+                "ev_shadow": 0.56,
+                "heads": {"pick": {"ratio": 1.0}, "play": {"ratio": 1.0}},
+            },
+            f,
+        )
+    p._run = lambda *a: pytest.fail("the trainer must not start before the halt")
+    with pytest.raises(rtp.NeedsReview, match="online oracle gate FAILED"):
+        p.ensure_generation_trained(1)
 
 
 def test_tripwires_halt_once_and_pass_on_a_relaunch(tmp_path, monkeypatch):

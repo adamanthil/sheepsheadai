@@ -735,6 +735,21 @@ class Program:
             decision=True,
         )
         self._save_state()
+        if not gate["passed"]:
+            # Raised where the fail is first recorded, whoever saw the
+            # trainer exit: an orphaned trainer can fail the gate after its
+            # orchestrator died, and the relaunch must still halt once.
+            ckpt = os.path.join(
+                self.league_ckpt_dir, f"checkpoint_{gate['episode']}.pt"
+            )
+            raise NeedsReview(
+                f"online oracle gate FAILED at episode {gate['episode']:,}: "
+                + "; ".join(gate["failures"])
+                + ". To continue on the control oracle: `python -m "
+                f"sheepshead.training.oracle_gate adopt-control --ckpt {ckpt} "
+                f"--control-arch {self.cfg.oracle.control_arch}`, then "
+                "relaunch. To keep the run's own oracle: relaunch"
+            )
 
     # ------------------------------------------------------------------ #
     # Phase 2: league
@@ -768,15 +783,15 @@ class Program:
         if cfg.league.update_interval:
             cmd += ["--update-interval", str(cfg.league.update_interval)]
         if g == 1:
-            # Generation 1: seeded population, pretrained oracle, fixed
-            # entropy coefficients (the controller attaches at the boundary).
-            cmd += [
-                "--seed-checkpoints",
-                self.seeds_glob,
-                "--oracle-init",
-                self.oracle_init,
-                "--no-entropy-controller",
-            ]
+            # Generation 1: seeded population, fixed entropy coefficients
+            # (the controller attaches at the boundary), and the pretrained
+            # oracle when starting from the bootstrap. A relaunch from one of
+            # the generation's own checkpoints carries a trained oracle,
+            # which --oracle-init would overwrite with the pretrain fit (and
+            # could not load at all after adopt-control changed the layout).
+            cmd += ["--seed-checkpoints", self.seeds_glob, "--no-entropy-controller"]
+            if episode_of(resume) == 0:
+                cmd += ["--oracle-init", self.oracle_init]
             ora = cfg.oracle
             if ora.control_arch and ora.shadow_until > 0:
                 # The online oracle gate: the control oracle as a shadow
@@ -814,6 +829,8 @@ class Program:
         rec = self._gen_record(g)
         if g == 1:
             self.ensure_seeds()
+        # A gate verdict the trainer wrote that no orchestrator has read yet.
+        self._record_online_gate()
         t0 = time.time()
         try:
             self._run(
@@ -822,24 +839,9 @@ class Program:
                 f"league_gen{g}.log",
             )
         except NeedsReview:
-            gate = self._online_gate()
-            if (
-                gate is not None
-                and gate.get("passed") is False
-                and "online" not in self.state.get("oracle_gates", {})
-            ):
-                self._record_online_gate()
-                ckpt = os.path.join(
-                    self.league_ckpt_dir, f"checkpoint_{gate['episode']}.pt"
-                )
-                raise NeedsReview(
-                    f"online oracle gate FAILED at episode {gate['episode']:,}: "
-                    + "; ".join(gate["failures"])
-                    + ". To continue on the control oracle: `python -m "
-                    f"sheepshead.training.oracle_gate adopt-control --ckpt {ckpt} "
-                    f"--control-arch {self.cfg.oracle.control_arch}`, then "
-                    "relaunch. To keep the run's own oracle: relaunch"
-                ) from None
+            # A trainer that exited on a failed online gate: halt on the
+            # gate, with the way on, rather than on the exit code.
+            self._record_online_gate()
             raise
         finally:
             rec["train_hours"] = (
