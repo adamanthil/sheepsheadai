@@ -23,7 +23,7 @@ def _run(tmp_path, monkeypatch):
     )
     p._gen_record(2)
     p._tripwire("bootstrap_end", -0.23, -0.294, "bootstrap-end composite")
-    os.makedirs(p.league_ckpt_dir)
+    os.makedirs(p.paths.league_ckpt_dir)
     row: dict[str, object] = dict.fromkeys(PROGRESS_CSV_HEADER, "")
     row.update(
         episode=1_500_000,
@@ -34,7 +34,7 @@ def _run(tmp_path, monkeypatch):
         ev_oracle="0.6000",
         ev_limited="0.4000",
     )
-    with open(os.path.join(p.league_ckpt_dir, "training_progress.csv"), "w") as f:
+    with open(os.path.join(p.paths.league_ckpt_dir, "training_progress.csv"), "w") as f:
         writer = csv.DictWriter(f, fieldnames=PROGRESS_CSV_HEADER)
         writer.writeheader()
         writer.writerow(row)

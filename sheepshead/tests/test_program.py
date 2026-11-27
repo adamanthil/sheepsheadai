@@ -11,7 +11,10 @@ import time
 import pytest
 
 import sheepshead.training.run_training_program as rtp
+from sheepshead.training import program_stages as stages
 from sheepshead.training.program_config import ProgramConfig
+from sheepshead.training.program_reads import composite
+from sheepshead.training.program_run import NeedsReview, StopAfter
 from sheepshead.training.run_training_program import Program
 
 
@@ -48,7 +51,7 @@ def test_bidding_command_runs_the_league_greedy_probe(tmp_path, monkeypatch):
     observed during the phase, not only at the certificate; it still takes
     no population snapshots and checkpoints once, at the end."""
     p = _program(tmp_path, monkeypatch)
-    cmd = p.bidding_trainer_cmd(2, "cand.pt")
+    cmd = stages.bidding_trainer(p.cfg, p.paths, 2, "cand.pt")
     assert cmd[cmd.index("--phase") + 1] == "bidding"
     assert cmd[cmd.index("--resume") + 1] == "cand.pt"
     assert cmd[cmd.index("--greedy-eval-interval") + 1] == str(
@@ -67,16 +70,16 @@ def test_bidding_command_runs_the_league_greedy_probe(tmp_path, monkeypatch):
 
 def test_league_commands_distinguish_generation_one(tmp_path, monkeypatch):
     p = _program(tmp_path, monkeypatch)
-    os.makedirs(p.bootstrap_dir)
-    open(p.bootstrap_final, "wb").close()
-    gen1 = p.league_trainer_cmd(1, p.bootstrap_final)
-    gen2 = p.league_trainer_cmd(2, p.boundary_ckpt(1))
+    os.makedirs(p.paths.bootstrap_dir)
+    open(p.paths.bootstrap_final, "wb").close()
+    gen1 = stages.league_trainer(p.cfg, p.paths, 1, p.paths.bootstrap_final)
+    gen2 = stages.league_trainer(p.cfg, p.paths, 2, p.paths.boundary_ckpt(1))
     assert "--no-entropy-controller" in gen1 and "--no-entropy-controller" not in gen2
     assert "--oracle-init" in gen1 and "--oracle-init" not in gen2
     # A relaunch inside generation 1 resumes a checkpoint that already
     # carries a trained oracle.
-    mid = p.league_trainer_cmd(
-        1, os.path.join(p.league_ckpt_dir, "checkpoint_150000.pt")
+    mid = stages.league_trainer(
+        p.cfg, p.paths, 1, os.path.join(p.paths.league_ckpt_dir, "checkpoint_150000.pt")
     )
     assert "--oracle-init" not in mid and "--shadow-arch" in mid
     assert "--seed-checkpoints" in gen1 and "--seed-checkpoints" not in gen2
@@ -87,13 +90,13 @@ def test_league_commands_distinguish_generation_one(tmp_path, monkeypatch):
     # the program-level default (CPU) stays for the other phases.
     assert gen1[gen1.index("--worker-device") + 1] == p.cfg.league.worker_device
     assert gen1[gen1.index("--worker-compile") + 1] == p.cfg.league.worker_compile
-    assert "--worker-device" not in p._worker_flags()
+    assert "--worker-device" not in stages.worker_flags(p.cfg)
     # Rendering the command materializes nothing (--dry-run renders it
     # before any bootstrap exists); the seeds appear when generation 1
     # is about to train.
-    assert not os.path.exists(p.seeds_dir)
+    assert not os.path.exists(p.paths.seeds_dir)
     assert p.ensure_seeds() == gen1[gen1.index("--seed-checkpoints") + 1]
-    assert len(os.listdir(p.seeds_dir)) == p.cfg.league.seed_copies
+    assert len(os.listdir(p.paths.seeds_dir)) == p.cfg.league.seed_copies
 
 
 def test_dry_run_of_a_fresh_program_has_no_side_effects(tmp_path, monkeypatch):
@@ -125,12 +128,14 @@ class _Stub:
         # The deterministic aux heads read as converged from this generation
         # on (the battery's aux keys, §5.4); before it, they miss every bar.
         self.aux_ready_from = aux_ready_from
-        os.makedirs(program.league_ckpt_dir, exist_ok=True)
+        os.makedirs(program.paths.league_ckpt_dir, exist_ok=True)
         from sheepshead.rl.entropy_controller import EntropyTargetController
 
         ctrl = EntropyTargetController(targets={"play": 0.7})
         ctrl.alphas = {"pick": 0.05, "partner": 0.05, "bury": 0.04, "play": 0.015}
-        ctrl.save(os.path.join(program.league_ckpt_dir, "entropy_controller.json"))
+        ctrl.save(
+            os.path.join(program.paths.league_ckpt_dir, "entropy_controller.json")
+        )
         program.ensure_generation_trained = self.train
         program._h2h = self.h2h
         program._panel = lambda g: None
@@ -160,7 +165,7 @@ class _Stub:
         }
 
     def train(self, g):
-        open(self.p.boundary_ckpt(g), "wb").close()
+        open(self.p.paths.boundary_ckpt(g), "wb").close()
 
     def h2h(self, g, seed, tag):
         self.judged.append((g, tag))
@@ -178,7 +183,7 @@ def test_league_loop_steps_once_then_hands_off_from_a_settled_boundary(
     # gen 4 misses -> handoff from gen 3's boundary (the pre-step one).
     stub = _Stub(p, {1: (0.08, 0.0), 2: (0.10, 0.0), 3: (0.0, 0.0), 4: (0.0, 0.0)})
     theta_0 = p.run_league()
-    assert theta_0 == p.boundary_ckpt(3)
+    assert theta_0 == p.paths.boundary_ckpt(3)
     assert p.state["league"]["step_generation"] == 3
     actions = [
         p.state["league"]["generations"][str(g)]["decision"]["action"]
@@ -189,7 +194,7 @@ def test_league_loop_steps_once_then_hands_off_from_a_settled_boundary(
     from sheepshead.rl.entropy_controller import EntropyTargetController
 
     ctrl = EntropyTargetController.load(
-        os.path.join(p.league_ckpt_dir, "entropy_controller.json")
+        os.path.join(p.paths.league_ckpt_dir, "entropy_controller.json")
     )
     assert ctrl.targets["play"] == pytest.approx(0.28 + 0.75 * (0.7 - 0.28))
     # Confirmation reads happened only on the missing generations.
@@ -227,7 +232,7 @@ def test_handoff_waits_for_the_aux_heads(tmp_path, monkeypatch):
     assert "deferred" in gens["4"]["decision"]["reason"]
     assert gens["5"]["aux_ready"] is True
     assert gens["5"]["decision"]["action"] == "handoff"
-    assert theta_0 == p.boundary_ckpt(5)
+    assert theta_0 == p.paths.boundary_ckpt(5)
     with open(os.path.join(p.program_dir, "generations.csv")) as f:
         rows = list(csv.DictReader(f))
     assert [r["aux_ready"] for r in rows] == ["False"] * 4 + ["True"]
@@ -239,7 +244,7 @@ def test_aux_heads_not_ready_at_the_cap_is_a_review(tmp_path, monkeypatch):
     cfg.league.max_generations = 4
     p = Program(cfg)
     _Stub(p, {g: (0.08, 0.0) for g in range(1, 5)}, aux_ready_from=99)
-    with pytest.raises(rtp.NeedsReview, match="aux heads not ready"):
+    with pytest.raises(NeedsReview, match="aux heads not ready"):
         p.run_league()
     assert p.state["league"]["generations"]["4"]["decision"]["action"] == "review"
 
@@ -308,7 +313,7 @@ def test_stop_after_pauses_at_the_named_boundary(tmp_path, monkeypatch):
     p = _program(tmp_path, monkeypatch, cfg)
     p._check_stop(1, "corpus")
     p._check_stop(2, "cert")
-    with pytest.raises(rtp.StopAfter, match="iter1.cert"):
+    with pytest.raises(StopAfter, match="iter1.cert"):
         p._check_stop(1, "cert")
     # The run loop: phase 3 entry raises at the boundary -> paused, exit 0.
     theta = tmp_path / "theta0.pt"
@@ -356,12 +361,12 @@ def test_stop_after_cli_validation():
 
 def test_recipe_ablation_knobs_pass_through_to_the_stages(tmp_path, monkeypatch):
     p = _program(tmp_path, monkeypatch)
-    flags = p._pi_stage_flags()
+    flags = stages.distill(p.cfg, "theta.pt", "corpus", "out")
     # The pinned recipe's target temperature; smoke knobs only when set.
     assert flags[flags.index("--eta") + 1] == "0.014"
     assert "--holdout-frac" not in flags and "--blend" not in flags
     p.cfg.policy_iteration.holdout_frac = 0.02
-    flags = p._pi_stage_flags()
+    flags = stages.distill(p.cfg, "theta.pt", "corpus", "out")
     assert flags[flags.index("--holdout-frac") + 1] == "0.02"
 
 
@@ -406,7 +411,7 @@ def test_an_orphaned_stage_keeps_the_lock(tmp_path, monkeypatch):
 
 def test_a_partial_corpus_is_resumed_not_restarted(tmp_path, monkeypatch):
     p = _program(tmp_path, monkeypatch)
-    corpus_dir = os.path.join(p.iter_dir(1), "corpus")
+    corpus_dir = os.path.join(p.paths.iter_dir(1), "corpus")
     os.makedirs(corpus_dir)
     with open(os.path.join(corpus_dir, "manifest.json"), "w") as f:
         json.dump({"kept_games": p.cfg.policy_iteration.games - 1}, f)
@@ -414,10 +419,10 @@ def test_a_partial_corpus_is_resumed_not_restarted(tmp_path, monkeypatch):
 
     def fake_run(label, cmd, log_name):
         cmds.append(cmd)
-        raise rtp.StopAfter(label)
+        raise StopAfter(label)
 
     p._run = fake_run
-    with pytest.raises(rtp.StopAfter, match="iter 1 corpus"):
+    with pytest.raises(StopAfter, match="iter 1 corpus"):
         p.run_iteration(1, "theta.pt")
     assert "sheepshead.training.distill_corpus" in cmds[0]
     assert "--resume" in cmds[0]
@@ -443,8 +448,8 @@ def test_the_default_program_is_the_2_0_run():
 
 def test_generation_one_carries_the_shadow_critic(tmp_path, monkeypatch):
     p = _program(tmp_path, monkeypatch)
-    gen1 = p.league_trainer_cmd(1, p.bootstrap_final)
-    gen2 = p.league_trainer_cmd(2, p.boundary_ckpt(1))
+    gen1 = stages.league_trainer(p.cfg, p.paths, 1, p.paths.bootstrap_final)
+    gen2 = stages.league_trainer(p.cfg, p.paths, 2, p.paths.boundary_ckpt(1))
     assert gen1[gen1.index("--shadow-arch") + 1] == "perceiver-recall-v2-gru-oracle"
     assert gen1[gen1.index("--shadow-init") + 1].endswith(
         os.path.join("oracle", "gate", "control_s42.pt")
@@ -455,16 +460,18 @@ def test_generation_one_carries_the_shadow_critic(tmp_path, monkeypatch):
     assert gen1[gen1.index("--shadow-sigma-margin") + 1] == "0.02"
     assert "--shadow-arch" not in gen2
     p.cfg.oracle.control_arch = None
-    assert "--shadow-arch" not in p.league_trainer_cmd(1, p.bootstrap_final)
+    assert "--shadow-arch" not in stages.league_trainer(
+        p.cfg, p.paths, 1, p.paths.bootstrap_final
+    )
 
 
 def _gate_json(p, passed):
-    os.makedirs(p.oracle_gate_dir, exist_ok=True)
+    os.makedirs(p.paths.oracle_gate_dir, exist_ok=True)
     for role in ("candidate", "control"):
-        with open(p._gate_fit(role), "w") as f:
+        with open(p.paths.gate_fit(role), "w") as f:
             f.write(role)
     stratum = {"mean_dev": 0.009 if not passed else -0.001, "gated": True}
-    with open(os.path.join(p.oracle_gate_dir, "gate.json"), "w") as f:
+    with open(os.path.join(p.paths.oracle_gate_dir, "gate.json"), "w") as f:
         json.dump(
             {
                 "passed": passed,
@@ -495,7 +502,7 @@ def test_the_oracle_phase_is_the_offline_gate(tmp_path, monkeypatch):
     assert gate_cmd[gate_cmd.index("--control-arch") + 1].endswith("gru-oracle")
     assert gate_cmd[gate_cmd.index("--seeds") + 1] == "42,43"
     # The run starts from the first seed's fit of its own layout.
-    assert open(p.oracle_init).read() == "candidate"
+    assert open(p.paths.oracle_init).read() == "candidate"
     assert p.state["oracle_gates"]["offline"]["passed"] is True
     # Relaunch: the oracle phase is complete.
     cmds.clear()
@@ -508,15 +515,15 @@ def test_a_failed_offline_gate_halts_until_the_operator_chooses(tmp_path, monkey
     os.makedirs(os.path.join(p.run_dir, "oracle"))
     open(os.path.join(p.run_dir, "oracle", "dataset.pt"), "w").close()
     p._run = lambda label, cmd, log_name: _gate_json(p, passed=False)
-    with pytest.raises(rtp.NeedsReview, match="adopt-control"):
+    with pytest.raises(NeedsReview, match="adopt-control"):
         p.ensure_oracle()
-    assert not os.path.exists(p.oracle_init)
+    assert not os.path.exists(p.paths.oracle_init)
     assert p.state["oracle_gates"]["offline"]["failed_strata"] == ["pick"]
     # A relaunch alone does not pick an oracle: the gate is read again.
-    with pytest.raises(rtp.NeedsReview):
+    with pytest.raises(NeedsReview):
         p.ensure_oracle()
     # The operator's choice is the file the league starts from.
-    with open(p.oracle_init, "w") as f:
+    with open(p.paths.oracle_init, "w") as f:
         f.write("control")
     p.ensure_oracle()
 
@@ -535,9 +542,9 @@ def test_without_a_control_architecture_there_is_one_fit(tmp_path, monkeypatch):
 
 def test_a_failed_online_gate_names_the_way_on(tmp_path, monkeypatch):
     p = _program(tmp_path, monkeypatch)
-    os.makedirs(p.league_ckpt_dir)
-    os.makedirs(p.bootstrap_dir)
-    open(p.bootstrap_final, "w").close()
+    os.makedirs(p.paths.league_ckpt_dir)
+    os.makedirs(p.paths.bootstrap_dir)
+    open(p.paths.bootstrap_final, "w").close()
     gate = {
         "episode": 200_000,
         "evaluated": True,
@@ -549,12 +556,12 @@ def test_a_failed_online_gate_names_the_way_on(tmp_path, monkeypatch):
     }
 
     def trainer_exits_3(label, cmd, log_name):
-        with open(os.path.join(p.league_ckpt_dir, "shadow_gate.json"), "w") as f:
+        with open(os.path.join(p.paths.league_ckpt_dir, "shadow_gate.json"), "w") as f:
             json.dump(gate, f)
-        raise rtp.NeedsReview(f"{label} exited rc=3")
+        raise NeedsReview(f"{label} exited rc=3")
 
     p._run = trainer_exits_3
-    with pytest.raises(rtp.NeedsReview, match="online oracle gate FAILED") as err:
+    with pytest.raises(NeedsReview, match="online oracle gate FAILED") as err:
         p.ensure_generation_trained(1)
     assert "checkpoint_200000.pt" in str(err.value) and "adopt-control" in str(
         err.value
@@ -563,12 +570,12 @@ def test_a_failed_online_gate_names_the_way_on(tmp_path, monkeypatch):
     # Relaunch: the gate is on record, so the generation trains on. It
     # resumes the 200k checkpoint, whose trained oracle --oracle-init must
     # not overwrite (after adopt-control it would not even load).
-    open(os.path.join(p.league_ckpt_dir, "checkpoint_200000.pt"), "w").close()
+    open(os.path.join(p.paths.league_ckpt_dir, "checkpoint_200000.pt"), "w").close()
     cmds = []
 
     def trainer_finishes(label, cmd, log_name):
         cmds.append(cmd)
-        open(p.boundary_ckpt(1), "w").close()
+        open(p.paths.boundary_ckpt(1), "w").close()
 
     p._run = trainer_finishes
     p.ensure_generation_trained(1)
@@ -580,10 +587,10 @@ def test_a_failed_gate_left_by_an_orphaned_trainer_still_halts(tmp_path, monkeyp
     """The orchestrator died, its trainer lived on and failed the gate at
     200k. The relaunch reads the verdict before training any further."""
     p = _program(tmp_path, monkeypatch)
-    os.makedirs(p.league_ckpt_dir)
-    os.makedirs(p.bootstrap_dir)
-    open(p.bootstrap_final, "w").close()
-    with open(os.path.join(p.league_ckpt_dir, "shadow_gate.json"), "w") as f:
+    os.makedirs(p.paths.league_ckpt_dir)
+    os.makedirs(p.paths.bootstrap_dir)
+    open(p.paths.bootstrap_final, "w").close()
+    with open(os.path.join(p.paths.league_ckpt_dir, "shadow_gate.json"), "w") as f:
         json.dump(
             {
                 "episode": 200_000,
@@ -597,7 +604,7 @@ def test_a_failed_gate_left_by_an_orphaned_trainer_still_halts(tmp_path, monkeyp
             f,
         )
     p._run = lambda *a: pytest.fail("the trainer must not start before the halt")
-    with pytest.raises(rtp.NeedsReview, match="online oracle gate FAILED"):
+    with pytest.raises(NeedsReview, match="online oracle gate FAILED"):
         p.ensure_generation_trained(1)
 
 
@@ -605,7 +612,7 @@ def test_tripwires_halt_once_and_pass_on_a_relaunch(tmp_path, monkeypatch):
     p = _program(tmp_path, monkeypatch)
     p._tripwire("clear_one", 0.10, 0.04, "composite")
     assert p.state["tripwires"]["clear_one"]["tripped"] is False
-    with pytest.raises(rtp.NeedsReview, match="handoff"):
+    with pytest.raises(NeedsReview, match="handoff"):
         p._tripwire("handoff", 0.05, 0.075, "handoff composite")
     assert p.state["tripwires"]["handoff"]["tripped"] is True
     # The relaunch is the override: read once, never re-read.
@@ -615,10 +622,10 @@ def test_tripwires_halt_once_and_pass_on_a_relaunch(tmp_path, monkeypatch):
     # An instrument that did not run is not a trip and leaves no record.
     again._tripwire("bootstrap_end", None, -0.3, "bootstrap-end composite")
     assert "bootstrap_end" not in again.state["tripwires"]
-    assert Program._composite({"panel": {"mean": 0.2}, "panel_b": {"mean": -0.04}}) == (
+    assert composite({"panel": {"mean": 0.2}, "panel_b": {"mean": -0.04}}) == (
         pytest.approx(0.08)
     )
-    assert Program._composite({"panel": {"mean": 0.2}, "panel_b": None}) is None
+    assert composite({"panel": {"mean": 0.2}, "panel_b": None}) is None
 
 
 def test_generation_two_and_the_handoff_read_the_composite(tmp_path, monkeypatch):
@@ -630,11 +637,11 @@ def test_generation_two_and_the_handoff_read_the_composite(tmp_path, monkeypatch
     p._panel = lambda g: {"mean": reads[g][0], "lo": 0.0, "hi": 0.0}
     p._panel_b = lambda g: {"mean": reads[g][1], "lo": 0.0, "hi": 0.0}
     # Generation 2's composite 0.03 is under 1.0's generation-1 level.
-    with pytest.raises(rtp.NeedsReview, match="generation_2"):
+    with pytest.raises(NeedsReview, match="generation_2"):
         p.run_league()
     assert p.state["tripwires"]["generation_2"]["value"] == pytest.approx(0.03)
     # Relaunch: on to the handoff, whose composite trips its own wire once.
-    with pytest.raises(rtp.NeedsReview, match="handoff"):
+    with pytest.raises(NeedsReview, match="handoff"):
         p.run_league()
     assert p.state["league"]["handoff"] is not None
     assert p.run_league() == p.state["league"]["handoff"]["checkpoint"]
@@ -661,7 +668,7 @@ def _cert_json(it_dir, leaster_edge, play_only):
 
 
 def _iteration_ready_for_cert(p, k):
-    it_dir = p.iter_dir(k)
+    it_dir = p.paths.iter_dir(k)
     os.makedirs(os.path.join(it_dir, "corpus"), exist_ok=True)
     with open(os.path.join(it_dir, "corpus", "manifest.json"), "w") as f:
         json.dump({"kept_games": p.cfg.policy_iteration.games}, f)
@@ -673,7 +680,7 @@ def _iteration_ready_for_cert(p, k):
 def test_a_leaster_edge_two_se_negative_halts_the_iteration(tmp_path, monkeypatch):
     p = _program(tmp_path, monkeypatch)
     _cert_json(_iteration_ready_for_cert(p, 2), leaster_edge=-0.021, play_only=0.004)
-    with pytest.raises(rtp.NeedsReview, match="iter2_leaster"):
+    with pytest.raises(NeedsReview, match="iter2_leaster"):
         p.run_iteration(2, "theta.pt")
     # -0.019 +- 0.010 is inside 2 SE: no halt, and iteration 2 has no
     # play-only floor.
@@ -689,7 +696,7 @@ def test_a_leaster_edge_two_se_negative_halts_the_iteration(tmp_path, monkeypatc
 def test_iteration_one_reads_the_play_only_floor(tmp_path, monkeypatch):
     p = _program(tmp_path, monkeypatch)
     _cert_json(_iteration_ready_for_cert(p, 1), leaster_edge=0.0, play_only=0.009)
-    with pytest.raises(rtp.NeedsReview, match="iter1_play_only"):
+    with pytest.raises(NeedsReview, match="iter1_play_only"):
         p.run_iteration(1, "theta.pt")
     theta, _ = p.run_iteration(1, "theta.pt")  # the relaunch
     assert theta == "cand.pt"
@@ -699,7 +706,7 @@ def test_stop_after_a_phase(tmp_path, monkeypatch):
     cfg = ProgramConfig(run_name="t", stop_after="oracle")
     p = _program(tmp_path, monkeypatch, cfg)
     p._check_phase_stop("bootstrap")
-    with pytest.raises(rtp.StopAfter, match="oracle"):
+    with pytest.raises(StopAfter, match="oracle"):
         p._check_phase_stop("oracle")
 
 

@@ -1,0 +1,246 @@
+"""What a training program writes for its operator: report.md and
+generations.csv, rendered from the run's state alone.
+"""
+
+from __future__ import annotations
+
+import csv
+from typing import Callable
+
+from sheepshead.training.program_run import now
+
+
+def write_generations_csv(
+    path: str, gens: dict, boundary: Callable[[int], int]
+) -> None:
+    """One row per judged league generation; ``boundary(g)`` is the episode
+    generation ``g`` ended at."""
+    cols = [
+        "generation",
+        "boundary_episode",
+        "h2h_edge",
+        "h2h_se",
+        "confirm_edge",
+        "confirm_se",
+        "improving",
+        "panel_mean",
+        "panel_lo",
+        "panel_hi",
+        "panel_b_mean",
+        "panel_b_lo",
+        "panel_b_hi",
+        "partner_trump_lead",
+        "t0_trump_lead",
+        "called_suit_lead",
+        "pick_rate",
+        "leaster_rate",
+        "seen_trump_acc",
+        "seen_trump_false_seen",
+        "aux_unseen_higher_acc",
+        "aux_points_mae",
+        "aux_points_exact",
+        "aux_secret_acc",
+        "aux_ready",
+        "decision",
+        "train_hours",
+    ]
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=cols)
+        w.writeheader()
+        for g in sorted(int(k) for k in gens):
+            rec = gens[str(g)]
+            if "decision" not in rec:
+                continue
+            conv = rec.get("conventions") or {}
+            panel = rec.get("panel") or {}
+            panel_b = rec.get("panel_b") or {}
+            confirm = rec.get("h2h_confirm") or {}
+            w.writerow(
+                {
+                    "generation": g,
+                    "boundary_episode": boundary(g),
+                    "h2h_edge": f"{rec['h2h']['edge']:.4f}",
+                    "h2h_se": f"{rec['h2h']['se']:.4f}",
+                    "confirm_edge": f"{confirm['edge']:.4f}" if confirm else "",
+                    "confirm_se": f"{confirm['se']:.4f}" if confirm else "",
+                    "improving": rec["improving"],
+                    "panel_mean": f"{panel['mean']:.4f}" if panel else "",
+                    "panel_lo": f"{panel['lo']:.4f}" if panel else "",
+                    "panel_hi": f"{panel['hi']:.4f}" if panel else "",
+                    "panel_b_mean": f"{panel_b['mean']:.4f}" if panel_b else "",
+                    "panel_b_lo": f"{panel_b['lo']:.4f}" if panel_b else "",
+                    "panel_b_hi": f"{panel_b['hi']:.4f}" if panel_b else "",
+                    "partner_trump_lead": f"{conv.get('partner_trump_lead_rate', 0):.1f}",
+                    "t0_trump_lead": f"{conv.get('t0_trump_lead_rate', 0):.2f}",
+                    "called_suit_lead": f"{conv.get('called_suit_lead_rate', 0):.1f}",
+                    "pick_rate": f"{conv.get('pick_rate', 0):.1f}",
+                    "leaster_rate": f"{conv.get('leaster_rate', 0):.1f}",
+                    "seen_trump_acc": f"{conv.get('seen_trump_acc', 0):.2f}",
+                    "seen_trump_false_seen": f"{conv.get('seen_trump_false_seen', 0):.2f}",
+                    "aux_unseen_higher_acc": f"{conv.get('aux_unseen_higher_acc', 0):.2f}",
+                    "aux_points_mae": f"{conv.get('aux_points_mae', 0):.3f}",
+                    "aux_points_exact": f"{conv.get('aux_points_exact', 0):.2f}",
+                    "aux_secret_acc": f"{conv.get('aux_secret_acc', 0):.2f}",
+                    "aux_ready": rec.get("aux_ready", ""),
+                    "decision": rec["decision"]["action"],
+                    "train_hours": f"{rec.get('train_hours', 0.0):.2f}",
+                }
+            )
+
+
+def report_lines(s: dict, run_name: str, phase_times: list[str]) -> list[str]:
+    """report.md, a line per element, from the program state ``s``."""
+    lines = [
+        f"# Training program report — {run_name}",
+        "",
+        f"*Regenerated {now()} — status: **{s['status']}***",
+        "",
+        "## League generations",
+        "",
+        "| gen | h2h vs prev | confirm | improving | panel A | panel B | partner | t0 trump | called-suit | seen-trump acc / false-seen | aux ready | decision |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for g in sorted(int(k) for k in s["league"]["generations"]):
+        rec = s["league"]["generations"][str(g)]
+        if "decision" not in rec:
+            continue
+        conv = rec.get("conventions") or {}
+        panel = rec.get("panel")
+        panel_b = rec.get("panel_b")
+        confirm = rec.get("h2h_confirm")
+        lines.append(
+            f"| {g} | {rec['h2h']['edge']:+.4f}±{rec['h2h']['se']:.4f} "
+            f"| {(f'{confirm["edge"]:+.4f}±{confirm["se"]:.4f}') if confirm else '—'} "
+            f"| {rec['improving']} "
+            f"| {(f'{panel["mean"]:+.4f}') if panel else '—'} "
+            f"| {(f'{panel_b["mean"]:+.4f}') if panel_b else '—'} "
+            f"| {conv.get('partner_trump_lead_rate', 0):.1f} "
+            f"| {conv.get('t0_trump_lead_rate', 0):.2f} "
+            f"| {conv.get('called_suit_lead_rate', 0):.1f} "
+            f"| {conv.get('seen_trump_acc', 0):.2f} / {conv.get('seen_trump_false_seen', 0):.2f} "
+            f"| {rec.get('aux_ready', '—')} "
+            f"| {rec['decision']['action']} |"
+        )
+    if s["league"].get("handoff"):
+        lines += [
+            "",
+            f"Handoff: generation {s['league']['handoff']['generation']} "
+            f"(`{s['league']['handoff']['checkpoint']}`)",
+        ]
+    lines += [
+        "",
+        "## Policy iteration",
+        "",
+        "| iter | cert h2h vs theta_k | called-suit | bidding phase | panel A | panel B | theta_next |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for k in sorted(int(x) for x in s["policy_iteration"]["iterations"]):
+        rec = s["policy_iteration"]["iterations"][str(k)]
+        cert = rec.get("cert")
+        if not cert:
+            continue
+        b = rec.get("bidding_cert")
+        lines.append(
+            f"| {k} | {cert['h2h']['edge']:+.4f}±{cert['h2h']['se']:.4f} "
+            f"| {cert['probe_means']['called_suit_lead_rate']:.1f} "
+            f"| {(f'{b["h2h"]["edge"]:+.4f}±{b["h2h"]["se"]:.4f} ' + ('adopted' if rec.get('bidding_adopted') else 'not adopted')) if b else '—'} "
+            f"| {(f'{panel["mean"]:+.4f}') if (panel := rec.get('panel')) else '—'} "
+            f"| {(f'{panel_b["mean"]:+.4f}') if (panel_b := rec.get('panel_b')) else '—'} "
+            f"| `{rec.get('theta_next', '')}` |"
+        )
+    gates = s.get("oracle_gates") or {}
+    if gates:
+        lines += ["", "## Oracle gates", ""]
+        offline = gates.get("offline")
+        if offline:
+            lines.append(
+                "- offline: "
+                + ("PASS" if offline["passed"] else f"FAIL {offline['failed_strata']}")
+                + "; dEV "
+                + ", ".join(f"{k} {v:+.4f}" for k, v in offline["mean_dev"].items())
+            )
+        online = gates.get("online")
+        if online and online.get("evaluated", True):
+            lines.append(
+                f"- online (episode {online['episode']:,}): "
+                + ("PASS" if online["passed"] else "FAIL")
+                + f"; EV {online['ev_oracle']:.4f} vs shadow "
+                f"{online['ev_shadow']:.4f}; "
+                + ", ".join(
+                    f"{head} adv SD ratio {cell['ratio']:.3f}"
+                    for head, cell in online["heads"].items()
+                )
+            )
+        elif online:
+            lines.append(f"- online: not evaluated ({online.get('why')})")
+    if s.get("tripwires"):
+        lines += [
+            "",
+            "## Tripwires",
+            "",
+            "| tripwire | value | floor | |",
+            "|---|---|---|---|",
+        ]
+        for name, t in s["tripwires"].items():
+            lines.append(
+                f"| {name} | {t['value']:+.4f} | {t['floor']:+.4f} "
+                f"| {'TRIPPED' if t['tripped'] else 'clear'} |"
+            )
+    lines += ["", "## Phase times", "", "```"]
+    lines += phase_times
+    lines += ["```", "", "## Final", ""]
+    for key, val in s["final"].items():
+        if key.startswith("h2h_vs_"):
+            lines.append(f"- {key}: {val['edge']:+.4f}±{val['se']:.4f}")
+    for key, label in (("panel", "PANEL-A"), ("panel_b", "PANEL-B")):
+        val = s["final"].get(key)
+        if val:
+            lines.append(
+                f"- {label}: {val['mean']:+.4f} [{val['lo']:+.4f}, {val['hi']:+.4f}]"
+            )
+    conv = s["final"].get("conventions")
+    if conv:
+        lines.append(
+            "- conventions (4 x 1000 greedy games): "
+            f"called-suit {conv.get('called_suit_lead_rate', 0):.1f}, "
+            f"partner trump {conv.get('partner_trump_lead_rate', 0):.1f}, "
+            f"t0 trump {conv.get('t0_trump_lead_rate', 0):.2f}, "
+            f"pick {conv.get('pick_rate', 0):.1f}, "
+            f"leaster {conv.get('leaster_rate', 0):.1f}"
+        )
+    review = s["final"].get("release_review")
+    if review:
+        strength = review.get("strength")
+        if strength:
+            lines.append(
+                f"- release read, strength vs {review['reference']}: "
+                f"{strength['edge']:+.4f}±{strength['se']:.4f} "
+                f"({'clean' if strength['clean'] else 'NOT clean'})"
+            )
+        for key, c in (review.get("conventions") or {}).items():
+            lines.append(
+                f"- release read, {key}: {c['value']:.2f} vs 1.0's "
+                f"{c['reference']:.2f} ({'clean' if c['clean'] else 'NOT clean'})"
+            )
+        lines.append(
+            f"- release read, over-trump scan (operator): `{review['overtrump_scan']}`"
+        )
+        sampled = review.get("sampled_lower_bound")
+        if sampled:
+            lines.append(
+                f"- sampled h2h vs {review['reference']}, both under its "
+                f"deployed sampling (lower bound, informational): "
+                f"{sampled['edge']:+.4f}±{sampled['se']:.4f}"
+            )
+    if s["final"].get("release"):
+        lines.append(f"- release: `{s['final']['release']}`")
+    if "exploit_audit" in s["final"]:
+        a = s["final"]["exploit_audit"]
+        lines.append(
+            f"- exploitability audit: {a['edge']:+.4f}±{a['se']:.4f} "
+            f"({'exploitable' if a['passed'] else 'gate not cleared'})"
+        )
+    if s["events"]:
+        lines += ["", "## Event log", ""]
+        lines += [f"- {e['time']}: {e['msg']}" for e in s["events"][-60:]]
+    return lines
