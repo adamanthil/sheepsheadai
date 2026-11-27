@@ -83,11 +83,15 @@ from sheepshead.game import (
     ACTIONS,
     PARTNER_BY_CALLED_ACE,
     PARTNER_BY_JD,
-    TRUMP,
     Game,
     turns,
 )
 from sheepshead.rewards import RETURN_SCALE
+from sheepshead.situations import (
+    called_suit_lead_is_open,
+    is_called_suit_fail,
+    on_picking_side,
+)
 
 _W: dict = {}  # per-worker state (agent, teacher, config)
 
@@ -108,23 +112,14 @@ LEASTER_D_ROLLOUT = 99
 def lead_features(game, player) -> tuple[bool, bool]:
     """(is_lead, called_suit_eligible) for a standard-game play decision.
 
-    called_suit_eligible mirrors the calibrated-instrument definition
-    (ceiling study / E9): a non-partnerish seat leading while the called
-    suit is unplayed, holding both a called-suit fail card and an
-    alternative."""
+    called_suit_eligible is the calibrated-instrument definition (ceiling
+    study / E9; ``situations.called_suit_lead_is_open``): a seat off the
+    picking side leading while the called suit is unplayed, holding both a
+    called-suit fail card and an alternative."""
     is_lead = all(c == "" for c in game.history[game.current_trick])
     if not is_lead:
         return False, False
-    is_partnerish = player.is_picker or player.is_partner or player.is_secret_partner
-    called = game.called_card
-    cs = (
-        not is_partnerish
-        and bool(called)
-        and not game.was_called_suit_played
-        and any(c not in TRUMP and c[-1] == called[-1] for c in player.hand)
-        and any(c in TRUMP or c[-1] != called[-1] for c in player.hand)
-    )
-    return True, cs
+    return True, not on_picking_side(player) and called_suit_lead_is_open(game, player)
 
 
 def schedule_p(
@@ -410,8 +405,7 @@ def play_corpus_game(task: tuple) -> dict:
                         a
                         for a in sorted(valid_actions)
                         if ACTIONS[a - 1].startswith("PLAY ")
-                        and ACTIONS[a - 1][5:] not in TRUMP
-                        and ACTIONS[a - 1][-1] == called[-1]
+                        and is_called_suit_fail(ACTIONS[a - 1][5:], called)
                     ]
                 p = schedule_p(
                     is_lead,
