@@ -303,6 +303,11 @@ convention probes against 1.0's final reads. The third read of the release
 criterion, the called-suit over-trump scan, is run by hand; the final phase
 prints its command. Nothing is enforced: the release is the operator's call.
 
+`h2h_sampled_vs_<reference>.json` is the same head-to-head with both sides
+under the reference's deployed sampling (`final.release_sampling`). It is a
+lower bound on the deployed comparison until the sampling temperatures are
+re-tuned on the release, and is informational.
+
 Exporting the model is a manual step. To serve it, point the API's
 `SHEEPSHEAD_MODEL_PATH` at `release.pt`.
 

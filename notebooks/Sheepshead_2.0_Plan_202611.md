@@ -900,6 +900,8 @@ and limited critic, with the recurrent oracle.
 | Target KL p50 per iteration | `kl_target_prior_p50` in `pi/iter<k>/target_report.json` | 1.0: 0.044 at iteration 1, 0.018 at iteration 4 |
 | Trick-0 called-suit lead; trick-0 defender trump lead in JD | `t0_called_suit_lead_rate`, `t0_trump_lead_rate_jd` in `cert.json` (candidate and θ_k) | Twin: 99.8% called-suit at θ₀; JD trump lead 3.3–7.2% and seed-sensitive |
 | Play-logit spread | `probe_means` and `theta_k_probe_means` in `cert.json` | Label-only students ran 0.4 less sharp than blend students |
+| Play sharpness for a sampler | `play_top_prob_med`, `play_top2_gap_med`, `play_band_multi_rate` in `cert.json` (candidate and θ_k) | Top card's median probability, median top-two logit gap, share of multi-legal play nodes with a second card inside the 1.0-nat deploy band. 1.1: 0.876, 2.09, 33.2%. 1.0's handoff θ₀: 0.701, 1.02, 49.3% |
+| Sampled strength at the end | `final sampled h2h` in `program.log`, `final/h2h_sampled_vs_v1_1.json` | 2.0 against 1.1, both under 1.1's deployed sampling: a lower bound until the sweep is rerun |
 | JD reveal | `jd_reveal` in `cert.json` | 1.1: mean reveal trick 2.57, 39.8% forced, trick-0 rate 16.6% (11.7% leading) |
 | Release read 3, called-suit over-trump | The command the final phase prints | θ₆: 21.9% ± 2.3 overall, 9.5% ± 3.0 at trick 0 |
 | Optional policy-iteration extension | By hand after the stop rule fires (§5) | |
@@ -1026,3 +1028,9 @@ read at the WRONG nodes (§7.1 there) has not been run.
   found a generation-1 relaunch re-applying the pretrained oracle (`8f6958c`, fixed). §8 is the launch runbook. Not built: auto-tuned η,
   an automated over-trump scan in the final phase, the optional policy-iteration
   extension.
+- **2026-11-27.** Operator: label-only distillation may leave a softer play head than
+  the blend, and the deployed sampling will have to account for it. Added three
+  sharpness reads at multi-legal play nodes to every cert, and a final h2h against 1.1
+  with both under 1.1's sampling, as a lower bound. After the run: rerun the
+  temperature sweep on the release (bury included, now that it has its own head), then
+  a sampled h2h at the chosen settings before the deploy role moves.
