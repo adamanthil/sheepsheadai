@@ -273,7 +273,7 @@ class GateConfig:
 
 @dataclass
 class ProgramConfig:
-    run_name: str = "v2_202611"
+    run_name: str = "202611_recall_v2"
     arch: str = "perceiver-recall-v2"
     seed: int = 42
     num_workers: int = 8
