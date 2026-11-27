@@ -40,7 +40,7 @@ stage it launched is still running. Exit codes: 0 finished, 2 needs
 operator review.
 
 Usage:
-  uv run python -m sheepshead.training.run_training_program --run-name rc_202609
+  uv run python -m sheepshead.training.run_training_program --run-name 202611_recall_v2
   uv run python -m sheepshead.training.run_training_program --smoke --run-name _smoke
   uv run python -m sheepshead.training.run_training_program --config my.json
 """

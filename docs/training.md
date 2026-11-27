@@ -21,24 +21,53 @@ uv run training-program --smoke --run-name _smoke     # every phase on a toy con
 The smoke run must end with `PROGRAM FINISHED`. It proves the plumbing, not
 the learning.
 
-Reference checkpoints are optional: a comparison whose file is missing is
-skipped with a log line. To compare a fresh run against the 30M production
-model, point `final.references` at `models/pfsp-swish-30m.pt`.
+The reference and panel checkpoints are required: the orchestrator refuses
+to start while a file named in `final.references`, `league.panel` or
+`league.panel_b` is missing. `fetch_models` puts them all in `models/`.
 
 ## The orchestrator
 
 `uv run training-program` runs the whole program from one configuration tree
 (`sheepshead/training/program_config.py`). The defaults are the
-pre-registered run.
+pre-registered run: since November 2026 the 2.0 retrain on
+`perceiver-recall-v2` (Sheepshead 2.0 Plan notebook). The 1.0 run's
+configuration is `runs/202609_recall_rc/program/config.json`.
 
 ```bash
-uv run training-program --run-name rc_202609             # the pre-registered run
+uv run training-program --run-name 202611_recall_v2             # the pre-registered run
 uv run training-program --config runs/x/config.json      # a modified program
-uv run training-program --dry-run --run-name rc_202609   # print the config and first command
+uv run training-program --dry-run --run-name 202611_recall_v2   # print the config and first command
 ```
 
 `--config` takes JSON shaped like `ProgramConfig`; omitted fields keep their
-defaults.
+defaults. `--stop-after bootstrap`, `--stop-after oracle` or `--stop-after
+iter<k>.<corpus|distill|cert|bidding>` pauses at that boundary; re-run
+without it to resume.
+
+A long run is launched detached, with its output and pid beside the run:
+
+```bash
+mkdir -p runs/202611_recall_v2
+nohup uv run --frozen training-program --run-name 202611_recall_v2 \
+    >> runs/202611_recall_v2/orchestrator.log 2>&1 &
+echo $! > runs/202611_recall_v2/orchestrator.pid
+```
+
+Do not `uv sync` while a run is live: the stages are started from the same
+environment for weeks.
+
+### Watching a run
+
+```bash
+uv run --frozen python -m sheepshead.training.program_status --run-name 202611_recall_v2
+uv run --frozen python -m sheepshead.training.program_status --run-name 202611_recall_v2 --watch 600
+```
+
+`program_status` reads the run directory and nothing else. It prints the
+status and phase, who holds the orchestrator lock (and warns when the state
+says running but nothing does), the trainer's latest progress with the time
+to the next boundary, corpus and distill progress, the oracle gates and
+tripwires read so far, and the latest events.
 
 ### Run record
 
@@ -51,7 +80,7 @@ Written under `runs/<run-name>/program/`:
 | `program.log` | one timestamped line per event |
 | `<stage>.log` | stdout of each stage (`bootstrap.log`, `oracle.log`, `league_gen<g>.log`, `pi_iter<k>.log`, `final.log`) |
 | `generations.csv` | one row per league generation |
-| `report.md` | summary tables, regenerated at every phase boundary |
+| `report.md` | summary tables (generations, iterations, oracle gates, tripwires, release reads), rewritten at a pause, a halt and the end |
 
 Markers in `program.log`: `▶` stage start (command beneath), `✔` completion,
 `★` decision, `↷` stage skipped on resume, `✖` needs review.
@@ -61,28 +90,39 @@ Markers in `program.log`: `▶` stage start (command beneath), `✔` completion,
 - Re-run the same command to resume. A stage whose output exists is skipped,
   and trainers continue from their last checkpoint.
 - Exit code 0 means `PROGRAM FINISHED`.
-- Exit code 2 means a gate failed or a stage crashed. `program.log` has a
-  `NEEDS REVIEW: ...` line. Fix the cause and re-run the same command.
+- Exit code 2 means a gate failed, a tripwire tripped or a stage crashed.
+  `program.log` has a `NEEDS REVIEW: ...` line.
+- A tripwire or gate is read once. Re-running the same command continues
+  past a tripped tripwire and past a failed online oracle gate (keeping the
+  run's own oracle). A failed offline oracle gate halts again until the
+  operator places `oracle/oracle_init.pt`; see phase 1.
+- A second orchestrator for the same run is refused while the first, or a
+  stage it launched, holds `program/orchestrator.lock`.
 
 ## Phases
 
 | Phase | What it does | Time | Output | Decided by |
 |---|---|---|---|---|
 | 0 Bootstrap | shaped-reward self-play, 400k episodes | 6–8 h | `bootstrap/final.pt` | last greedy probe's leaster rate below 50% |
-| 1 Oracle | pretrains the full-information critic | ~3 h | `oracle/oracle_init.pt` | none |
-| 2 League | terminal-reward PPO against a snapshot population, 1M episodes per generation | ~2 days per generation, 3–10 generations | `league/checkpoints/checkpoint_<g>000000.pt` | handoff rule, aux-head readiness, convention bounds |
-| 3 Policy iteration | search corpus, distillation, certification, bidding fine-tune | ~3 days per iteration, up to 5 | `pi/iter<k>/bidding/final.pt` | adoption cert per iteration; stops when play-only gain stalls |
-| 4 Final | head-to-head reads against references, convention battery, exploitability audit | | `final/release.pt` | recorded for operator review |
+| 1 Oracle | fits the history oracle and the recurrent control at two seeds | ~4–6 h | `oracle/oracle_init.pt`, `oracle/gate/` | offline oracle gate |
+| 2 League | terminal-reward PPO against a snapshot population, 1M episodes per generation | ~2 days per generation, 3–10 generations | `league/checkpoints/checkpoint_<g>000000.pt` | handoff rule, aux-head readiness, convention bounds, online oracle gate at 200k, tripwires |
+| 3 Policy iteration | search corpus, distillation, certification, bidding fine-tune | ~3 days per iteration, up to 10 | `pi/iter<k>/bidding/final.pt` | adoption cert per iteration, leaster-hand rule; stops when play-only gain stalls |
+| 4 Final | head-to-head reads against references, release reads, convention battery, exploitability audit | | `final/release.pt` | recorded for operator review |
+
+Tripwires (`gates` in the config) halt for review when the run is a full
+stage behind 1.0's curve: the PANEL-A and PANEL-B composite at the bootstrap
+end, at generation 2 and at the handoff; the play-only gain of iteration 1;
+and any iteration whose leaster-hand edge is more than 2 SE negative.
 
 The commands below are the ones the orchestrator issues, for a run named
-`rc_202609`. They must be kept in sync with `run_training_program.py` by
+`202611_recall_v2`. They must be kept in sync with `run_training_program.py` by
 hand; `--dry-run` and `program.log` show the real ones.
 
 ### Phase 0: bootstrap
 
 ```bash
-uv run train-ppo --phase bootstrap --arch perceiver-recall \
-    --run-name rc_202609/bootstrap --until 400000 \
+uv run train-ppo --phase bootstrap --arch perceiver-recall-v2 \
+    --run-name 202611_recall_v2/bootstrap --until 400000 \
     --save-interval 50000 --greedy-eval-interval 50000 --greedy-eval-games 200 \
     --num-workers 8 --seed 42
 ```
@@ -93,19 +133,44 @@ Under `bootstrap/checkpoints/`:
 - `training_progress.csv`: one row per PPO update
 - `greedy_health.csv`: one row per greedy probe
 
-### Phase 1: oracle pretraining
+The orchestrator then reads the last three checkpoints on both panels
+(`program/panel_boot400000.npz`, `panelB_boot400000.npz`) for the
+bootstrap-end tripwire.
+
+### Phase 1: oracle pretraining and the offline gate
 
 ```bash
 uv run python -m sheepshead.training.pretrain_oracle generate \
-    --ckpt runs/rc_202609/bootstrap/final.pt --episodes 40000 --workers 8 \
-    --gamma 1.0 --seed 42 --out runs/rc_202609/oracle/dataset.pt
-uv run python -m sheepshead.training.pretrain_oracle pretrain \
-    --dataset runs/rc_202609/oracle/dataset.pt --max-epochs 25 --patience 3 \
-    --seed 42 --out runs/rc_202609/oracle/oracle_init.pt
+    --ckpt runs/202611_recall_v2/bootstrap/final.pt --episodes 40000 --workers 8 \
+    --gamma 1.0 --seed 42 --out runs/202611_recall_v2/oracle/dataset.pt
+uv run python -m sheepshead.training.oracle_gate offline \
+    --dataset runs/202611_recall_v2/oracle/dataset.pt \
+    --out-dir runs/202611_recall_v2/oracle/gate \
+    --arch perceiver-recall-v2 --control-arch perceiver-recall-v2-gru-oracle \
+    --seeds 42,43 --dev-max 0.005 --max-epochs 25 --patience 3
 ```
 
-`oracle.log` records per-epoch validation MSE and per-stratum explained
-variance.
+The gate fits the run architecture's oracle (`candidate_s<seed>.pt`) and the
+control's (`control_s<seed>.pt`) at each seed and compares them row by row
+on the test split; `oracle.log` has the per-epoch validation MSE and the
+table of ΔEV by stratum, `oracle/gate/gate.json` the verdict. Finished fits
+are reused if the gate is interrupted. On a pass `oracle_init.pt` is the
+seed-42 candidate.
+
+On a fail the run halts and the operator chooses the oracle:
+
+```bash
+# continue on the control (recurrent) oracle
+uv run python -m sheepshead.training.oracle_gate adopt-control \
+    --ckpt runs/202611_recall_v2/bootstrap/final.pt \
+    --control-arch perceiver-recall-v2-gru-oracle
+cp runs/202611_recall_v2/oracle/gate/control_s42.pt runs/202611_recall_v2/oracle/oracle_init.pt
+# or keep the run's own oracle
+cp runs/202611_recall_v2/oracle/gate/candidate_s42.pt runs/202611_recall_v2/oracle/oracle_init.pt
+```
+
+With `oracle.control_arch: null` there are no gates: one `pretrain_oracle
+pretrain --arch <arch>` fit, as in 1.0.
 
 ### Phase 2: league
 
@@ -113,19 +178,30 @@ Generation `g` trains to the absolute episode `g × 1,000,000`.
 
 ```bash
 uv run train-ppo --phase league --resume <previous boundary checkpoint> \
-    --run-name rc_202609/league --league-dir runs/rc_202609/league/league \
+    --run-name 202611_recall_v2/league --league-dir runs/202611_recall_v2/league/league \
     --until 1000000 --save-interval 50000 --snapshot-interval 50000 \
     --greedy-eval-interval 50000 --greedy-eval-games 200 \
     --entropy-play-floor 0.28 --num-workers 8 --seed 42 \
     --worker-device mps --worker-compile default \
-    --seed-checkpoints 'runs/rc_202609/seeds/*.pt' \
-    --oracle-init runs/rc_202609/oracle/oracle_init.pt --no-entropy-controller
+    --seed-checkpoints 'runs/202611_recall_v2/seeds/*.pt' \
+    --oracle-init runs/202611_recall_v2/oracle/oracle_init.pt --no-entropy-controller \
+    --shadow-arch perceiver-recall-v2-gru-oracle \
+    --shadow-init runs/202611_recall_v2/oracle/gate/control_s42.pt \
+    --shadow-until 200000 --shadow-window 100000 \
+    --shadow-ev-margin 0.01 --shadow-sigma-margin 0.02
 ```
 
 - Generation 1 seeds the population with four copies of the bootstrap final
   (`seeds/`), loads the pretrained oracle and uses fixed entropy
   coefficients. From generation 2 the entropy controller takes over
   (`checkpoints/entropy_controller.json`).
+- Generation 1 also trains the control oracle as a shadow critic, on the
+  same minibatches and never read by the policy. Each update appends to
+  `checkpoints/shadow_gate.csv`; at episode 200,000 the trainer writes the
+  online gate's verdict to `checkpoints/shadow_gate.json` and drops the
+  shadow. On a fail it exits 3 and the run halts: re-run to keep the run's
+  own oracle, or first convert `checkpoint_200000.pt` with `oracle_gate
+  adopt-control` to continue on the control's.
 - League workers run inference on MPS with a compiled encoder. Other phases
   use CPU workers.
 - Each generation ends at a boundary checkpoint, which also joins the
@@ -142,7 +218,8 @@ It then logs an `aux readiness gen g: READY` / `NOT READY: ...` line and a
 decision line:
 
 ```
-gen 3: h2h +0.0312±0.0118 improving=True panel +0.0840 aux_ready=True -> continue (...)
+gen 3: h2h +0.0312±0.0118 improving=True panel +0.0840 panel-B -0.0310 aux_ready=True -> continue (...)
+tripwire generation_2: generation-2 composite +0.0974 against floor +0.0560 -> clear
 ```
 
 The rules behind the decision (`stop_rules.py`) are in the Training Program
@@ -154,42 +231,48 @@ One iteration `k` starts from θ_k and writes everything under
 `pi/iter<k>/`.
 
 ```bash
-# 1. corpus: 8,000 committee-acted games, every play node searched (~60 h)
-uv run python -m sheepshead.training.distill_corpus --ckpt <theta_k> \
-    --out-dir runs/rc_202609/pi/iter1/corpus --games 8000 --workers 8 --seed 20260903 \
+# 1. corpus: 8,000 policy-sampled games, every play node searched, leasters included (~50 h)
+uv run python -m sheepshead.training.distill_corpus --resume --ckpt <theta_k> \
+    --out-dir runs/202611_recall_v2/pi/iter1/corpus --games 8000 --workers 8 --seed 20260903 \
     --p-base 1.0 --boost-lead 1.0 --boost-cs 1.5 --p-min 0.05 --p-max 1.0 \
-    --committee-act-frac 1.0 --iters 256 --iters-schedule t0-lead:1024,t1-lead:512 \
-    --replicates 3 --node-telemetry runs/rc_202609/pi/iter1/corpus/nodes.jsonl \
-    --routed-encoder mps
-# 2. advantage fit, tilted targets, supervised projection (~2 h)
+    --committee-act-frac 0.0 --iters 256 --replicates 3 \
+    --node-telemetry runs/202611_recall_v2/pi/iter1/corpus/nodes.jsonl \
+    --iters-schedule t0-lead:1024,t1-lead:512 --search-leasters --routed-encoder mps
+# 2. row table, label-only tilted targets, supervised projection
 uv run python -m sheepshead.training.policy_iteration all \
-    --corpus-dir runs/rc_202609/pi/iter1/corpus --ckpt <theta_k> \
-    --out-dir runs/rc_202609/pi/iter1 --trunk-epochs 6 --lr 3e-5 --lambda-ret 10.0 --head-epochs 4
-# 3. certification (~1.2 h)
+    --corpus-dir runs/202611_recall_v2/pi/iter1/corpus --ckpt <theta_k> \
+    --out-dir runs/202611_recall_v2/pi/iter1 --trunk-epochs 6 --lr 3e-05 --lambda-ret 10.0 \
+    --head-epochs 4 --blend search --eta 0.014
+# 3. certification (~1.3 h)
 uv run python -m sheepshead.training.policy_iteration cert --ckpt <theta_k> \
-    --out-dir runs/rc_202609/pi/iter1 --cert-games 1000 --cert-seeds 4 --h2h-deals 8000
-# 4. bidding-only PG phase from the certified candidate (~8 h) and its cert (~0.4 h)
-uv run train-ppo --phase bidding --resume runs/rc_202609/pi/iter1/distill_epoch<N>.pt \
-    --run-name rc_202609/pi/iter1/bidding --league-dir runs/rc_202609/league/league \
-    --until 200000 --save-interval 200000 --snapshot-interval 0 --greedy-eval-interval 0 \
-    --num-workers 8 --seed 42
-uv run python -m sheepshead.training.policy_iteration cert --ckpt runs/rc_202609/pi/iter1/distill_epoch<N>.pt \
-    --out-dir runs/rc_202609/pi/iter1/bidding_cert --candidate runs/rc_202609/pi/iter1/bidding/final.pt \
+    --out-dir runs/202611_recall_v2/pi/iter1 --cert-games 1000 --cert-seeds 4 --h2h-deals 8000
+# 4. bidding-only PG phase from the certified candidate (~8 h) and its cert (~0.5 h)
+uv run train-ppo --phase bidding --resume runs/202611_recall_v2/pi/iter1/distill_epoch<N>.pt \
+    --run-name 202611_recall_v2/pi/iter1/bidding --league-dir runs/202611_recall_v2/league/league \
+    --until 200000 --save-interval 200000 --snapshot-interval 0 \
+    --greedy-eval-interval 50000 --greedy-eval-games 200 --num-workers 8 --seed 42
+uv run python -m sheepshead.training.policy_iteration cert --ckpt runs/202611_recall_v2/pi/iter1/distill_epoch<N>.pt \
+    --out-dir runs/202611_recall_v2/pi/iter1/bidding_cert --candidate runs/202611_recall_v2/pi/iter1/bidding/final.pt \
     --cert-games 1000 --cert-seeds 4 --h2h-deals 8000 --no-routed-reads
 ```
 
 | Step | What it does | Leaves behind |
 |---|---|---|
-| Corpus | θ_k plays 8,000 games; an ISMCTS committee scores the legal cards at every play node | `corpus/corpus_<shard>.pt`, `manifest.json`, `nodes.jsonl` |
-| Fit | fits an advantage model to the committee's Q values | `advantage_model.pt`, `oof_predictions.pt`, `fit_report.json`, `row_table.pt` |
-| Target | tilts θ_k's policy toward the estimated advantages | `targeted/`, `target_report.json` |
+| Corpus | θ_k plays 8,000 games, sampling its own policy; an ISMCTS committee scores the legal cards at every play node, leaster nodes with rollouts to the end of the hand | `corpus/corpus_<shard>.pt`, `manifest.json`, `nodes.jsonl` |
+| Fit | encodes every searched row (`--blend search` fits no advantage model) | `row_table.pt`, `fit_report.json` |
+| Target | tilts θ_k's policy by each node's own centered search Q at temperature η | `targeted/`, `target_report.json` |
 | Distill | trains the network toward the targets; the last epoch is the candidate | `distill_epoch<e>.pt`, `distill_log.jsonl`, `distill_best.json` |
-| Cert | convention probes, head-to-head and head-routed reads against θ_k | `cert.json` |
+| Cert | convention probes of the candidate and of θ_k, head-to-head and head-routed reads against θ_k, JD reveal reads | `cert.json` |
 | Bidding | PPO with the play network frozen, then a cert against the candidate | `bidding/final.pt`, `bidding_cert/cert.json` |
 
-- An interrupted corpus resumes with `--start-game <n>`.
+- An interrupted corpus resumes with `--resume`: it plays the games its
+  flushed shards lack.
 - A failed cert raises `NEEDS REVIEW`; what to do next is the operator's
-  call.
+  call. The bars: non-inferior to θ_k at 2 SE, bidding-route drift, partner
+  trump lead at least 96.5%, trick-0 defender trump lead at most 4%, and a
+  median play-logit spread no more than 0.3 below θ_k's.
+- After the cert the orchestrator reads two tripwires: the leaster-hand edge
+  (every iteration) and the play-only gain (iteration 1).
 - θ_{k+1} is the adopted bidding-phase checkpoint. It is also scored on
   PANEL-A and PANEL-B (`program/panel_iter<k>.npz`, `panelB_iter<k>.npz`),
   for the record only.
@@ -202,15 +285,23 @@ iter 1: compounding gain (play_only) +0.0036±0.0023; full h2h +0.0029±0.0025; 
 policy iteration STOP: <reason>
 ```
 
-The recipe and its adoption bars are in the CE Teacher notebook, §21.2.
+The recipe and its adoption bars are in the CE Teacher notebook, §21.2, as
+amended by the Sheepshead 2.0 Plan notebook, §5.
 
 ### Phase 4: final certification
 
 Under `final/`:
 
 - `release.pt`: the adopted checkpoint
-- `h2h_vs_<name>.json`: one per entry of `final.references` found on disk
+- `h2h_vs_<name>.json`: one per entry of `final.references` (1.1, 1.0, the
+  v2 release, 30M)
 - `exploit/gate_result.json`: the exploitability audit
+
+`report.md` and `program.log` carry the release reads: strength against
+`final.release_reference` (clean when the edge is above −2 SE) and the three
+convention probes against 1.0's final reads. The third read of the release
+criterion, the called-suit over-trump scan, is run by hand; the final phase
+prints its command. Nothing is enforced: the release is the operator's call.
 
 Exporting the model is a manual step. To serve it, point the API's
 `SHEEPSHEAD_MODEL_PATH` at `release.pt`.
@@ -233,10 +324,15 @@ population. The pipeline was validated this way with this config:
     "max_iterations": 1,
     "corpus_seed_base": 20260913
   },
-  "final": {"references": {}, "exploit_episodes": 0},
-  "gates": {"gen2_panel_min": -10.0}
+  "final": {"references": {}, "exploit_episodes": 0}
 }
 ```
+
+That run predates the 2.0 defaults. To repeat it as it ran, also pin the
+recipe fields the 2.0 plan changed: `"oracle": {"control_arch": null}` and,
+under `policy_iteration`, `"committee_act_frac": 1.0`, `"search_leasters":
+false`, `"blend": "fay-herriot"`, `"eta": 0.0097`, `"cross_fit": 5`,
+`"model_variance": "one-sided-head"`.
 
 With `bidding_first`, θ₀ gets a bidding phase as iteration 0, and iteration
 1's corpus comes from the adopted result. The measured results are in the CE
@@ -297,6 +393,9 @@ informational elsewhere.
 
 In `notebooks/`:
 
+- [Sheepshead_2.0_Plan_202611.md](../notebooks/Sheepshead_2.0_Plan_202611.md):
+  the 2.0 run. The four changes in §1–§4, gates, tripwires and the release
+  criterion in §5, the launch runbook in §8.
 - [Training_Program_Redesign_202609.md](../notebooks/Training_Program_Redesign_202609.md):
   the program. Phases in §4, stop rules and gates in §5, decision log in §0.
 - [CE_Teacher_Design_202608.md](../notebooks/CE_Teacher_Design_202608.md):
