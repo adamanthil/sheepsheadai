@@ -30,8 +30,10 @@ to start while a file named in `final.references`, `league.panel` or
 `uv run training-program` runs the whole program from one configuration tree
 (`sheepshead/training/program_config.py`). The defaults are the
 pre-registered run: since November 2026 the 2.0 retrain on
-`perceiver-recall-v2` (Sheepshead 2.0 Plan notebook). The 1.0 run's
-configuration is `runs/202609_recall_rc/program/config.json`.
+`perceiver-recall-v2` (Sheepshead 2.0 Plan notebook). The code that ran
+1.0 is at the tag `pipeline-1.0`; its configuration,
+`runs/202609_recall_rc/program/config.json`, loads there and is refused
+here.
 
 ```bash
 uv run training-program --run-name 202611_recall_v2             # the pre-registered run
@@ -39,8 +41,9 @@ uv run training-program --config runs/x/config.json      # a modified program
 uv run training-program --dry-run --run-name 202611_recall_v2   # print the config and first command
 ```
 
-`--config` takes JSON shaped like `ProgramConfig`; omitted fields keep their
-defaults. `--stop-after bootstrap`, `--stop-after oracle` or `--stop-after
+`--config` takes JSON shaped like `ProgramConfig`. It must name the recipe
+this tree runs (`"recipe": "2.0"`); fields it leaves out keep their
+defaults, and a field that does not exist is an error. `--stop-after bootstrap`, `--stop-after oracle` or `--stop-after
 iter<k>.<corpus|distill|cert|bidding>` pauses at that boundary; re-run
 without it to resume.
 
@@ -89,6 +92,10 @@ Markers in `program.log`: `▶` stage start (command beneath), `✔` completion,
 
 - Re-run the same command to resume. A stage whose output exists is skipped,
   and trainers continue from their last checkpoint.
+- A relaunch builds its configuration afresh, so a default edited in the
+  code since the last launch changes the run. Each field that differs from
+  the saved `config.json` is logged as a `★ config changed since the last
+  launch` line; read them before leaving a relaunched run alone.
 - Exit code 0 means `PROGRAM FINISHED`.
 - Exit code 2 means a gate failed, a tripwire tripped or a stage crashed.
   `program.log` has a `NEEDS REVIEW: ...` line.
@@ -115,8 +122,10 @@ end, at generation 2 and at the handoff; the play-only gain of iteration 1;
 and any iteration whose leaster-hand edge is more than 2 SE negative.
 
 The commands below are the ones the orchestrator issues, for a run named
-`202611_recall_v2`. They must be kept in sync with `run_training_program.py` by
-hand; `--dry-run` and `program.log` show the real ones.
+`202611_recall_v2`, showing the arguments the program sets. The orchestrator
+builds each from the stage's own argument declaration
+(`sheepshead/training/program_stages.py`) and spells out every value,
+defaults included; `program.log` has the full lines.
 
 ### Phase 0: bootstrap
 
@@ -333,7 +342,8 @@ population. The pipeline was validated this way with this config:
 ```
 
 That run used the 1.0 recipe (committee acting, the advantage model and its
-Fay–Herriot blend), which is no longer in the tree. Check out the tag
+Fay–Herriot blend), which is no longer in the tree: this tree refuses the
+config, which names no recipe and so predates 2.0. Check out the tag
 `pipeline-1.0` to repeat it as it ran.
 
 With `bidding_first`, θ₀ gets a bidding phase as iteration 0, and iteration
