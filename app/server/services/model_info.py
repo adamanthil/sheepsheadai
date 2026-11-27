@@ -27,7 +27,7 @@ _ID_TO_CARD[UNDER_CARD_ID] = UNDER_TOKEN
 
 def _build_card_embeddings(agent) -> Optional[AnalyzeCardEmbeddings]:
     card_table = getattr(agent.encoder, "card", None)
-    if card_table is None:  # onehot-ff has no card-embedding table
+    if card_table is None:  # an encoder without a card-embedding table
         return None
 
     weight = card_table.weight.detach().cpu().numpy()

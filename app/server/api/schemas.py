@@ -722,7 +722,7 @@ class AnalyzeModelResponse(BaseModel):
     hasAuxHeads: bool
     hasOracle: bool
     gamma: float
-    # None for architectures without a card-embedding table (onehot-ff).
+    # None for an encoder without a card-embedding table.
     cardEmbeddings: Optional[AnalyzeCardEmbeddings] = None
 
 
