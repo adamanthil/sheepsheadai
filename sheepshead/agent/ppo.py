@@ -7,6 +7,11 @@ import torch.nn.functional as F
 import torch.optim as optim
 
 from sheepshead.agent.architectures.registry import get_spec
+from sheepshead.agent.checkpoint import (
+    load_network_states,
+    read_checkpoint,
+    write_checkpoint,
+)
 from sheepshead.agent.observation import LegacyObservation
 from sheepshead.agent.oracle import load_oracle_state
 from sheepshead.game import (
@@ -2347,210 +2352,24 @@ class PPOAgent:
         return self._collect_update_stats(t_update_start, targets, acc)
 
     def save(self, filepath):
-        """Save model parameters.
-
-        Oracle-mode agents additionally persist the privileged critic under
-        OPTIONAL keys; every existing checkpoint consumer ignores them.
-        ``optimizer_steps_total`` is likewise optional (0 when absent), so
-        limited-mode saves stay load-compatible with every historical
-        consumer."""
-        critic_state = self.critic.state_dict()
-        if self.critic.value_trunk is getattr(self.critic, "critic_adapter", None):
-            # Shim-aliased agent (see _apply_legacy_value_trunk_shim): the
-            # aliased module serializes under BOTH prefixes, and the shallow
-            # value_trunk.* copies would half-load into a fresh deep trunk on
-            # reload. Strip them so the re-save is canonical legacy format,
-            # which the shim recognizes.
-            critic_state = {
-                k: v for k, v in critic_state.items() if not k.startswith("value_trunk")
-            }
-        payload = {
-            "arch": self.arch_name,
-            "gamma": self.gamma,
-            "encoder_state_dict": self.encoder.state_dict(),
-            "actor_state_dict": self.actor.state_dict(),
-            "critic_state_dict": critic_state,
-            "actor_optimizer": self.actor_optimizer.state_dict(),
-            "critic_optimizer": self.critic_optimizer.state_dict(),
-            "optimizer_steps_total": self.optimizer_steps_total,
-        }
-        if self.oracle_critic is not None:
-            payload["critic_mode"] = self.critic_mode
-            payload["oracle_state_dict"] = self.oracle_critic.state_dict()
-            payload["oracle_optimizer"] = self.oracle_optimizer.state_dict()
-            payload["oracle_aux_heads"] = self.oracle_critic.has_aux_heads
-        if self.shadow_critic is not None:
-            payload["shadow_state_dict"] = self.shadow_critic.state_dict()
-            payload["shadow_optimizer"] = self.shadow_optimizer.state_dict()
-        torch.save(payload, filepath)
-
-    def _apply_legacy_value_trunk_shim(self, critic_state_dict, missing) -> bool:
-        """Inference-compatibility shim for pre-value_trunk checkpoints.
-
-        Older checkpoints (e.g. the pfsp-ppo-30M-baseline tag,
-        models/pfsp-swish-30m.pt) predate the dedicated deep ``value_trunk``
-        and trained the value head off ``critic_adapter`` directly. A naive
-        strict=False load leaves the new ``value_trunk.*`` at random init, so
-        ``forward`` bootstraps the value off noise (~uncorrelated with the
-        trained value fn) -- silently corrupting any ISMCTS critic bootstrap.
-        Detect that case and re-point the value path at the trained
-        ``critic_adapter`` so legacy checkpoints evaluate exactly as they
-        were trained. Returns True when the shim fired.
-
-        Two checkpoint signatures qualify:
-        * the original legacy format: no ``value_trunk.*`` keys at all;
-        * an aliased re-save: a shimmed agent saved again by a save() that
-          predates the value_trunk strip (e.g. the league seeding path
-          re-persisting loaded members), so the aliased module serialized
-          under both prefixes -- ``value_trunk.*`` exists but is a shallow
-          copy of ``critic_adapter.*`` (no deep ``value_trunk.3``).
-        One rule covers both: every ``value_trunk.*`` key the checkpoint
-        does have must be tensor-equal to its ``critic_adapter.*``
-        counterpart (vacuously true for the original format). A genuinely
-        truncated deep-trunk checkpoint fails the equality and still warns."""
-        if not any(k.startswith("value_trunk") for k in missing):
-            return False
-        adapter = getattr(self.critic, "critic_adapter", None)
-        if adapter is None or not any(
-            k.startswith("critic_adapter.") for k in critic_state_dict
-        ):
-            return False
-        prefix = "value_trunk."
-        for k, v in critic_state_dict.items():
-            if not k.startswith(prefix):
-                continue
-            twin = critic_state_dict.get("critic_adapter." + k[len(prefix) :])
-            if twin is None or not torch.equal(v, twin):
-                return False
-        self.critic.value_trunk = adapter
-        return True
+        """Write this agent's checkpoint (``checkpoint.write_checkpoint``)."""
+        write_checkpoint(self, filepath)
 
     def load_network_states(self, checkpoint, source: str = "<checkpoint>"):
-        """Copy encoder/actor/critic tensors from a checkpoint payload and
-        reset per-player memories.
-
-        The single network-load path: both full checkpoint loads
-        (``PPOAgent.load``) and the league workers' weight refreshes
-        (league_worker.league_worker_play) go through here, so the non-strict
-        critic handling and the legacy value_trunk shim cannot drift apart.
-        ``source`` only labels the printed diagnostics."""
-        self.encoder.load_state_dict(checkpoint["encoder_state_dict"])
-        self.actor.load_state_dict(checkpoint["actor_state_dict"])
-        missing, unexpected = self.critic.load_state_dict(
-            checkpoint["critic_state_dict"], strict=False
-        )
-        if self._apply_legacy_value_trunk_shim(
-            checkpoint["critic_state_dict"], missing
-        ):
-            print(
-                f"Note: {source} carries no trained value_trunk; routing the value "
-                f"head through the trained critic_adapter (legacy critic compatibility)."
-            )
-        elif missing or unexpected:
-            print(
-                f"Warning: critic load mismatch for {source}: "
-                f"missing={list(missing)} unexpected={list(unexpected)}"
-            )
-        # Optional payload extras (league worker weight refreshes carry them
-        # when the main agent trains with an oracle critic / non-default
-        # gamma, so worker-side ISMCTS teachers stay calibrated — oracle
-        # leaves and search discounting match the main process).
-        if self.oracle_critic is not None and "oracle_state_dict" in checkpoint:
-            # Aux heads may be present on one side only; any other mismatch
-            # raises (load_oracle_state).
-            load_oracle_state(self.oracle_critic, checkpoint["oracle_state_dict"])
-        if "gamma" in checkpoint:
-            self.gamma = float(checkpoint["gamma"])
-        self._player_memories = {}
+        """Copy the networks from a checkpoint payload and reset per-player
+        memories (``checkpoint.load_network_states``)."""
+        load_network_states(self, checkpoint, source=source)
 
     def load(self, filepath, load_optimizers: bool = True, checkpoint=None):
-        """Load model parameters.
-
-        Parameters
-        ----------
-        filepath : str
-            Path to checkpoint file
-        load_optimizers : bool
-            If True, also loads optimizer states. For population/inference agents,
-            pass False to skip optimizer loading entirely.
-        checkpoint : dict, optional
-            A checkpoint already read via ``torch.load``. Lets callers that
-            build many agents from one file (e.g. the game server) skip the
-            per-agent disk read; ``load_state_dict`` copies tensors, so agents
-            never alias the shared checkpoint.
-        """
-        if checkpoint is None:
-            checkpoint = torch.load(filepath, map_location=device)
-
-        # Architecture guard: refuse to copy tensors across architecture
-        # variants. Checkpoints predating the registry carry no "arch" key
-        # and are, by construction, the full architecture.
-        # Restore the training-time discount when the checkpoint recorded it.
-        # Checkpoints predating gamma persistence (2026-08) keep the
-        # constructor default; trainers that override gamma via CLI do so
-        # AFTER load, so their override still wins. Search-time consumers
-        # (ISMCTS leaf/terminal discounting) read agent.gamma, so a loaded
-        # agent must carry the gamma its critic was trained against.
-        if "gamma" in checkpoint:
-            self.gamma = float(checkpoint["gamma"])
-
-        ckpt_arch = checkpoint.get("arch", "full")
-        if ckpt_arch != self.arch_name:
-            raise ValueError(
-                f"Checkpoint arch '{ckpt_arch}' does not match agent arch "
-                f"'{self.arch_name}' ({filepath}). Construct the agent with "
-                f"arch='{ckpt_arch}' or use ppo.load_agent()."
-            )
-
-        self.load_network_states(checkpoint, source=str(filepath))
-        self.optimizer_steps_total = int(checkpoint.get("optimizer_steps_total", 0))
-
-        # Oracle critic: optional checkpoint keys. An oracle-mode agent
-        # resuming a limited checkpoint keeps its fresh-init oracle — the
-        # expected baseline→oracle warm start. Limited agents ignore the keys.
-        if self.oracle_critic is not None:
-            if "oracle_state_dict" in checkpoint:
-                self.oracle_loaded_from_checkpoint = True
-                # A headed oracle may warm-start from a pre-head checkpoint
-                # (fresh-init heads) and a headless one may consume a headed
-                # checkpoint (heads dropped); anything else raises.
-                missing, unexpected = load_oracle_state(
-                    self.oracle_critic, checkpoint["oracle_state_dict"]
-                )
-                if missing:
-                    print(
-                        "Note: oracle checkpoint has no aux heads; heads start fresh."
-                    )
-                if unexpected:
-                    print(
-                        "Note: dropping oracle aux-head weights (agent "
-                        "built without heads)."
-                    )
-            else:
-                print(
-                    f"Note: {filepath} has no oracle critic; warm-starting the "
-                    "oracle value network from fresh init."
-                )
-
-        # Optimizers: best-effort restore; fall back to fresh states if shapes changed
-        if load_optimizers:
-            try:
-                self.actor_optimizer.load_state_dict(checkpoint["actor_optimizer"])
-                self.critic_optimizer.load_state_dict(checkpoint["critic_optimizer"])
-                # Refresh LR ratios after loading optimizer state (ratios may have changed)
-                self._actor_lr_ratios = self._capture_actor_lr_ratios()
-            except ValueError as e:
-                print(f"Warning: could not load optimizer state from {filepath}: {e}")
-            if self.oracle_optimizer is not None and "oracle_optimizer" in checkpoint:
-                try:
-                    self.oracle_optimizer.load_state_dict(
-                        checkpoint["oracle_optimizer"]
-                    )
-                except ValueError as e:
-                    print(
-                        f"Warning: could not load oracle optimizer state from "
-                        f"{filepath}: {e}"
-                    )
+        """Load a checkpoint into this agent (``checkpoint.read_checkpoint``).
+        ``checkpoint`` is a payload already read with ``torch.load``."""
+        read_checkpoint(
+            self,
+            filepath,
+            load_optimizers=load_optimizers,
+            checkpoint=checkpoint,
+            map_location=device,
+        )
 
 
 def load_agent(
