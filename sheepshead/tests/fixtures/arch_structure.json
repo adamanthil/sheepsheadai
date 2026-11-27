@@ -4433,7 +4433,7 @@
    "spec_has_aux_heads": true
   }
  },
- "perceiver-recall-seated": {
+ "perceiver-recall-v2": {
   "keys": {
    "actor": [
     "actor_adapter.0.bias",

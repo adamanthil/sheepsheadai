@@ -14,7 +14,7 @@ from sheepshead.agent.observation import (
 from sheepshead.agent.ppo import PPOAgent
 from sheepshead.game import ACTIONS, Game
 
-CURRENT_ARCHITECTURES = {"perceiver-recall-seated"}
+CURRENT_ARCHITECTURES = {"perceiver-recall-v2"}
 PASS = ACTIONS.index("PASS") + 1
 OPENING_LEADER_REL = [(1, 1), (2, 5), (3, 4), (4, 3), (5, 2)]
 
@@ -102,6 +102,6 @@ def test_seat_reaches_the_seated_trunk_but_not_the_seatless_one():
             return agent.encoder.encode_batch([state])["all_tokens"]
 
     assert not torch.equal(
-        encoded("perceiver-recall-seated", 1), encoded("perceiver-recall-seated", 5)
+        encoded("perceiver-recall-v2", 1), encoded("perceiver-recall-v2", 5)
     )
     assert torch.equal(encoded("perceiver-recall", 1), encoded("perceiver-recall", 5))

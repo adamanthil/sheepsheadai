@@ -784,7 +784,7 @@ register(
 
 register(
     ArchitectureSpec(
-        name="perceiver-recall-seated",
+        name="perceiver-recall-v2",
         description=(
             "perceiver-recall under the current observation: leader_rel "
             "carries the seat relative to the dealer from the deal on, to "

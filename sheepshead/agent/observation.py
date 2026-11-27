@@ -20,7 +20,7 @@ nothing and receives ``get_state_dict`` as it stands:
   (Blind_Bury_Ablation_202608 §1). Architectures registered before
   September 2026 were trained on observations that carried these keys.
 - ``leader_rel`` was 0 before play for every architecture registered before
-  ``perceiver-recall-seated``; those keep seeing 0, in the oracle's
+  ``perceiver-recall-v2``; those keep seeing 0, in the oracle's
   full-information observation as well.
 
 ``observation_for(player, agent)`` and ``oracle_observation_for(player,

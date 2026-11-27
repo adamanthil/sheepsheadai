@@ -156,7 +156,7 @@ class TestObservationContract:
         }
         assert recall == set(RECALL_LADDER) | {
             "perceiver-recall-pickseat",
-            "perceiver-recall-seated",
+            "perceiver-recall-v2",
         }
 
 
