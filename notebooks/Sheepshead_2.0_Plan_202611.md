@@ -1,31 +1,27 @@
 # Sheepshead AI 2.0 Plan (November 2026)
 
-**Status (2026-11-22): PLANNING, reviewed.** The design below is decided except
-where marked. Of the 2.0 changes, only the observation contract in §1 is built;
-it is on `main` with the 1.1 release. The 11-20 review (§7) changed leaster
-search to terminal rollouts. On 11-22 the operator settled every open decision
-(§5): both oracle gates, the release criterion, the tripwires and the leaster
-cert rule. The acting-mode twin, dropped on 11-22, was reopened on 11-24 and read
-on 11-25: policy sampling matched committee acting in one step
-(`Acting_Mode_Twin_202611.md`). On 11-25 the operator decided that 2.0's corpus
-samples the policy at every node, and on 11-26 that distillation uses the search
-labels directly, without the advantage model and Fay–Herriot blend (§5). The
-play-logit-spread cert bar becomes relative to θ_k (11-26). No decision is open; the
-operator may revisit auto-tuning the tilt temperature before launch.
+**Status (2026-11-27): BUILT, ready to launch.** Every change in the scope
+table is built on `main` and the four pre-launch gates pass (§5). The
+orchestrator's defaults are the 2.0 run; §8 is the launch runbook. The design
+was settled by the operator on 11-22 (both oracle gates, the release criterion,
+the tripwires, the leaster cert rule), 11-25 (the corpus samples the policy at
+every node, `Acting_Mode_Twin_202611.md`) and 11-26 (label-only distillation,
+the relative spread bar, the JD reveal reads). One number changed in the build
+and wants the operator's eye before launch: the three panel tripwire floors
+were re-read on today's panel files and moved up (§5).
 
 ## Open before launch
 
-No operator decisions remain. What is left is work, plus one item the operator may
-revisit (item 5):
+Nothing is left to build. Two items are the operator's:
 
-| # | Item | What is needed |
+| # | Item | State |
 |---|---|---|
-| 1 | Build | History oracle, bury head, leaster search with terminal routing, shadow critic and offline gate driver (§5 build order). None started |
-| 2 | Pre-launch gates | The four in §5 |
-| 3 | Panel references | Check that 1.0's recorded panel reads pair with reads on today's panels; if not, re-read 1.0's tripwire checkpoints (§5) |
-| 4 | Spread bar | Build the relative play-logit-spread bar: fail when the candidate is more than 0.3 below θ_k (§5, "Distillation target") |
-| 5 | Tilt temperature (may revisit) | η is fixed at 0.014 for now. The operator may replace it with an auto-tuned η before launch, for example solving η each iteration to hit a target KL p50. Not decided; nothing is built for it |
-| 6 | JD reveal probes | Build the two informational cert reads: reveal-trick distribution and trick-0 JD rate. They gate nothing (§5, "JD reveal probes") |
+| 1 | Build | Done 11-27: history oracle, bury head, leaster search with terminal rollouts, shadow critic, offline gate driver, relative spread bar, JD reveal reads, tripwires (§5 build order; commits in the log) |
+| 2 | Pre-launch gates | All four pass (§5) |
+| 3 | Panel references | 1.0's recorded panel reads do not pair with today's panels: the members moved to `models/` on 10-27, which changes the seat draws. 1.0's tripwire checkpoints were re-read; the floors in §5 are the re-read levels. **Operator: confirm the floors**, the handoff one in particular |
+| 4 | Spread bar | Built: the cert fails a candidate more than 0.3 below θ_k's spread on the same seeds |
+| 5 | Tilt temperature (may revisit) | η is fixed at 0.014 (`PolicyIterationConfig.eta`). Auto-tuning it per iteration is not built; if nothing changes before launch, 0.014 stands |
+| 6 | JD reveal probes | Built: both reads in every cert, for the candidate and θ_k. They gate nothing |
 
 ## Scope of 2.0
 
@@ -35,10 +31,10 @@ the model and the training recipe:
 
 | # | Change | 1.0 today | 2.0 | Kind | Status | Detail |
 |---|---|---|---|---|---|---|
-| 1 | **Seat at the pick** | `leader_rel` is 0 before play, so the agent cannot see its position relative to the dealer | The seat reaches the trunk and the oracle from the deal on | Observation | Contract built | §1 |
-| 2 | **History oracle** | Recurrent oracle that must learn to recall who played what | Feed-forward oracle with one token per card and its location, about 6× faster to fit | Architecture | Designed; not built | §2 |
-| 3 | **Separate bury head** | BURY and UNDER share the play pointer, so they stop improving after the league | Their own pointer and bilinear term, trained in the bidding PPO phase | Architecture | Designed; not built | §3 |
-| 4 | **Leaster search** | Leaster play is held to θ_k by retention and never improves in policy iteration | Leasters are searched, with rollouts played to the end of the hand | Training recipe | Designed; not built | §4 |
+| 1 | **Seat at the pick** | `leader_rel` is 0 before play, so the agent cannot see its position relative to the dealer | The seat reaches the trunk and the oracle from the deal on | Observation | Built | §1 |
+| 2 | **History oracle** | Recurrent oracle that must learn to recall who played what | Feed-forward oracle with one token per card and its location, about 6× faster to fit | Architecture | Built | §2 |
+| 3 | **Separate bury head** | BURY and UNDER share the play pointer, so they stop improving after the league | Their own pointer and bilinear term, trained in the bidding PPO phase | Architecture | Built | §3 |
+| 4 | **Leaster search** | Leaster play is held to θ_k by retention and never improves in policy iteration | Leasters are searched, with rollouts played to the end of the hand | Training recipe | Built | §4 |
 
 Two recipe simplifications ride along, both decided from ablations on 1.0's corpora
 (§5): the corpus samples the policy at every node, and distillation targets are built
@@ -81,9 +77,9 @@ the architecture name carries no release number.
 1. Finish run 2, score the tool's seat accuracy, certify against 1.0 and run 1,
    and ship it as 1.1 unless it is clearly worse (§6).
 2. Build the history oracle, bury head and leaster search, and pass the
-   pre-launch gates (§5).
-3. Launch the `perceiver-recall-v2` retrain. The offline and online oracle gates
-   run inside it, after bootstrap.
+   pre-launch gates (§5). Done 11-27.
+3. Launch the `perceiver-recall-v2` retrain (§8). The offline and online oracle
+   gates run inside it, after bootstrap.
 
 ## 1. Seat at the pick
 
@@ -131,9 +127,9 @@ bypassed gate cannot fail loudly.
 ### In the 2.0 architecture
 
 `perceiver-recall-v2` uses the plain `perceiver-recall` builders under the current
-observation, with no residual and no masking. It is registered in `5ee887a` as
-`perceiver-recall-seated`, to be renamed when the oracle is built; no checkpoints
-exist under that name. Because seat is available while the pick head still has
+observation, with no residual and no masking. It was registered in `5ee887a` as
+`perceiver-recall-seated` and renamed on 11-27 (`3c384a9`); no checkpoints
+existed under the old name. Because seat is available while the pick head still has
 high entropy, the entropy limit seen in the 1.1 residual (§6) should not apply.
 How much a retrain gains from seat alone is unmeasured.
 
@@ -334,14 +330,14 @@ oracle network (D4–D5); registry and load guard (D6–D7); plumbing (D8); bury
 (§3); leaster search with terminal routing (§4); corpus acting mode and distillation target (below); gate
 tooling and final references (below). Build from `main`.
 
-**Before launch.**
+**Before launch.** All four passed on 11-27.
 
-| Gate | Test | Pass |
-|---|---|---|
-| Table correctness | Full games, both modes, including called under, alone and leaster | All 32 cards located at every decision; bit-equal to the probe's `build_card_locations` replay |
-| No regression | `check_goldens` (the arch goldens exclude the oracle; the search goldens exercise the recurrent oracle through its leaves), plus θ₆'s oracle values over 400 full games | Every existing comparison bit-identical; θ₆'s oracle values differ by exactly 0 |
-| Distill trains the oracle | One distill epoch on the history oracle (D8) | Oracle weights change |
-| References present | Every path in `FinalConfig.references` at launch | All exist; a missing file is otherwise skipped with only a log line, at the end of the run |
+| Gate | Test | Pass | Result |
+|---|---|---|---|
+| Table correctness | Full games, both modes, including called under, alone and leaster | All 32 cards located at every decision; bit-equal to the probe's `build_card_locations` replay | Pass: 800 random-play games, 27,894 decisions, 343 alone, 20 leasters, 16 under calls (`test_card_locations.py`) |
+| No regression | `check_goldens` (the arch goldens exclude the oracle; the search goldens exercise the recurrent oracle through its leaves), plus θ₆'s oracle values over 400 full games | Every existing comparison bit-identical; θ₆'s oracle values differ by exactly 0 | Pass: every architecture and the search fixture bit-identical through the oracle commits (the bury-head commit changes `perceiver-recall-v2` alone, by its trailer); 14,218 oracle values of the 1.0 release identical before and after, max difference 0 |
+| Distill trains the oracle | One distill epoch on the history oracle (D8) | Oracle weights change | Pass (`test_label_only_distill.py`): over half the oracle's tensors move, and the epoch logs an oracle loss |
+| References present | Every path in `FinalConfig.references` at launch | All exist; a missing file is otherwise skipped with only a log line, at the end of the run | Pass, and now enforced: the orchestrator refuses to start while a reference or panel file is missing |
 
 **Corpus acting mode: policy sampling at every node (operator, 11-25).** 1.0's corpus
 played the committee's argmax at resolved searched nodes and sampled the policy elsewhere.
@@ -431,20 +427,30 @@ trick-0 JD rate 16.6% (11.7% when leading). That study found every way of holdin
 longer loses points, so a later reveal is not a target. To build: the two reads in the
 cert's convention pass, from the node record of `runs/jd_concealment_202611/jd_engine.py`.
 
-**Gate tooling (to build).** `stop_after` only accepts `iter{k}.{stage}`, so the offline
-gate needs a pause point after oracle pretraining.
+**Gate tooling (built 11-27, `training/oracle_gate.py`).**
 
-- Offline gate: a driver for the four fits on the run's own dataset, using the production
-  classes and reporting the paired ΔMSE by stratum, adapted from
-  `research/oracle_history_probe.py`.
-- Online gate: a shadow critic in the league trainer. A second oracle (recurrent) with
-  its own optimizer trains on the same batches, loss and epochs as the baseline oracle;
-  its values never enter the advantages. Log per-row squared error for both, and the
-  advantage σ computed from each on the same rollouts. The shadow exists only for the
-  gate: at 200k episodes the trainer stops evaluating and training it and drops its
-  module and optimizer, so the rest of the run pays for the history oracle alone. Build
-  it with an explicit end episode, and test that the run after 200k matches a run that
-  never had a shadow.
+- Pause point: `--stop-after oracle` pauses after pretraining and the offline gate
+  (`bootstrap` is accepted too). A failed gate halts without it.
+- Offline gate: `oracle_gate offline` makes the four fits on the run's own dataset with
+  the production classes and `pretrain_oracle`'s recipe, and writes the paired ΔMSE and
+  ΔEV by stratum and the verdict to `oracle/gate/gate.json`. Finished fits are reused, so
+  an interrupted gate resumes. The run's `oracle_init.pt` is `candidate_s42.pt`, which is
+  bit-identical to `pretrain_oracle pretrain --seed 42`. The dataset stores every
+  post-trick frame, so the one dataset fits both layouts.
+- Online gate: a shadow critic in the league trainer (`--shadow-arch`, `--shadow-init`,
+  `--shadow-until`). The recurrent oracle starts from `control_s42.pt`, has its own
+  optimizer, and trains on the same minibatches, loss and epochs as the baseline oracle,
+  including the oracle-only extra epochs; its values never enter the advantages. Each
+  update appends both critics' squared error against the realized return and the pick
+  and play advantage sums under each baseline to `league/checkpoints/shadow_gate.csv`. At
+  200k episodes the trainer pools the last 100k, writes `shadow_gate.json`, and drops the
+  shadow's module and optimizer; on a fail it first saves the checkpoint with the shadow
+  in it and exits 3. A run with a shadow ends bit-identical to one without, in every
+  network including the history oracle (`test_oracle_gate.py`). A restart inside the
+  window resumes the shadow from the checkpoint; one past 200k attaches none.
+- Continuing on the recurrent oracle after a failed gate: `oracle_gate adopt-control`
+  re-saves a checkpoint as `perceiver-recall-v2-gru-oracle`. The policy tensors are
+  untouched, and a shadow critic and its optimizer become the oracle. §8 has the steps.
 
 **Final comparison.** `FinalConfig.references` becomes:
 
@@ -467,7 +473,10 @@ faster architecture, so matching 1.1 is enough to release.
 | Called-suit over-trump | Fresh-deal scan, 4,000 seeds (`Arm_D_Review_202610.md` §9.19) | Hoped no higher than θ₆'s 21.9% ± 2.3 overall, 9.5% ± 3.0 at trick 0 |
 
 All three clean: release. Any other outcome, including a mixed one: the operator
-reviews and makes the call. If the strength read is within noise, the operator decides
+reviews and makes the call. The final phase records the first two reads as clean or
+not (strength: edge above −2 SE; conventions: within 1 point of 1.0's reads on the
+wrong side) and prints the command for the third, which is a research instrument the
+operator runs on `final/release.pt`. Nothing is enforced. If the strength read is within noise, the operator decides
 then whether a larger read is worth its cost (32,000 deals/mode would give an SE near
 0.003). 1.0's recorded reads serve as 1.1's baseline: 1.1's encoder
 and all 23 of 1.0's actor tensors are bit-identical to 1.0's (checked 11-22), and the
@@ -478,17 +487,46 @@ which hands get picked differs (3.3% of deal-seats in the cert).
 stage behind 1.0's curve. A trip halts for operator review; it is not an automatic kill.
 Composite is the per-deal PANEL-A ∪ PANEL-B mean.
 
-| Point | 1.0 read | Trips if | Why here |
-|---|---|---|---|
-| Bootstrap end (400k) | Composite −0.233 (±0.03) | Composite below −0.31, 1.0's 300k level | Where the separate bury head would show |
-| Generation 2 boundary | Composite about +0.086 (PANEL-A +0.215, PANEL-B −0.044) | Composite below +0.041, 1.0's generation-1 level | First read with the history oracle as baseline. Replaces the PANEL-A ≥ +0.06 bar |
-| Handoff | Composite +0.116 | Composite below +0.075 | Before about 19 days of policy iteration |
-| Iteration 1 cert | Play-only +0.0198 ± 0.0029 | Play-only below +0.010 | Before iteration 2's two-day corpus |
+| Point | 1.0 read, recorded | 1.0 re-read 11-27 | Trips if (set 11-22) | Trips if (as built) | Why here |
+|---|---|---|---|---|---|
+| Bootstrap end (400k) | Composite −0.233 | −0.230 | Below −0.31, 1.0's 300k level | Below **−0.294**, 1.0's 300k re-read | Where the separate bury head would show |
+| Generation 2 boundary | Composite +0.086 (PANEL-A +0.215, PANEL-B −0.044) | +0.097 (+0.227, −0.032) | Below +0.041, 1.0's generation-1 level | Below **+0.056**, 1.0's generation-1 re-read | First read with the history oracle as baseline. Replaces the PANEL-A ≥ +0.06 bar |
+| Handoff | Composite +0.116 | +0.135 | Below +0.075 | Below **+0.094** (see below) | Before about 19 days of policy iteration |
+| Iteration 1 cert | Play-only +0.0198 ± 0.0029 | n/a | Play-only below +0.010 | Unchanged | Before iteration 2's two-day corpus |
 
-The existing health gates stay: bootstrap escape by 30k episodes, and the convention hard
-bounds each generation (partner trump lead ≥ 50%, defender trump lead at trick 0 ≤ 10%).
-The panels were re-keyed on 10-27; confirm recorded reads still pair with new ones, or
-re-read 1.0's checkpoints at these points before launch.
+**Re-read of 1.0's tripwire checkpoints (11-27).** The recorded reads named the panel
+members by their old `runs/...` paths; the members now sit in `models/`, the field's
+seat order is taken over the paths, and so the seat draws differ. Same members and
+deals, not pairable per deal. Each point was re-read as the same three-checkpoint
+composite on 3,996 deals (`runs/202609_recall_rc/panel_rereads_202611/`; composite SE
+0.010–0.015):
+
+| Point | PANEL-A, recorded → re-read | PANEL-B, recorded → re-read | Composite, recorded → re-read |
+|---|---|---|---|
+| Bootstrap 300k | −0.146 → −0.112 | −0.470 → −0.477 | −0.308 → −0.294 |
+| Bootstrap 400k | −0.065 → −0.047 | −0.401 → −0.413 | −0.233 → −0.230 |
+| Generation 1 | +0.178 → +0.207 | −0.096 → −0.096 | +0.041 → +0.056 |
+| Generation 2 | +0.215 → +0.227 | −0.044 → −0.032 | +0.086 → +0.097 |
+| Generation 3 | +0.210 → +0.245 | −0.057 → −0.049 | +0.077 → +0.098 |
+| Generation 8 (handoff) | +0.238 → +0.268 | −0.006 → +0.002 | +0.116 → +0.135 |
+
+PANEL-A reads 0.012–0.034 higher on today's seat draws at every point; PANEL-B moves
+by 0.012 or less. The first two floors are defined as 1.0's level at a named point, so
+they take that point's re-read. The handoff floor was a number, +0.075 against 1.0's
++0.116; it is moved by the +0.019 the re-read moved 1.0's handoff, to +0.094. 1.0's generation 3,
+which the +0.075 sat just under (recorded +0.077), re-reads +0.098, so reading the
+floor as "1.0's generation-3 level" would land within 0.004 of it.
+**This is the one judgment in the rebasing; the operator should confirm it or set
+`GateConfig.handoff_composite_min`.**
+
+A tripwire is read once and recorded in the program state. A trip halts with exit 2;
+relaunching the same command continues past it (the 1.0 generation-2 gate could only be
+passed by editing its threshold).
+
+The existing health gates stay: bootstrap escape by 30k episodes (watched by the
+operator; the orchestrator checks only the bootstrap's final greedy leaster rate), and
+the convention hard bounds each generation (partner trump lead ≥ 50%, defender trump
+lead at trick 0 ≤ 10%).
 
 **Inside the run (thresholds pre-registered by the operator, 2026-11-09).**
 
@@ -533,7 +571,10 @@ replace the release without passing this check.
 - Leaster search: the leaster-hand cert edge after the first policy iteration, against
   the series in §4. The edge has an SE of 0.007–0.012 per iteration. If it reads more
   than 2 SE negative at any cert, the run halts for review (operator, 11-22); the goal
-  is no worse than 1.0. No pre-launch leaster twin is planned.
+  is no worse than 1.0. No pre-launch leaster twin is planned. Built as a tripwire on
+  each iteration's distill cert (not the bidding cert, whose leaster hands differ by
+  who picked). 1.0's own series would have tripped it once: iteration 5 read −0.0219 ±
+  0.0077, 2.8 SE negative, and iteration 2 read 1.9 SE negative.
 - Bury head: bury entropy and the picker's bury quality through bootstrap, because the
   head no longer inherits play's early gradients. The review suggested measuring the
   stake first with a function-preserving surgery on θ₆; the operator declined (11-20)
@@ -764,6 +805,138 @@ live action; 3 replicates per config; reference 2048 iterations to terminal
 Accepted: a release criterion and trajectory tripwires (both set 11-22, §5), a fixed seed for `--oracle-init` (D9), and the L3 wording (confirmed). Declined:
 the bury-head pre-measurement (§5).
 
+## 8. Launch runbook (2026-11-27)
+
+The orchestrator's defaults are the 2.0 run, so the launch is the program's ordinary
+command. Run everything from the repository root.
+
+### Launch
+
+```sh
+# 1. What will run: the full configuration and the generation-1 trainer command.
+uv run --frozen training-program --run-name 202611_recall_v2 --dry-run
+
+# 2. Launch. The orchestrator checks that every reference and panel file exists,
+#    takes the run's lock, and works through the five phases.
+mkdir -p runs/202611_recall_v2
+nohup uv run --frozen training-program --run-name 202611_recall_v2 \
+    >> runs/202611_recall_v2/orchestrator.log 2>&1 &
+echo $! > runs/202611_recall_v2/orchestrator.pid
+```
+
+The same command resumes the run after any stop: a crash, a reboot, a pause, a halt
+for review. It refuses to start while the previous orchestrator, or a stage it
+launched, still holds `program/orchestrator.lock`. Do not `uv sync`, or otherwise
+change the environment, while the run is live: 1.0 lost an orchestrator to a torch
+upgrade under it. Keep the machine from sleeping, as for 1.0.
+
+To pause at a boundary for a look, add `--stop-after bootstrap`, `--stop-after oracle`
+(after the offline gate) or `--stop-after iter<k>.<corpus|distill|cert|bidding>`, and
+relaunch without it.
+
+### Monitor
+
+```sh
+# Where the run stands: phase, lock holder, progress and time to the next boundary,
+# gates and tripwires read, latest decisions. Read-only; --watch 600 repeats.
+uv run --frozen python -m sheepshead.training.program_status --run-name 202611_recall_v2
+
+# The orchestrator's own log; decisions are the lines marked with a star.
+tail -f runs/202611_recall_v2/program/program.log
+grep '★' runs/202611_recall_v2/program/program.log
+```
+
+| File under `runs/202611_recall_v2/` | What it holds |
+|---|---|
+| `program/program.log`, `program/state.json` | Every stage command, decision, gate and tripwire |
+| `program/report.md` | Tables of generations, iterations, gates, tripwires and release reads; rewritten at a pause, a halt and the end |
+| `program/bootstrap.log`, `oracle.log`, `league_gen<g>.log`, `pi_iter<k>.log`, `final.log` | The stage processes' own output |
+| `bootstrap/checkpoints/`, `league/checkpoints/` | `training_progress.csv` per update, `greedy_health.csv` every 50k episodes, checkpoints every 50k |
+| `oracle/gate/gate.json` | The offline gate: four fits, ΔEV by stratum, verdict |
+| `league/checkpoints/shadow_gate.csv`, `shadow_gate.json` | The online gate's per-update sums and its verdict at 200k |
+| `pi/iter<k>/` | `corpus/manifest.json` (games done), `target_report.json` (target KL p50), `distill_log.jsonl`, `cert.json` |
+
+### What stops the run, and the way on
+
+The orchestrator exits 2 and writes the reason as the last banner of `program.log`
+and in `report.md`. Nothing is killed or rolled back.
+
+| Stop | When | Way on |
+|---|---|---|
+| Bootstrap did not escape the all-PASS attractor | Greedy leaster rate above 50% at 400k | Operator review |
+| Tripwire: bootstrap end, generation 2, handoff, iteration-1 play-only | The read is below its floor (§5) | Relaunch continues past it; the trip stays on record |
+| Tripwire: leaster hands | An iteration's leaster-hand edge is more than 2 SE negative | Relaunch continues |
+| Offline oracle gate fails | After the four fits, about 4–6 hours into the oracle phase | The operator chooses the oracle by placing `oracle/oracle_init.pt` (below), then relaunches. A relaunch alone halts again |
+| Online oracle gate fails | League episode 200k; the trainer exits 3 | Relaunch keeps the history oracle. To switch, convert the 200k checkpoint first (below) |
+| Convention hard bounds, aux heads not ready at the generation cap, a failed cert, a stage that exits non-zero | As in 1.0 | Operator review, then relaunch |
+
+Continuing on the recurrent oracle, the default outcome of a failed gate:
+
+```sh
+# After a failed OFFLINE gate (nothing has trained on an oracle yet):
+uv run --frozen python -m sheepshead.training.oracle_gate adopt-control \
+    --ckpt runs/202611_recall_v2/bootstrap/final.pt \
+    --control-arch perceiver-recall-v2-gru-oracle
+cp runs/202611_recall_v2/oracle/gate/control_s42.pt runs/202611_recall_v2/oracle/oracle_init.pt
+# (To keep the history oracle instead: cp .../gate/candidate_s42.pt .../oracle_init.pt)
+
+# After a failed ONLINE gate (the shadow in the 200k checkpoint becomes the oracle):
+uv run --frozen python -m sheepshead.training.oracle_gate adopt-control \
+    --ckpt runs/202611_recall_v2/league/checkpoints/checkpoint_200000.pt \
+    --control-arch perceiver-recall-v2-gru-oracle
+```
+
+`adopt-control` keeps the original beside the checkpoint as `*.before-adopt-control`.
+The run then continues as `perceiver-recall-v2-gru-oracle`: the same encoder, actor
+and limited critic, with the recurrent oracle.
+
+### Watched by the operator, not automated
+
+| Read | Where | Reference |
+|---|---|---|
+| Bootstrap escape by 30k episodes | `program_status`, or `leaster_rate` in `bootstrap/checkpoints/training_progress.csv` | The health gate of §5 |
+| Bury head through bootstrap | `ent_norm_bury` in `training_progress.csv` | Bury's normalized entropy is about 0.19 in 1.0 (§3) |
+| Compounding per iteration | `program_status` (play-only per iteration) | 1.0: +0.0198, +0.0100, +0.0056, +0.0046, +0.0006, +0.0013 for iterations 1–6 (SE 0.002–0.003) |
+| Target KL p50 per iteration | `kl_target_prior_p50` in `pi/iter<k>/target_report.json` | 1.0: 0.044 at iteration 1, 0.018 at iteration 4 |
+| Trick-0 called-suit lead; trick-0 defender trump lead in JD | `t0_called_suit_lead_rate`, `t0_trump_lead_rate_jd` in `cert.json` (candidate and θ_k) | Twin: 99.8% called-suit at θ₀; JD trump lead 3.3–7.2% and seed-sensitive |
+| Play-logit spread | `probe_means` and `theta_k_probe_means` in `cert.json` | Label-only students ran 0.4 less sharp than blend students |
+| JD reveal | `jd_reveal` in `cert.json` | 1.1: mean reveal trick 2.57, 39.8% forced, trick-0 rate 16.6% (11.7% leading) |
+| Release read 3, called-suit over-trump | The command the final phase prints | θ₆: 21.9% ± 2.3 overall, 9.5% ± 3.0 at trick 0 |
+| Optional policy-iteration extension | By hand after the stop rule fires (§5) | |
+
+### Expected timeline
+
+From 1.0's stage hours on this machine: bootstrap about 8 hours, then two panel reads
+(1 hour); oracle dataset and the four gate fits about 4–6 hours; each league
+generation about 55 hours, three to ten generations (1.0 took eight); each policy
+iteration about 2 days of corpus plus about 5 hours for the searched leasters, then
+distill, cert and the bidding phase (1.0 took 13.7 days over six iterations); final
+about an hour and the exploitability audit. About six weeks, as planned.
+
+### As built: where the code differs from the text above
+
+- **Program defaults.** `ProgramConfig()` is the 2.0 run. 1.0's configuration is the
+  `config.json` beside its state.
+- **D3.** The table's codes live in `game.py` (`LOC_*`, `COL_*`); the observation key
+  is `card_locations`.
+- **D6.** `ArchitectureSpec.build_oracle` holds the oracle class, so
+  `uses_event_frames` is read without building an oracle: league workers act in
+  limited mode and still have to know whether to store frames.
+- **D7.** The helper is `agent.oracle.load_oracle_state`. It checks the keys before
+  copying anything.
+- **D8.** One helper, `observation.last_trick_oracle_observation_for`, serves every
+  collection site. The pretraining dataset and the shadow period store the frames
+  regardless.
+- **B2.** `HandPointer` is the bury head's module and `pointer_scores` the function it
+  shares with the play pointer, whose parameter names are unchanged.
+- **L1.** Leaster search is `distill_corpus --search-leasters`
+  (`PolicyIterationConfig.search_leasters`, on for 2.0); off is the 1.0 recipe.
+- **L4.** Every leaster seat's role is `solo` in the node class.
+- **Label-only target.** Under `--blend search`, `fit` builds the row table and stops,
+  and `target` reads no model. On a row with Q the target equals the ablation's.
+- **Cert.** θ_k is probed on the same seeds as the candidate, for the spread bar; the
+  cert takes about 8 minutes longer.
+
 ## Appendix: partner-seat probe (why no new aux head)
 
 `Called_Suit_Schmear_202611.md` §7.2. Linear probe for "the next seat holds the called
@@ -831,3 +1004,25 @@ read at the WRONG nodes (§7.1 there) has not been run.
   partner is worth about 0.06 a deal, but holding the JD longer loses points in every
   arm. No change to the plan. Operator: add the reveal-trick distribution and the
   trick-0 JD rate to the per-iteration cert as informational reads, gating nothing (§5).
+- **2026-11-27.** Built, on `main`. Architecture renamed `perceiver-recall-v2`
+  (`3c384a9`). Card-location table (`c87701c`); history oracle, `build_oracle`, the
+  `perceiver-recall-v2-gru-oracle` control, the guarded oracle load and the event-frame
+  plumbing (`f1ee887`); offline gate driver, shadow critic and `adopt-control`
+  (`1ad7397`); separate bury head (`90ae862`); leaster search with terminal rollouts
+  (`3bbf246`); label-only targets without the advantage model (`d92b6df`); JD reveal
+  reads (`65adb2e`); relative spread bar, with θ_k probed in the cert (`133da7c`); the
+  program's defaults, gates, tripwires, release reads and launch preflight (`ea40e7f`);
+  `program_status` (`684df94`); trick-0 convention reads (`fe8dfac`). The four
+  pre-launch gates pass (§5). 1.0's tripwire checkpoints were re-read on today's panel
+  files: the recorded reads do not pair, PANEL-A reads 0.012–0.034 higher, and the
+  three panel floors moved to −0.294, +0.056 and +0.094 (§5; the handoff floor is the
+  operator's to confirm). A rehearsal of the whole
+  program at production worker and search settings (`runs/_rehearsal_v2`: 3,000-episode
+  phases, MPS workers, 256-iteration committees, routed reads, the four references)
+  ran to `PROGRAM FINISHED`; both oracle gates halted it on its toy data, as they
+  should with neither oracle trained, and the documented relaunches carried it on. On
+  6,000 episodes of 1.0's oracle dataset the production history oracle beat a recurrent
+  fit by ΔMSE −0.024 (z −3.6), in line with October. An independent review of the diff
+  found a generation-1 relaunch re-applying the pretrained oracle (`8f6958c`, fixed). §8 is the launch runbook. Not built: auto-tuned η,
+  an automated over-trump scan in the final phase, the optional policy-iteration
+  extension.
