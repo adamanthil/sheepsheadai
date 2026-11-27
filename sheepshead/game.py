@@ -961,6 +961,28 @@ class Game:
         )
 
 
+def turns(game: Game):
+    """Every decision of ``game``, in order, until it is done: yields
+    ``(player, valid_action_ids)`` and expects the caller to have acted for
+    that player (``player.act``) before asking for the next one.
+
+    At most one seat has a legal action at any moment (the bidder, then the
+    picker through the bury, then the seat to play), and a seat may act
+    several times running (the picker). Seats are scanned in order and a
+    seat is stayed on while it has actions, so whoever drives a game through
+    here makes the same engine calls in the same order as every other
+    driver. What happens around a decision is the caller's: read
+    ``game.was_trick_just_completed`` after acting to learn that the action
+    closed a trick (``sheepshead.agent.observation.observe_trick_end`` is
+    the agents' side of that), and ``break`` to leave a game early."""
+    while not game.is_done():
+        for player in game.players:
+            valid = player.get_valid_action_ids()
+            while valid:
+                yield player, valid
+                valid = player.get_valid_action_ids()
+
+
 class Player:
     def __init__(self, game, position, hand):
         self.game = game

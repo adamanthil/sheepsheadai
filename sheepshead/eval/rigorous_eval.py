@@ -87,14 +87,11 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import matplotlib.pyplot as plt
 import numpy as np
 
-from sheepshead.agent.observation import (
-    last_trick_observation_for,
-    observation_for,
-)
+from sheepshead.agent.observation import observation_for, observe_trick_end
 from sheepshead.agent.ppo import PPOAgent, load_agent
 from sheepshead.eval.fetch_models import verify_managed
 from sheepshead.eval.panels import panel_files
-from sheepshead.game import PARTNER_BY_CALLED_ACE, PARTNER_BY_JD, Game
+from sheepshead.game import PARTNER_BY_CALLED_ACE, PARTNER_BY_JD, Game, turns
 
 NUM_SEATS = 5
 
@@ -266,38 +263,24 @@ def play_hand(
         if sampling is not None:
             sampling.reseed(deal_seed)  # common random numbers across arms
 
-    while not game.is_done():
-        for player in game.players:
-            model = seat_to_model[player.position]
-            valid_actions = player.get_valid_action_ids()
-            while valid_actions:
-                state = observation_for(player, model.agent)
-                probs = None
-                if (
-                    probe is not None
-                    and player.position == probe_seat
-                    and probe.wants(game, player, valid_actions)
-                ):
-                    probs = _probe_action_probs(
-                        model.agent, state, valid_actions, player.position
-                    )
-                action, _, _ = model.agent.act(
-                    state, valid_actions, player.position, deterministic=True
-                )
-                if probs is not None:
-                    probe.record(game, player, valid_actions, action, probs)
-                player.act(action)
-                valid_actions = player.get_valid_action_ids()
-
-                # Propagate end-of-trick observation to every seat's memory.
-                if game.was_trick_just_completed:
-                    for seat in game.players:
-                        seat_to_model[seat.position].agent.observe(
-                            last_trick_observation_for(
-                                seat, seat_to_model[seat.position].agent
-                            ),
-                            player_id=seat.position,
-                        )
+    for player, valid_actions in turns(game):
+        agent = seat_to_model[player.position].agent
+        state = observation_for(player, agent)
+        probs = None
+        if (
+            probe is not None
+            and player.position == probe_seat
+            and probe.wants(game, player, valid_actions)
+        ):
+            probs = _probe_action_probs(agent, state, valid_actions, player.position)
+        action, _, _ = agent.act(
+            state, valid_actions, player.position, deterministic=True
+        )
+        if probs is not None:
+            probe.record(game, player, valid_actions, action, probs)
+        player.act(action)
+        # End of trick: every seat's memory takes the completed trick.
+        observe_trick_end(game, lambda position: seat_to_model[position].agent)
 
     scores = [float(p.get_score()) for p in game.players]
     margins = [_role_points_margin(game, p.position) for p in game.players]

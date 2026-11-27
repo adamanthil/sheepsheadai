@@ -6,14 +6,8 @@ from typing import Dict
 
 import numpy as np
 
-from sheepshead.agent.observation import (
-    last_trick_observation_for,
-    observation_for,
-)
-from sheepshead.game import (
-    Game,
-    get_partner_selection_mode,
-)
+from sheepshead.agent.observation import observation_for, observe_trick_end
+from sheepshead.game import Game, get_partner_selection_mode, turns
 
 
 def play_paired_deal(deal_seed: int, mode, seat: int, probe, field) -> float:
@@ -23,25 +17,17 @@ def play_paired_deal(deal_seed: int, mode, seat: int, probe, field) -> float:
     game = Game(partner_selection_mode=mode, seed=deal_seed)
     probe.reset_recurrent_state()
     field.reset_recurrent_state()
-    while not game.is_done():
-        for player in game.players:
-            valid = player.get_valid_action_ids()
-            while valid:
-                ag = probe if player.position == seat else field
-                a, _, _ = ag.act(
-                    observation_for(player, ag),
-                    valid,
-                    player.position,
-                    deterministic=True,
-                )
-                player.act(a)
-                valid = player.get_valid_action_ids()
-                if game.was_trick_just_completed:
-                    for p in game.players:
-                        ctrl = probe if p.position == seat else field
-                        ctrl.observe(
-                            last_trick_observation_for(p, ctrl), player_id=p.position
-                        )
+
+    def agent_at(position):
+        return probe if position == seat else field
+
+    for player, valid in turns(game):
+        ag = agent_at(player.position)
+        a, _, _ = ag.act(
+            observation_for(player, ag), valid, player.position, deterministic=True
+        )
+        player.act(a)
+        observe_trick_end(game, agent_at)
     return float(game.players[seat - 1].get_score())
 
 

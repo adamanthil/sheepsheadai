@@ -79,7 +79,14 @@ from sheepshead.agent.observation import (
     observation_for,
     oracle_observation_for,
 )
-from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, PARTNER_BY_JD, TRUMP, Game
+from sheepshead.game import (
+    ACTIONS,
+    PARTNER_BY_CALLED_ACE,
+    PARTNER_BY_JD,
+    TRUMP,
+    Game,
+    turns,
+)
 from sheepshead.rewards import RETURN_SCALE
 
 _W: dict = {}  # per-worker state (agent, teacher, config)
@@ -357,161 +364,148 @@ def play_corpus_game(task: tuple) -> dict:
     )
     gaps: list[float] = []
 
-    while not game.is_done():
-        for player in game.players:
-            valid_actions = player.get_valid_action_ids()
-            while valid_actions:
-                state = observation_for(player, agent)
-                action, log_prob, value = agent.act(
-                    state, valid_actions, player.position
+    for player, valid_actions in turns(game):
+        state = observation_for(player, agent)
+        action, log_prob, value = agent.act(state, valid_actions, player.position)
+        anchor = None
+        probs = agent.last_action_probs
+        if probs is not None:
+            acts = sorted(valid_actions)
+            a = np.clip(
+                np.array([float(probs[i - 1]) for i in acts], dtype=np.float64),
+                1e-12,
+                None,
+            )
+            anchor = a / a.sum()
+
+        head = infer_head(valid_actions)
+        cls = node_class(game, player, head)
+        counts[cls]["nodes"] += 1
+        dset = "none"
+        summary = None
+        cs_ids = None
+        if len(valid_actions) >= 2:
+            searchable_play = head == "play" and (
+                search_leasters or not game.is_leaster
+            )
+            if not searchable_play:
+                dset = "retention"
+            else:
+                if game.alone_called or game.is_leaster:
+                    is_lead, cs_elig = (
+                        all(c == "" for c in game.history[game.current_trick]),
+                        False,
+                    )
+                else:
+                    is_lead, cs_elig = lead_features(game, player)
+                called = game.called_card
+                if cs_elig and called is not None:
+                    # Adherent called-suit leads for the trainer's
+                    # convention telemetry (§17.4 amendment): the
+                    # called card / suit-played status exist only
+                    # here at generation time — def-lead and
+                    # partner-lead adherence are derivable from the
+                    # stored mask, called-suit is not.
+                    cs_ids = [
+                        a
+                        for a in sorted(valid_actions)
+                        if ACTIONS[a - 1].startswith("PLAY ")
+                        and ACTIONS[a - 1][5:] not in TRUMP
+                        and ACTIONS[a - 1][-1] == called[-1]
+                    ]
+                p = schedule_p(
+                    is_lead,
+                    cs_elig,
+                    p_base=float(init_args["p_base"]),
+                    boost_lead=float(init_args["boost_lead"]),
+                    boost_cs=float(init_args["boost_cs"]),
+                    p_min=float(init_args["p_min"]),
+                    p_max=float(init_args["p_max"]),
                 )
-                anchor = None
-                probs = agent.last_action_probs
-                if probs is not None:
-                    acts = sorted(valid_actions)
-                    a = np.clip(
-                        np.array([float(probs[i - 1]) for i in acts], dtype=np.float64),
-                        1e-12,
-                        None,
+                if det_rng.random() < p:
+                    counts[cls]["searched"] += 1
+                    summary, (top_pair, pair_diffs) = _search_node(
+                        game,
+                        player,
+                        valid_actions,
+                        forced_public,
+                        det_rng,
+                        teacher=teacher_for_node(game.current_trick, is_lead),
+                        d_rollout=(LEASTER_D_ROLLOUT if game.is_leaster else None),
                     )
-                    anchor = a / a.sum()
-
-                head = infer_head(valid_actions)
-                cls = node_class(game, player, head)
-                counts[cls]["nodes"] += 1
-                dset = "none"
-                summary = None
-                cs_ids = None
-                if len(valid_actions) >= 2:
-                    searchable_play = head == "play" and (
-                        search_leasters or not game.is_leaster
-                    )
-                    if not searchable_play:
-                        dset = "retention"
+                    if summary is None:
+                        counts[cls]["failed"] += 1
                     else:
-                        if game.alone_called or game.is_leaster:
-                            is_lead, cs_elig = (
-                                all(c == "" for c in game.history[game.current_trick]),
-                                False,
-                            )
-                        else:
-                            is_lead, cs_elig = lead_features(game, player)
-                        called = game.called_card
-                        if cs_elig and called is not None:
-                            # Adherent called-suit leads for the trainer's
-                            # convention telemetry (§17.4 amendment): the
-                            # called card / suit-played status exist only
-                            # here at generation time — def-lead and
-                            # partner-lead adherence are derivable from the
-                            # stored mask, called-suit is not.
-                            cs_ids = [
-                                a
-                                for a in sorted(valid_actions)
-                                if ACTIONS[a - 1].startswith("PLAY ")
-                                and ACTIONS[a - 1][5:] not in TRUMP
-                                and ACTIONS[a - 1][-1] == called[-1]
-                            ]
-                        p = schedule_p(
-                            is_lead,
-                            cs_elig,
-                            p_base=float(init_args["p_base"]),
-                            boost_lead=float(init_args["boost_lead"]),
-                            boost_cs=float(init_args["boost_cs"]),
-                            p_min=float(init_args["p_min"]),
-                            p_max=float(init_args["p_max"]),
-                        )
-                        if det_rng.random() < p:
-                            counts[cls]["searched"] += 1
-                            summary, (top_pair, pair_diffs) = _search_node(
-                                game,
-                                player,
-                                valid_actions,
-                                forced_public,
-                                det_rng,
-                                teacher=teacher_for_node(game.current_trick, is_lead),
-                                d_rollout=(
-                                    LEASTER_D_ROLLOUT if game.is_leaster else None
-                                ),
-                            )
-                            if summary is None:
-                                counts[cls]["failed"] += 1
-                            else:
-                                dset = "searched"
-                                resolved = summary.w > 0.0
-                                counts[cls][
-                                    "resolved" if resolved else "unresolved"
-                                ] += 1
-                                if resolved:
-                                    gaps.append(summary.gap)
-                            telemetry_rows.append(
-                                {
-                                    "game": game_idx,
-                                    "class": cls,
-                                    "iters": int(
-                                        budget_for_node(game.current_trick, is_lead)
-                                        or init_args["iters"]
-                                    ),
-                                    "n_valid": len(valid_actions),
-                                    "w": summary.w if summary else None,
-                                    "gap": summary.gap if summary else None,
-                                    "spread": summary.spread if summary else None,
-                                    "top_pair": top_pair,
-                                    "pair_diffs": pair_diffs,
-                                }
-                            )
+                        dset = "searched"
+                        resolved = summary.w > 0.0
+                        counts[cls]["resolved" if resolved else "unresolved"] += 1
+                        if resolved:
+                            gaps.append(summary.gap)
+                    telemetry_rows.append(
+                        {
+                            "game": game_idx,
+                            "class": cls,
+                            "iters": int(
+                                budget_for_node(game.current_trick, is_lead)
+                                or init_args["iters"]
+                            ),
+                            "n_valid": len(valid_actions),
+                            "w": summary.w if summary else None,
+                            "gap": summary.gap if summary else None,
+                            "spread": summary.spread if summary else None,
+                            "top_pair": top_pair,
+                            "pair_diffs": pair_diffs,
+                        }
+                    )
 
-                transition = {
-                    "kind": "action",
-                    "state": state,
-                    "action": action,
-                    "log_prob": float(log_prob),
-                    "value": float(value),
-                    "valid_actions": set(valid_actions),
-                    "player_id": player.position,
-                    "secret_partner_label": 1.0 if player.is_secret_partner else 0.0,
-                    "points_label": compute_known_points_rel(player),
-                    "seen_trump_mask_label": compute_seen_trump_mask(player),
-                    "unseen_trump_higher_than_hand_label": (
-                        compute_any_unseen_trump_higher_than_hand(player)
-                    ),
-                    # Distill annotations (§17.3)
-                    "distill_set": dset,
-                    "node_class": cls,
-                    "conv_cs_ids": cs_ids,
-                    "search_gap": float(summary.gap) if summary else 0.0,
-                    "search_w": float(summary.w) if summary else 0.0,
-                    # The act-time stash on every multi-action row; forced
-                    # rows (one legal action) have nothing to anchor.
-                    "anchor_probs": (
-                        [float(x) for x in anchor]
-                        if anchor is not None and len(valid_actions) >= 2
-                        else None
-                    ),
-                }
-                if summary is not None:
-                    # The pooled committee evidence, w = 0 included: what
-                    # the target stage reads.
-                    transition.update(summary.as_row_fields())
+        transition = {
+            "kind": "action",
+            "state": state,
+            "action": action,
+            "log_prob": float(log_prob),
+            "value": float(value),
+            "valid_actions": set(valid_actions),
+            "player_id": player.position,
+            "secret_partner_label": 1.0 if player.is_secret_partner else 0.0,
+            "points_label": compute_known_points_rel(player),
+            "seen_trump_mask_label": compute_seen_trump_mask(player),
+            "unseen_trump_higher_than_hand_label": (
+                compute_any_unseen_trump_higher_than_hand(player)
+            ),
+            # Distill annotations (§17.3)
+            "distill_set": dset,
+            "node_class": cls,
+            "conv_cs_ids": cs_ids,
+            "search_gap": float(summary.gap) if summary else 0.0,
+            "search_w": float(summary.w) if summary else 0.0,
+            # The act-time stash on every multi-action row; forced
+            # rows (one legal action) have nothing to anchor.
+            "anchor_probs": (
+                [float(x) for x in anchor]
+                if anchor is not None and len(valid_actions) >= 2
+                else None
+            ),
+        }
+        if summary is not None:
+            # The pooled committee evidence, w = 0 included: what
+            # the target stage reads.
+            transition.update(summary.as_row_fields())
+        if collect_oracle:
+            transition["oracle_state"] = oracle_observation_for(player, agent)
+        seat_transitions[player.position].append(transition)
+
+        if not is_private_action(action):
+            forced_public.append((player.position, action))
+        player.act(action)
+
+        if game.was_trick_just_completed and not game.is_done():
+            for seat in game.players:
+                obs_state = last_trick_observation_for(seat, agent)
+                agent.observe(obs_state, player_id=seat.position)
+                obs = {"kind": "observation", "state": obs_state}
                 if collect_oracle:
-                    transition["oracle_state"] = oracle_observation_for(player, agent)
-                seat_transitions[player.position].append(transition)
-
-                if not is_private_action(action):
-                    forced_public.append((player.position, action))
-                player.act(action)
-
-                if game.was_trick_just_completed and not game.is_done():
-                    for seat in game.players:
-                        obs_state = last_trick_observation_for(seat, agent)
-                        agent.observe(obs_state, player_id=seat.position)
-                        obs = {"kind": "observation", "state": obs_state}
-                        if collect_oracle:
-                            obs["oracle_state"] = last_trick_oracle_observation_for(
-                                seat, agent
-                            )
-                        seat_transitions[seat.position].append(obs)
-
-                valid_actions = player.get_valid_action_ids()
+                    obs["oracle_state"] = last_trick_oracle_observation_for(seat, agent)
+                seat_transitions[seat.position].append(obs)
 
     final_scores = [p.get_score() for p in game.players]
     episodes = []

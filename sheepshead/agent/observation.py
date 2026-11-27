@@ -154,6 +154,28 @@ def last_trick_oracle_observation_for(player, agent) -> dict | None:
     return player.get_last_trick_oracle_state_dict()
 
 
+def observe_trick_end(game, agent_at, *, after_last_trick: bool = True) -> bool:
+    """The recurrent-memory half of a trick's end, to call after every
+    action: when the action completed a trick, the agent at each seat
+    observes the completed trick (``last_trick_observation_for``) and
+    advances its memory for that seat. Returns whether it did.
+
+    ``agent_at`` is one agent for every seat, or a callable from a seat
+    position to that seat's agent. ``after_last_trick=False`` skips the
+    observation of the hand's final trick: nothing is decided after it, so
+    it matters only to a caller that reads memory once the hand is over,
+    or that stores one event per observation (the trainers do, and store
+    none after the last trick)."""
+    if not game.was_trick_just_completed:
+        return False
+    if game.is_done() and not after_last_trick:
+        return False
+    for seat in game.players:
+        agent = agent_at(seat.position) if callable(agent_at) else agent_at
+        agent.observe(last_trick_observation_for(seat, agent), player_id=seat.position)
+    return True
+
+
 def last_trick_observation_for(player, agent) -> dict:
     """The completed-trick observation ``agent`` updates its memory on at
     ``player``'s seat (``Player.get_last_trick_state_dict``), merged with

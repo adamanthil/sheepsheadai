@@ -24,7 +24,7 @@ from sheepshead.agent.observation import (
     oracle_observation_for,
 )
 from sheepshead.agent.ppo import PPOAgent
-from sheepshead.game import Game
+from sheepshead.game import Game, turns
 from sheepshead.rewards import (
     compute_any_unseen_trump_higher_than_hand,
     compute_known_points_rel,
@@ -516,104 +516,90 @@ def play_population_game(
     episode_transitions = []
     current_trick_transitions = []
 
-    while not game.is_done():
-        for player in game.players:
-            current_agent = agents[player.position - 1]
-            valid_actions = player.get_valid_action_ids()
+    for player, valid_actions in turns(game):
+        current_agent = agents[player.position - 1]
+        state = observation_for(player, current_agent)
 
-            while valid_actions:
-                state = observation_for(player, current_agent)
+        # Get action from appropriate agent
+        if current_agent == training_agent:
+            action, log_prob, value = current_agent.act(
+                state, valid_actions, player.position
+            )
 
-                # Get action from appropriate agent
-                if current_agent == training_agent:
-                    action, log_prob, value = current_agent.act(
-                        state, valid_actions, player.position
+            # Store transition for training agent
+            transition = {
+                "kind": "action",
+                "player": player,
+                "state": state,
+                "action": action,
+                "log_prob": log_prob,
+                "value": value,
+                "valid_actions": valid_actions.copy(),
+                "intermediate_reward": 0.0,
+                "secret_partner_label": 1.0 if player.is_secret_partner else 0.0,
+                "points_label": compute_known_points_rel(player),
+                "seen_trump_mask_label": compute_seen_trump_mask(player),
+                "unseen_trump_higher_than_hand_label": compute_any_unseen_trump_higher_than_hand(
+                    player
+                ),
+            }
+            if collect_oracle:
+                transition["oracle_state"] = oracle_observation_for(
+                    player, training_agent
+                )
+            episode_transitions.append(transition)
+
+            if shaped:
+                # Shared intermediate reward shaping and trick tracking
+                update_intermediate_rewards_for_action(
+                    game,
+                    player,
+                    action,
+                    transition,
+                    current_trick_transitions,
+                    pick_weight=weights["pick"],
+                    partner_weight=weights["partner"],
+                    bury_weight=weights["bury"],
+                    play_weight=weights["play"],
+                )
+
+        else:
+            # Opponent action (stochastic for diversity)
+            action, _, _ = current_agent.act(
+                state, valid_actions, player.position, deterministic=False
+            )
+
+        player.act(action)
+
+        # Handle trick completion; PFSP-specific observation propagation
+        trick_completed = handle_trick_completion(game, current_trick_transitions)
+        if trick_completed and not game.is_done():
+            # Emit observations for the completed trick using dedicated accessor
+            for seat in game.players:
+                seat_agent = agents[seat.position - 1]
+                if seat_agent == training_agent:
+                    # Update training agent's recurrent hidden state and also store for unroll
+                    training_agent.observe(
+                        last_trick_observation_for(seat, training_agent),
+                        player_id=seat.position,
                     )
-
-                    # Store transition for training agent
-                    transition = {
-                        "kind": "action",
-                        "player": player,
-                        "state": state,
-                        "action": action,
-                        "log_prob": log_prob,
-                        "value": value,
-                        "valid_actions": valid_actions.copy(),
-                        "intermediate_reward": 0.0,
-                        "secret_partner_label": 1.0
-                        if player.is_secret_partner
-                        else 0.0,
-                        "points_label": compute_known_points_rel(player),
-                        "seen_trump_mask_label": compute_seen_trump_mask(player),
-                        "unseen_trump_higher_than_hand_label": compute_any_unseen_trump_higher_than_hand(
-                            player
-                        ),
+                    obs_transition = {
+                        "kind": "observation",
+                        "player": seat,
+                        "state": last_trick_observation_for(seat, training_agent),
                     }
                     if collect_oracle:
-                        transition["oracle_state"] = oracle_observation_for(
-                            player, training_agent
+                        obs_transition["oracle_state"] = (
+                            seat.get_last_trick_oracle_state_dict()
+                            if oracle_event_frames
+                            else last_trick_oracle_observation_for(seat, training_agent)
                         )
-                    episode_transitions.append(transition)
-
-                    if shaped:
-                        # Shared intermediate reward shaping and trick tracking
-                        update_intermediate_rewards_for_action(
-                            game,
-                            player,
-                            action,
-                            transition,
-                            current_trick_transitions,
-                            pick_weight=weights["pick"],
-                            partner_weight=weights["partner"],
-                            bury_weight=weights["bury"],
-                            play_weight=weights["play"],
-                        )
-
+                    episode_transitions.append(obs_transition)
                 else:
-                    # Opponent action (stochastic for diversity)
-                    action, _, _ = current_agent.act(
-                        state, valid_actions, player.position, deterministic=False
+                    seat_agent.observe(
+                        last_trick_observation_for(seat, seat_agent),
+                        seat.position,
                     )
-
-                player.act(action)
-
-                # Handle trick completion; PFSP-specific observation propagation
-                trick_completed = handle_trick_completion(
-                    game, current_trick_transitions
-                )
-                if trick_completed and not game.is_done():
-                    # Emit observations for the completed trick using dedicated accessor
-                    for seat in game.players:
-                        seat_agent = agents[seat.position - 1]
-                        if seat_agent == training_agent:
-                            # Update training agent's recurrent hidden state and also store for unroll
-                            training_agent.observe(
-                                last_trick_observation_for(seat, training_agent),
-                                player_id=seat.position,
-                            )
-                            obs_transition = {
-                                "kind": "observation",
-                                "player": seat,
-                                "state": last_trick_observation_for(
-                                    seat, training_agent
-                                ),
-                            }
-                            if collect_oracle:
-                                obs_transition["oracle_state"] = (
-                                    seat.get_last_trick_oracle_state_dict()
-                                    if oracle_event_frames
-                                    else last_trick_oracle_observation_for(
-                                        seat, training_agent
-                                    )
-                                )
-                            episode_transitions.append(obs_transition)
-                        else:
-                            seat_agent.observe(
-                                last_trick_observation_for(seat, seat_agent),
-                                seat.position,
-                            )
-
-                valid_actions = player.get_valid_action_ids()
 
     final_scores = [player.get_score() for player in game.players]
 
