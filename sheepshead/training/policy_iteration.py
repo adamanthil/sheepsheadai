@@ -1,51 +1,42 @@
 #!/usr/bin/env python3
-"""Search-Q regularized policy iteration (CE_Teacher_Design §20; the standing
-recipe of §20.9-§20.11; Training_Program_Redesign §4.4): one offline
-iteration from a frozen theta_k corpus to a certified candidate.
+"""Search-Q policy iteration (Training_Program_Redesign §4.4;
+Sheepshead_2.0_Plan_202611 section 5): one offline iteration from a frozen
+theta_k corpus to a certified candidate.
 
-    With ``--blend search`` (the label-only recipe, Pooling_Ablation_202611:
-    the pooled model adds nothing measurable at a matched step size) the
-    target is the tilt of theta_k's prior by each node's own centered
-    search Q. ``fit`` then only builds the row table and ``target`` reads
-    no model; everything about the advantage model below is skipped.
-
-    fit      Stage 1 + 1b. Encode every searched play row through the
-             frozen theta_k and fit the pooled advantage model — a twin of
-             the play pointer (with the bilinear state x card term and a
-             heteroscedastic residual head) on theta_k's frozen features,
-             by Fay-Herriot iterated weighted least squares with held-out
-             early stopping. Writes row_table.pt, advantage_model.pt,
-             fit_report.json.
-    target   Stage 2. Per-class residual variance, the Fay-Herriot blend of
-             observed and pooled advantages, the posterior-SE-tempered
-             tilt of theta_k's prior, and posterior-precision CE weights;
-             writes the TARGETED CORPUS (search_target / search_weight on
-             every searched play row) and target_report.json.
-    distill  Stage 3. PG-off supervised projection: --trunk-epochs at --lr
+    target   On every searched play row, tilt theta_k's act-time policy by
+             the row's own centered search Q at one temperature eta:
+             t ∝ p * exp(clip(q~ / eta, ±tilt_max)). Writes the TARGETED
+             CORPUS (search_target on every searched row) and
+             target_report.json.
+    distill  PG-off supervised projection: --trunk-epochs at --lr
              (everything trains), then --head-epochs bilinear-only epochs
              at --head-lr with the encoder frozen. Retention KL to theta_k
-             on bidding-head and leaster-play rows; value / aux / oracle
-             regression on every row. Checkpoints + greedy probes per
-             epoch; the candidate is the LAST epoch of the schedule
-             (distill_best.json) — held-out target KL is logged as a
-             fidelity check and selects nothing (CE_Teacher_Design §20.13
-             add. 31: the KL-best epoch left +0.003 of certified play on
-             the table).
+             on the rows search did not label (the bidding heads); value /
+             aux / oracle regression on every row. Checkpoints + greedy
+             probes per epoch; the candidate is the LAST epoch of the
+             schedule (distill_best.json) — held-out target KL is logged
+             as a fidelity check and selects nothing (CE_Teacher_Design
+             §20.13 add. 31: the KL-best epoch left +0.003 of certified
+             play on the table).
     cert     The adoption battery: n=1000 greedy probes on 4 fixed seeds
              (of the candidate, and of theta_k for the relative
              play-logit-spread bar), duplicate h2h vs theta_k (with the
              leaster-hand paired score), the pre-registered bars, and the
              informational JD reveal reads; writes cert.json.
-    all      fit -> target -> distill (cert is run on the chosen epoch).
+    all      target -> distill (cert is run on the chosen epoch).
 
-Literature (per stage): Fay & Herriot 1979 and Efron & Morris 1975 (the
-small-area estimator behind Stage 1b); Kendall & Gal 2017 (the
-heteroscedastic head); Vieillard et al. 2020, Peng et al. 2019, Nair et
-al. 2020, Wang et al. 2020 (the advantage-weighted mirror-descent step of
-Stage 2); Anthony et al. 2017 and Silver et al. 2017/2018 (the phase-pure
-expert-iteration loop and its CE projection); Li & Hoiem 2016 (retention
-KL on heads search cannot speak to); Kumar et al. 2022 (separating trunk
-and head epochs).
+The target is the search label alone. The 1.0 recipe pooled the labels
+through an advantage model fit on theta_k's features and tilted by a
+Fay-Herriot blend of the two; the pooling ablation found it added nothing
+measurable at a matched step size (Pooling_Ablation_202611), and that code
+is retired (tag ``pipeline-1.0``).
+
+Literature: Vieillard et al. 2020, Peng et al. 2019, Nair et al. 2020,
+Abdolmaleki et al. 2018 (the advantage-weighted, KL-regularized
+improvement step of the target); Anthony et al. 2017 and Silver et al.
+2017/2018 (the phase-pure expert-iteration loop and its CE projection);
+Li & Hoiem 2016 (retention KL on heads search cannot speak to); Kumar et
+al. 2022 (separating trunk and head epochs).
 
 Usage:
   uv run python -m sheepshead.training.policy_iteration all \\
@@ -75,39 +66,14 @@ from sheepshead.eval.health_probe import greedy_health_probe, pooled_jd_reveal
 from sheepshead.game import ACTIONS, TRUMP
 from sheepshead.rewards import RETURN_SCALE
 from sheepshead.rl.corpus_rows import (
-    OOF_FILE,
     TARGETED_SUBDIR,
     load_shard,
     shard_paths,
+    sorted_valid_to_dense,
 )
-from sheepshead.rl.search_advantage import (
-    BLENDS,
-    CAPACITIES,
-    CE_WEIGHTS,
-    MODEL_VARIANCES,
-    NOISE_MODELS,
-    NOISE_POOLS,
-    TILT_SCALES,
-    AdvantageModel,
-    FitReport,
-    RowTable,
-    apply_noise_model,
-    build_row_table,
-    ce_weights,
-    class_residual_variances,
-    clipped_disagreement,
-    cross_fit_predictions,
-    estimate_residual_variance,
-    evaluate_rows,
-    fit_advantage_model_iterated,
-    floor_class_variances,
-    format_model_diagnostics,
-    model_push_diagnostics,
-    sigma_u2_rows,
-    split_rows_by_game,
-    targets_for_table,
-    tilt_scale,
-)
+
+# Rows per tilt batch in the target stage.
+TARGET_BATCH_ROWS = 2048
 
 # Partition codes for the per-row policy-loss channel (0 = no policy loss).
 # targeted  = searched play rows with a Stage-2 target (CE toward it);
@@ -204,397 +170,121 @@ def split_by_game(episodes: list, holdout_frac: float, seed: int) -> tuple[list,
 
 
 # --------------------------------------------------------------------------- #
-# fit
-# --------------------------------------------------------------------------- #
-def stage_fit(args) -> FitReport | None:
-    log = _log_to(os.path.join(args.out_dir, "policy_iteration.log"))
-    agent = load_agent(args.ckpt)
-    _freeze(agent)
-    shards, manifest = load_corpus(args.corpus_dir)
-    if manifest.get("row_schema", 1) < 2:
-        raise SystemExit("corpus needs row schema 2")
-
-    table_path = os.path.join(args.out_dir, "row_table.pt")
-    if os.path.exists(table_path) and not args.rebuild_table:
-        table = RowTable.load(table_path)
-        log(f"[fit] loaded row table {table_path}: {len(table)} rows")
-    else:
-        t0 = time.time()
-        pieces = []
-        for shard_idx, shard in enumerate(shards):
-            try:
-                piece = build_row_table(
-                    agent,
-                    shard["episodes"],
-                    shard_idx=shard_idx,
-                    game_indices=game_indices_of(shard),
-                    buffer_episodes=args.buffer_episodes,
-                    batch_segments=args.batch_segments,
-                )
-            except ValueError:  # a shard of nothing but retention rows
-                log(f"[fit] encoded shard {shard_idx}: 0 targetable rows")
-                continue
-            pieces.append(piece)
-            log(f"[fit] encoded shard {shard_idx}: {len(piece)} targetable rows")
-        try:
-            table = RowTable.concat(pieces)
-        except ValueError as err:
-            raise SystemExit(
-                "the corpus has no searched play rows (every game a leaster, or "
-                "the search schedule never fired) — nothing to fit"
-            ) from err
-        table.save(table_path)
-        log(
-            f"[fit] row table: {len(table)} targetable rows, "
-            f"{int(table.has_q.sum())} with Q ({(time.time() - t0) / 60:.1f} min)"
-        )
-    _log_noise_model(table, args, log)
-    if args.blend == "search":
-        # The target reads the search labels alone: no advantage model, no
-        # cross-fit. A model or out-of-fold file from an earlier blend run
-        # in this directory must not be mistaken for this run's.
-        for stale in ("advantage_model.pt", OOF_FILE):
-            if os.path.exists(os.path.join(args.out_dir, stale)):
-                os.remove(os.path.join(args.out_dir, stale))
-        with open(os.path.join(args.out_dir, "fit_report.json"), "w") as f:
-            json.dump(
-                {
-                    "selected": None,
-                    "skipped": "blend search: the target reads no advantage model",
-                    "rows": len(table),
-                    "rows_with_q": int(table.has_q.sum()),
-                },
-                f,
-                indent=2,
-            )
-        log("[fit] blend search: row table only, no advantage model")
-        return None
-    train_idx, hold_idx = split_rows_by_game(table, args.holdout_frac, args.seed)
-    log(f"[fit] split: {len(train_idx)} train / {len(hold_idx)} holdout rows (by game)")
-
-    torch.manual_seed(args.seed)
-    model, report = fit_advantage_model_iterated(
-        lambda: AdvantageModel(
-            agent, args.capacity, heteroscedastic=True, bilinear=True
-        ),
-        table,
-        train_idx,
-        hold_idx,
-        fh_iterations=args.fh_iterations,
-        class_shrink_rows=args.class_shrink_rows,
-        var_floor=args.var_floor,
-        log=log,
-        epochs=args.fit_epochs,
-        lr=args.fit_lr,
-        weight_decay=args.weight_decay,
-        batch_rows=args.batch_rows,
-        patience=args.patience,
-        seed=args.seed,
-    )
-    torch.save(model.state_dict(), os.path.join(args.out_dir, "advantage_model.pt"))
-    log(
-        f"[fit {args.capacity}] best epoch {report.best_epoch}: holdout wMSE "
-        f"{report.best_holdout_mse:.3e} vs noise floor "
-        f"{report.holdout_noise_floor:.3e}; sigma_u2 {report.sigma_u2:.3e}"
-    )
-    oof_path = os.path.join(args.out_dir, OOF_FILE)
-    if args.cross_fit > 0:
-        # §22.5 item 2: the held-out fit above chose the epoch count; the
-        # fold models run exactly that many and predict only games they
-        # never saw. sigma_u^2 (global and per class) then comes from
-        # honest residuals on EVERY row.
-        t0 = time.time()
-        a_oof, su2_oof, fold, states = cross_fit_predictions(
-            lambda: AdvantageModel(
-                agent, args.capacity, heteroscedastic=True, bilinear=True
-            ),
-            table,
-            folds=args.cross_fit,
-            epochs=max(report.best_epoch, 1),
-            var_floor=args.var_floor,
-            seed=args.seed,
-            log=log,
-            lr=args.fit_lr,
-            weight_decay=args.weight_decay,
-            batch_rows=args.batch_rows,
-            patience=args.fit_epochs + 1,
-        )
-        torch.save(
-            {
-                "a_model": a_oof,
-                "sigma_u2_head": su2_oof,
-                "fold": fold,
-                "models": states,
-            },
-            oof_path,
-        )
-        ev = evaluate_rows(
-            model,
-            table,
-            torch.arange(len(table)),
-            var_floor=args.var_floor,
-            oof=(a_oof, su2_oof),
-        )
-        su2_oof_global = estimate_residual_variance(
-            ev.residual_sq_mean, ev.noise_var_mean
-        )
-        report.cross_fit = {
-            "folds": args.cross_fit,
-            "epochs": max(report.best_epoch, 1),
-            "sigma_u2": su2_oof_global,
-            "per_class": ev.per_class,
-            "minutes": (time.time() - t0) / 60,
-        }
-        log(
-            f"[cross-fit] {args.cross_fit} folds x {report.cross_fit['epochs']} epochs "
-            f"({report.cross_fit['minutes']:.1f} min): out-of-fold wMSE "
-            f"{ev.per_class['__all__']['weighted_mse']:.3e} vs floor "
-            f"{ev.per_class['__all__']['noise_floor']:.3e}; sigma_u2 "
-            f"{su2_oof_global:.3e} (held-out fit {report.sigma_u2:.3e}); top-agree "
-            f"model {ev.per_class['__all__']['top_agree_model']:.3f} prior "
-            f"{ev.per_class['__all__']['top_agree_prior']:.3f}"
-        )
-    elif os.path.exists(oof_path):
-        os.remove(oof_path)  # a stale cross-fit must not steer the target stage
-    for cls in sorted(report.per_class):
-        r = report.per_class[cls]
-        if r["n"] >= 100 and cls != "__all__":
-            log(
-                f"    {cls:28s} n={r['n']:5d} wMSE {r['weighted_mse']:.2e} "
-                f"floor {r['noise_floor']:.2e} top-agree model "
-                f"{r['top_agree_model']:.3f} prior {r['top_agree_prior']:.3f}"
-            )
-    with open(os.path.join(args.out_dir, "fit_report.json"), "w") as f:
-        f.write(
-            json.dumps(
-                {"selected": args.capacity, **json.loads(report.to_json())}, indent=2
-            )
-        )
-    return report
-
-
-def _log_noise_model(table: RowTable, args, log) -> dict:
-    """Set the table's working noise variance (search_advantage.apply_noise_model)
-    and say what it did; fit and target must agree, so both call this."""
-    st = apply_noise_model(
-        table, args.noise_model, args.noise_shrink_nu, pool=args.noise_pool
-    )
-    if st["mode"] == "centered" and st.get("rows_centered"):
-        by_class = st["s2_centered_by_class"]
-        pooled = (
-            f"{len(by_class)} class targets {min(by_class.values()):.2e}-"
-            f"{max(by_class.values()):.2e} around the corpus-wide"
-            if by_class
-            else "corpus-wide target"
-        )
-        log(
-            f"[noise] centered-label noise on {st['rows_centered']} rows "
-            f"({pooled} centered s2 {st['s2_centered_global']:.3e}, nu "
-            f"{args.noise_shrink_nu}); {st['rows_independent']} rows without the "
-            f"field use the per-card independence formula; label noise mean "
-            f"{st['noise_mean']:.3e} vs raw {st['noise_raw_mean']:.3e}"
-        )
-    elif st["mode"] == "centered":
-        log(
-            "[noise] corpus predates the centered field: every row uses the "
-            f"per-card independence formula; label noise mean {st['noise_mean']:.3e} "
-            f"vs raw {st['noise_raw_mean']:.3e}"
-        )
-    else:
-        log(
-            f"[noise] model {st['mode']}: label noise mean {st['noise_mean']:.3e} "
-            f"vs raw {st['noise_raw_mean']:.3e}"
-        )
-    return st
-
-
-# --------------------------------------------------------------------------- #
 # target
 # --------------------------------------------------------------------------- #
+# Corpus partitions that carry a search label: a searched play row, whatever
+# the committee's spread against its own noise.
+SEARCHED_SETS = ("resolved", "unresolved")
+
+
+def tilt_target(
+    prior: torch.Tensor,
+    advantage: torch.Tensor,
+    legal: torch.Tensor,
+    *,
+    eta: float,
+    tilt_max: float,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """(target, z): t ∝ prior * exp(z) over the legal set, with
+    z = clip(advantage / eta, ±tilt_max). ``eta`` is one temperature in
+    advantage units for every row (the KL-regularized improvement step,
+    MPO / AWR form), so a row's target moves by how much its decision is
+    worth. Identities: a zero advantage gives the prior back exactly; a
+    large edge on one action gives nearly one-hot; the clip bounds any
+    single update."""
+    z = (advantage / eta).clamp(-tilt_max, tilt_max)
+    z = torch.where(legal, z, torch.zeros_like(z))
+    logits = torch.log(prior.clamp(min=1e-12)) + z
+    logits = torch.where(legal, logits, torch.full_like(logits, -1e9))
+    return F.softmax(logits, dim=-1), z
+
+
+def searched_rows(shards: list[dict], action_size: int) -> dict:
+    """Every searched play row of a corpus as dense ``action_size`` tensors:
+    theta_k's act-time policy (``prior``), the committee's pooled Q centered
+    over the legal set (``advantage``), the legal mask, with the row's class
+    and its (shard, episode, event) reference."""
+    prior, advantage, legal, classes, refs = [], [], [], [], []
+    for shard_idx, shard in enumerate(shards):
+        for ep_idx, episode in enumerate(shard["episodes"]):
+            for ev_idx, event in enumerate(episode):
+                if (
+                    event.get("kind") != "action"
+                    or event.get("distill_set") not in SEARCHED_SETS
+                ):
+                    continue
+                if event.get("search_q") is None or event.get("anchor_probs") is None:
+                    raise SystemExit(
+                        "a searched corpus row carries no search_q or anchor_probs "
+                        f"(shard {shard_idx}, episode {ep_idx}, event {ev_idx})"
+                    )
+                valid = event["valid_actions"]
+                q = np.asarray(event["search_q"], dtype=np.float64)
+                prior.append(
+                    sorted_valid_to_dense(event["anchor_probs"], valid, action_size)
+                )
+                advantage.append(
+                    sorted_valid_to_dense(q - q.mean(), valid, action_size)
+                )
+                mask = [False] * action_size
+                for action_id in valid:
+                    mask[action_id - 1] = True
+                legal.append(mask)
+                classes.append(str(event.get("node_class", "")))
+                refs.append((shard_idx, ep_idx, ev_idx))
+    return {
+        "prior": torch.tensor(prior),
+        "advantage": torch.tensor(advantage),
+        "legal": torch.tensor(legal, dtype=torch.bool),
+        "node_class": classes,
+        "refs": refs,
+    }
+
+
 def stage_target(args) -> dict:
+    """Write the targeted corpus: on every searched play row, the tilt of
+    theta_k's act-time policy by the row's own centered search Q."""
     log = _log_to(os.path.join(args.out_dir, "policy_iteration.log"))
-    agent = load_agent(args.ckpt)
-    _freeze(agent)
-    search_only = args.blend == "search"
-    table = RowTable.load(os.path.join(args.out_dir, "row_table.pt"))
-    _log_noise_model(table, args, log)
-    model = None
-    oof = None
-    ev = None
-    fit: dict = {}
-    sigma_u2 = 0.0
-    su2_by_class: dict = {}
-    su2_all_rows: dict = {}
-    su2_holdout: dict = {}
-    if search_only:
-        log(
-            "[target] blend search: each row's target is the tilt by its own "
-            f"centered search Q (no advantage model); tilt_max {args.tilt_max}"
-        )
-    else:
-        with open(os.path.join(args.out_dir, "fit_report.json")) as f:
-            fit = json.load(f)
-        model = AdvantageModel(
-            agent, fit["selected"], heteroscedastic=True, bilinear=True
-        )
-        model.load_state_dict(
-            torch.load(os.path.join(args.out_dir, "advantage_model.pt"))
-        )
-        oof_path = os.path.join(args.out_dir, OOF_FILE)
-        if os.path.exists(oof_path) and fit.get("cross_fit"):
-            d = torch.load(oof_path, map_location="cpu", weights_only=False)
-            oof = (d["a_model"], d["sigma_u2_head"])
-        if oof is not None:
-            # §22.5 item 2: out-of-fold predictions on every row, so the
-            # residuals are honest everywhere and the per-class sigma_u^2 needs
-            # no floor; the blend's a_model is the one that never saw the row.
-            sigma_u2 = float(fit["cross_fit"]["sigma_u2"])
-            ev = evaluate_rows(
-                model,
-                table,
-                torch.arange(len(table)),
-                var_floor=args.var_floor,
-                oof=oof,
-            )
-            su2_all_rows = class_residual_variances(
-                ev.per_class, sigma_u2, args.class_shrink_rows
-            )
-            su2_holdout = class_residual_variances(
-                fit["per_class"], sigma_u2, args.class_shrink_rows
-            )
-            su2_by_class = su2_all_rows
-            log(
-                f"[target] capacity {fit['selected']}, cross-fit "
-                f"{fit['cross_fit']['folds']} folds: out-of-fold per-class sigma_u2 "
-                f"(global {sigma_u2:.3e}; {len(su2_by_class)} classes, no floor), "
-                f"kappa {args.kappa}, tilt_max {args.tilt_max}"
-            )
-        else:
-            sigma_u2 = float(fit["sigma_u2"])
-            # §20.6: per-class residual variance re-estimated on EVERY row with Q
-            # (train + holdout; the held-out cells are thin and the count
-            # shrinkage would pin gamma near the global), shrunk toward the global
-            # value — floored at the held-out estimate (fit_report per_class), the
-            # model's true out-of-sample error on the class
-            # (floor_class_variances).
-            ev = evaluate_rows(
-                model, table, torch.arange(len(table)), var_floor=args.var_floor
-            )
-            su2_all_rows = class_residual_variances(
-                ev.per_class, sigma_u2, args.class_shrink_rows
-            )
-            su2_holdout = class_residual_variances(
-                fit["per_class"], sigma_u2, args.class_shrink_rows
-            )
-            su2_by_class = floor_class_variances(su2_all_rows, su2_holdout)
-            log(
-                f"[target] capacity {fit['selected']}, per-class sigma_u2 "
-                f"(global {sigma_u2:.3e}; {len(su2_by_class)} classes, "
-                f"{sum(su2_by_class[c] > su2_all_rows[c] for c in su2_by_class)} floored "
-                f"at the held-out estimate), kappa {args.kappa}, tilt_max {args.tilt_max}"
-            )
-    su2 = sigma_u2_rows(table.node_class, su2_by_class, sigma_u2)
-    for cls in sorted(su2_by_class):
-        r = ev.per_class.get(cls) if ev is not None else None
-        if r and r["n"] >= 100:
-            g = su2_by_class[cls] / (su2_by_class[cls] + r["noise_floor"])
-            log(
-                f"    {cls:28s} n={r['n']:5d} sigma_u2 {su2_by_class[cls]:.2e} "
-                f"(all-rows {su2_all_rows[cls]:.2e} held-out "
-                f"{su2_holdout.get(cls, float('nan')):.2e}) gamma {g:.2f}"
-            )
-    eta = float(args.eta) if args.tilt_scale == "global" else None
-    if eta is not None:
-        log(
-            f"[target] tilt scale global: eta {eta:.4g} advantage units for every "
-            f"row (kappa ignored); CE weights {args.weights}"
-        )
-    elif args.weights != "precision":
-        log(f"[target] CE weights {args.weights}")
-    if (
-        not search_only
-        and args.model_variance != "class"
-        and (oof is None or oof[1] is None)
-    ):
-        # An in-sample head has seen the residuals it would be judged by.
-        raise SystemExit(
-            f"--model-variance {args.model_variance} needs the cross-fit's "
-            f"out-of-fold head variances ({OOF_FILE} with sigma_u2_head)"
-        )
-    built = targets_for_table(
-        model,
-        table,
-        sigma_u2=su2,
-        kappa=args.kappa,
-        tilt_max=args.tilt_max,
-        model_variance="class" if search_only else args.model_variance,
-        oof=oof,
-        eta=eta,
-        blend=args.blend,
-    )
-    if args.blend == "model":
-        log("[target] blend model: gamma forced to 0, the pooling ablation")
-    q_rows = table.has_q
-    head_raised = (
-        float((built["sigma_u2"][q_rows] > su2[q_rows]).float().mean())
-        if bool(q_rows.any())
-        else 0.0
-    )
-    if args.model_variance != "class" and not search_only:
-        log(
-            f"[target] model variance {args.model_variance}: the out-of-fold head "
-            f"sets sigma_u2 on {100 * head_raised:.1f}% of rows with Q; gamma p50 "
-            f"{float(built['gamma'][q_rows].median()):.3f}"
-        )
-
-    # Arm_D_Review_202610 §8: is the model's part of each target supported
-    # by the search labels? Diagnostic only; nothing below reads it.
-    model_diag = (
-        None
-        if search_only
-        else model_push_diagnostics(
-            table,
-            built["a_model"],
-            built["gamma"],
-            tilt_scale(built["v_post"], kappa=args.kappa, eta=eta),
-            table.noise_var,
-            tilt_max=args.tilt_max,
-            out_of_fold=oof is not None,
-        )
-    )
-
     shards, manifest = load_corpus(args.corpus_dir)
-    z_abs = built["z"].abs().amax(dim=1)
-    overconf = clipped_disagreement(
-        built["target"], z_abs, table, tilt_max=args.tilt_max
-    )
-    # CE weights (ce_weights): §20.9 posterior precision 1 / v_post, mean-
-    # normalized and capped, or uniform (Arm_D_Review §6: precision weights
-    # put half the dose on trick-4 rows under an honest noise model).
-    weights = ce_weights(built["v_post"], args.weights, args.weight_max)
+    if manifest.get("row_schema", 1) < 3:
+        raise SystemExit("corpus needs row schema 3")
+    rows = searched_rows(shards, len(ACTIONS))
+    n_rows = len(rows["refs"])
+    if n_rows == 0:
+        raise SystemExit(
+            "the corpus has no searched play rows (the search schedule never "
+            "fired) — nothing to target"
+        )
+    targets, z_parts = [], []
+    for start in range(0, n_rows, TARGET_BATCH_ROWS):
+        chunk = slice(start, start + TARGET_BATCH_ROWS)
+        target, z = tilt_target(
+            rows["prior"][chunk],
+            rows["advantage"][chunk],
+            rows["legal"][chunk],
+            eta=args.eta,
+            tilt_max=args.tilt_max,
+        )
+        targets.append(target)
+        z_parts.append(z)
+    target = torch.cat(targets)
+    z_abs = torch.cat(z_parts).abs().amax(dim=1)
     kl_prior = (
-        built["target"]
+        target
         * (
-            torch.log(built["target"].clamp(min=1e-12))
-            - torch.log(table.prior.clamp(min=1e-12))
+            torch.log(target.clamp(min=1e-12))
+            - torch.log(rows["prior"].clamp(min=1e-12))
         )
     ).sum(dim=1)
-    for r, (shard_idx, ep_idx, ev_idx) in enumerate(table.refs):
+    for r, (shard_idx, ep_idx, ev_idx) in enumerate(rows["refs"]):
         event = shards[shard_idx]["episodes"][ep_idx][ev_idx]
         valid = sorted(event["valid_actions"])
-        t = built["target"][r]
-        event["search_target"] = [float(t[a - 1]) for a in valid]
+        event["search_target"] = [float(target[r][a - 1]) for a in valid]
         event["has_search_target"] = True
         event["distill_set"] = "targeted"
-        if search_only:
-            event["pi_target_source"] = "search" if bool(table.has_q[r]) else "prior"
-        else:
-            event["pi_target_source"] = "blend" if bool(table.has_q[r]) else "model"
-        event["pi_gamma"] = float(built["gamma"][r])
-        event["pi_v_post"] = float(built["v_post"][r])
         event["pi_z_max"] = float(z_abs[r])
         event["pi_kl_to_prior"] = float(kl_prior[r])
-        event["search_weight"] = float(weights[r])
+        event["search_weight"] = 1.0
 
     out_dir = os.path.join(args.out_dir, TARGETED_SUBDIR)
     os.makedirs(out_dir, exist_ok=True)
@@ -602,58 +292,28 @@ def stage_target(args) -> dict:
         path = os.path.join(out_dir, f"corpus_{shard_idx:04d}.pt")
         torch.save(shard, path + ".tmp")
         os.replace(path + ".tmp", path)
-    report = {
-        "rows": len(table),
-        "rows_with_q": int(table.has_q.sum()),
-        "sigma_u2": sigma_u2,
-        "kappa": args.kappa,
-        "tilt_scale": args.tilt_scale,
-        "eta": eta,
+    report: dict = {
+        "rows": n_rows,
+        "eta": args.eta,
         "tilt_max": args.tilt_max,
-        "weights": args.weights,
-        "weight_max": args.weight_max,
-        "weight_p50": float(weights.median()),
-        "weight_p90": float(weights.quantile(0.9)),
-        "weight_max_observed": float(weights.max()),
-        "gamma_p50_rows_with_q": float(built["gamma"][table.has_q].median())
-        if bool(table.has_q.any())
-        else None,
         "kl_target_prior_p50": float(kl_prior.median()),
         "kl_target_prior_p90": float(kl_prior.quantile(0.9)),
         "z_max_p50": float(z_abs.median()),
         "z_max_p90": float(z_abs.quantile(0.9)),
         "frac_z_clipped": float((z_abs >= args.tilt_max - 1e-6).float().mean()),
-        "blend": args.blend,
-        "model_variance": None if search_only else args.model_variance,
-        "model_variance_head_rows": head_raised,
-        "sigma_u2_by_class": su2_by_class,
-        "sigma_u2_by_class_all_rows": su2_all_rows,
-        "sigma_u2_by_class_holdout": su2_holdout,
-        "noise_model": args.noise_model,
-        "cross_fit": fit.get("cross_fit", {}).get("folds", 0) if oof is not None else 0,
-        "clipped": overconf,
-        "model_diagnostics": model_diag,
+        "per_class": {},
     }
     by_class: dict[str, list] = {}
-    for r, cls in enumerate(table.node_class):
+    for r, cls in enumerate(rows["node_class"]):
         by_class.setdefault(cls, []).append(r)
-    report["per_class"] = {}
     for cls, idx in by_class.items():
-        if len(idx) < 50:
-            continue
-        sub = torch.tensor(idx)
-        report["per_class"][cls] = {
-            "n": len(idx),
-            "kl_p50": float(kl_prior[sub].median()),
-            "z_max_p50": float(z_abs[sub].median()),
-            "gamma_p50": float(built["gamma"][sub].median()),
-            "clipped": clipped_disagreement(
-                built["target"][sub],
-                z_abs[sub],
-                table.subset(sub),
-                tilt_max=args.tilt_max,
-            ),
-        }
+        if len(idx) >= 50:
+            sub = torch.tensor(idx)
+            report["per_class"][cls] = {
+                "n": len(idx),
+                "kl_p50": float(kl_prior[sub].median()),
+                "z_max_p50": float(z_abs[sub].median()),
+            }
     with open(os.path.join(out_dir, "manifest.json"), "w") as f:
         json.dump(
             {
@@ -667,38 +327,13 @@ def stage_target(args) -> dict:
     with open(os.path.join(args.out_dir, "target_report.json"), "w") as f:
         json.dump(report, f, indent=2)
     log(
-        f"[target] wrote {len(shards)} targeted shards: KL(target||prior) p50 "
+        f"[target] {n_rows} searched rows, eta {args.eta:g}, tilt_max "
+        f"{args.tilt_max:g}: KL(target||prior) p50 "
         f"{report['kl_target_prior_p50']:.4f} p90 {report['kl_target_prior_p90']:.4f}; "
         f"|z| p50 {report['z_max_p50']:.2f} p90 {report['z_max_p90']:.2f}; "
-        f"clipped {100 * report['frac_z_clipped']:.1f}%; weight p50/p90 "
-        f"{report['weight_p50']:.2f}/{report['weight_p90']:.2f}"
+        f"clipped {100 * report['frac_z_clipped']:.1f}%"
     )
-    log(
-        "[target] clipped rows (near one-hot targets): top card != committee's "
-        + _pct(overconf["clipped_disagree_committee"])
-        + f" of {overconf['n_clipped']}; where the committee is confident "
-        + "(gap > 2 SE) "
-        + _pct(overconf["clipped_disagree_committee_confident"])
-        + f" of {overconf['n_clipped_committee_confident']}; != prior's "
-        + _pct(overconf["clipped_disagree_prior"])
-    )
-    for cls in sorted(report["per_class"]):
-        c = report["per_class"][cls]["clipped"]
-        if c["n_clipped"] >= 50:
-            log(
-                f"    {cls:28s} clipped {c['n_clipped']:5d} disagree "
-                f"{_pct(c['clipped_disagree_committee'])} confident "
-                f"{_pct(c['clipped_disagree_committee_confident'])} "
-                f"(n={c['n_clipped_committee_confident']})"
-            )
-    if model_diag is not None:
-        for line in format_model_diagnostics(model_diag, RETURN_SCALE):
-            log(line)
     return report
-
-
-def _pct(x: float | None) -> str:
-    return "n/a" if x is None else f"{100 * x:.1f}%"
 
 
 # --------------------------------------------------------------------------- #
@@ -1132,11 +767,7 @@ def stage_distill(args) -> list[str]:
             f"{args.ckpt} ({agent.arch_name}) has none"
         )
     episodes = load_episodes(targeted_dir)
-    frac = (
-        args.distill_holdout_frac
-        if args.distill_holdout_frac is not None
-        else args.holdout_frac
-    )
+    frac = args.holdout_frac
     train_eps, holdout = split_by_game(episodes, frac, args.seed)
     log(
         f"[distill] {len(train_eps)} train / {len(holdout)} holdout episodes "
@@ -1389,104 +1020,29 @@ def stage_cert(args) -> dict:
 # --------------------------------------------------------------------------- #
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("stage", choices=("fit", "target", "distill", "cert", "all"))
-    ap.add_argument("--corpus-dir", default=None, help="schema-2 corpus")
+    ap.add_argument("stage", choices=("target", "distill", "cert", "all"))
+    ap.add_argument("--corpus-dir", default=None, help="schema-3 corpus")
     ap.add_argument("--ckpt", required=True, help="theta_k, the corpus's generator")
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--holdout-frac", type=float, default=0.10)
+    ap.add_argument(
+        "--holdout-frac",
+        type=float,
+        default=0.10,
+        help="game-level holdout of the distill; its target KL is a fidelity "
+        "read and selects nothing",
+    )
     ap.add_argument("--buffer-episodes", type=int, default=250)
     ap.add_argument("--batch-segments", type=int, default=32)
-    fit = ap.add_argument_group("fit")
-    fit.add_argument("--capacity", default="adapter", choices=CAPACITIES)
-    fit.add_argument("--fit-epochs", type=int, default=200)
-    fit.add_argument("--fit-lr", type=float, default=1e-3)
-    fit.add_argument("--weight-decay", type=float, default=1e-2)
-    fit.add_argument("--batch-rows", type=int, default=1024)
-    fit.add_argument("--patience", type=int, default=25)
-    fit.add_argument("--var-floor", type=float, default=1e-6)
-    fit.add_argument("--fh-iterations", type=int, default=2)
-    fit.add_argument("--class-shrink-rows", type=float, default=50.0)
-    fit.add_argument("--rebuild-table", action="store_true")
-    fit.add_argument(
-        "--cross-fit",
-        type=int,
-        default=0,
-        metavar="K",
-        help="K-fold cross-fitting (§22.5): fold models at the held-out fit's "
-        "epoch count predict only games they never saw; 0 = off",
-    )
-    fit.add_argument(
-        "--noise-model",
-        default="centered",
-        choices=NOISE_MODELS,
-        help="label noise: centered (measured, 2026-10-07), independent "
-        "(raw * (1 - 1/n)), raw (the recipe before)",
-    )
-    fit.add_argument(
-        "--noise-shrink-nu",
-        type=float,
-        default=4.0,
-        help="shrinkage weight of the pooled centered variance per action",
-    )
-    fit.add_argument(
-        "--noise-pool",
-        default="class",
-        choices=NOISE_POOLS,
-        help="shrinkage target of the centered noise: the row's telemetry "
-        "class mean (default) or the corpus-wide mean (the 2026-10-07 recipe, "
-        "which overstated quiet classes' noise up to 25x)",
-    )
     tgt = ap.add_argument_group("target")
-    tgt.add_argument(
-        "--kappa", type=float, default=1.0, help="tilt temperature in posterior SEs"
-    )
-    tgt.add_argument(
-        "--tilt-scale",
-        default="global",
-        choices=TILT_SCALES,
-        help="tilt temperature: global (default; the pinned recipe since the "
-        "2026-10-10 arm V) = one --eta in advantage units for every row, the "
-        "KL-regularized improvement step (Arm_D_Review §6.4); posterior = "
-        "kappa * posterior SE per row (§20.9, the recipe before)",
-    )
     tgt.add_argument(
         "--eta",
         type=float,
-        default=0.0097,
-        help="global tilt temperature in advantage units (--tilt-scale global); "
-        "0.0097 = the dose calibration that matches the §20.9 recipe's "
-        "KL(target||prior) p50 on the recall run's iteration-1 corpus",
+        default=0.014,
+        help="tilt temperature in advantage units, one value for every row "
+        "(0.014: the label-only step matched to the 1.0 recipe's target KL)",
     )
     tgt.add_argument("--tilt-max", type=float, default=8.0, help="|z| clip (nats)")
-    tgt.add_argument(
-        "--model-variance",
-        default="class",
-        choices=MODEL_VARIANCES,
-        help="model-error variance sigma_u^2 in the blend: class (default; the "
-        "recipe through arm V) = the row's class value; one-sided-head = "
-        "max(out-of-fold head, class), so the head can only hand weight to "
-        "search where the model knows it is unreliable (Arm_D_Review §9.7); "
-        "head = the head alone (arm 4). Non-class modes need a cross-fit.",
-    )
-    tgt.add_argument(
-        "--blend",
-        default="fay-herriot",
-        choices=BLENDS,
-        help="advantage the tilt reads: fay-herriot (default) = the blend of "
-        "the node's search label and the pooled model; search = the label "
-        "alone (gamma 1, plain search-Q distillation through the same "
-        "tilt); model = the pooled model alone (gamma 0). The last two are "
-        "the pooling ablation's arms.",
-    )
-    tgt.add_argument(
-        "--weights",
-        default="uniform",
-        choices=CE_WEIGHTS,
-        help="CE weights per targeted row: uniform (default; arm V) or "
-        "precision = 1 / v_post capped (§20.9, the recipe before)",
-    )
-    tgt.add_argument("--weight-max", type=float, default=5.0, help="CE weight cap")
     dst = ap.add_argument_group("distill")
     # §20.14 step 4 (pinned 2026-09-12): six trunk epochs at 3e-5, then
     # bilinear-only head epochs at 1e-3; retention KL x10.
@@ -1497,13 +1053,6 @@ def build_parser() -> argparse.ArgumentParser:
     dst.add_argument("--lambda-ce", type=float, default=1.0)
     dst.add_argument("--lambda-ret", type=float, default=10.0)
     dst.add_argument("--no-oracle", dest="train_oracle", action="store_false")
-    dst.add_argument(
-        "--distill-holdout-frac",
-        type=float,
-        default=None,
-        help="game-level holdout of the distill (default: --holdout-frac); "
-        "the held-out target KL selects nothing since add. 31",
-    )
     dst.add_argument("--probe-games", type=int, default=500)
     crt = ap.add_argument_group("cert")
     crt.add_argument("--candidate", default=None)
@@ -1527,13 +1076,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
-    if args.tilt_scale == "global" and args.eta is None:
-        raise SystemExit("--tilt-scale global needs --eta")
     os.makedirs(args.out_dir, exist_ok=True)
-    if args.stage in ("fit", "target", "distill", "all") and not args.corpus_dir:
+    if args.stage in ("target", "distill", "all") and not args.corpus_dir:
         raise SystemExit(f"stage {args.stage} needs --corpus-dir")
-    if args.stage in ("fit", "all"):
-        stage_fit(args)
     if args.stage in ("target", "all"):
         stage_target(args)
     if args.stage in ("distill", "all"):

@@ -238,11 +238,11 @@ uv run python -m sheepshead.training.distill_corpus --resume --ckpt <theta_k> \
     --committee-act-frac 0.0 --iters 256 --replicates 3 \
     --node-telemetry runs/202611_recall_v2/pi/iter1/corpus/nodes.jsonl \
     --iters-schedule t0-lead:1024,t1-lead:512 --search-leasters --routed-encoder mps
-# 2. row table, label-only tilted targets, supervised projection
+# 2. label-only tilted targets, supervised projection
 uv run python -m sheepshead.training.policy_iteration all \
     --corpus-dir runs/202611_recall_v2/pi/iter1/corpus --ckpt <theta_k> \
     --out-dir runs/202611_recall_v2/pi/iter1 --trunk-epochs 6 --lr 3e-05 --lambda-ret 10.0 \
-    --head-epochs 4 --blend search --eta 0.014
+    --head-epochs 4 --eta 0.014
 # 3. certification (~1.3 h)
 uv run python -m sheepshead.training.policy_iteration cert --ckpt <theta_k> \
     --out-dir runs/202611_recall_v2/pi/iter1 --cert-games 1000 --cert-seeds 4 --h2h-deals 8000
@@ -259,7 +259,6 @@ uv run python -m sheepshead.training.policy_iteration cert --ckpt runs/202611_re
 | Step | What it does | Leaves behind |
 |---|---|---|
 | Corpus | θ_k plays 8,000 games, sampling its own policy; an ISMCTS committee scores the legal cards at every play node, leaster nodes with rollouts to the end of the hand | `corpus/corpus_<shard>.pt`, `manifest.json`, `nodes.jsonl` |
-| Fit | encodes every searched row (`--blend search` fits no advantage model) | `row_table.pt`, `fit_report.json` |
 | Target | tilts θ_k's policy by each node's own centered search Q at temperature η | `targeted/`, `target_report.json` |
 | Distill | trains the network toward the targets; the last epoch is the candidate | `distill_epoch<e>.pt`, `distill_log.jsonl`, `distill_best.json` |
 | Cert | convention probes of the candidate and of θ_k, head-to-head and head-routed reads against θ_k, JD reveal reads | `cert.json` |
@@ -333,11 +332,9 @@ population. The pipeline was validated this way with this config:
 }
 ```
 
-That run predates the 2.0 defaults. To repeat it as it ran, also pin the
-recipe fields the 2.0 plan changed: `"oracle": {"control_arch": null}` and,
-under `policy_iteration`, `"committee_act_frac": 1.0`, `"search_leasters":
-false`, `"blend": "fay-herriot"`, `"eta": 0.0097`, `"cross_fit": 5`,
-`"model_variance": "one-sided-head"`.
+That run used the 1.0 recipe (committee acting, the advantage model and its
+Fay–Herriot blend), which is no longer in the tree. Check out the tag
+`pipeline-1.0` to repeat it as it ran.
 
 With `bidding_first`, θ₀ gets a bidding phase as iteration 0, and iteration
 1's corpus comes from the adopted result. The measured results are in the CE

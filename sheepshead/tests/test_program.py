@@ -357,22 +357,12 @@ def test_stop_after_cli_validation():
 def test_recipe_ablation_knobs_pass_through_to_the_stages(tmp_path, monkeypatch):
     p = _program(tmp_path, monkeypatch)
     flags = p._pi_stage_flags()
-    # The pinned 2.0 recipe: label-only targets at eta 0.014, so none of
-    # the advantage model's knobs is passed.
-    assert flags[flags.index("--blend") + 1] == "search"
+    # The pinned recipe's target temperature; smoke knobs only when set.
     assert flags[flags.index("--eta") + 1] == "0.014"
-    assert "--cross-fit" not in flags and "--model-variance" not in flags
-    assert "--distill-holdout-frac" not in flags
-    # The 1.0 recipe's knobs still pass through when set.
-    pi = p.cfg.policy_iteration
-    pi.blend, pi.eta = "fay-herriot", 0.0097
-    pi.cross_fit, pi.model_variance = 5, "one-sided-head"
-    pi.distill_holdout_frac = 0.02
+    assert "--holdout-frac" not in flags and "--blend" not in flags
+    p.cfg.policy_iteration.holdout_frac = 0.02
     flags = p._pi_stage_flags()
-    assert flags[flags.index("--blend") + 1] == "fay-herriot"
-    assert flags[flags.index("--cross-fit") + 1] == "5"
-    assert flags[flags.index("--distill-holdout-frac") + 1] == "0.02"
-    assert flags[flags.index("--model-variance") + 1] == "one-sided-head"
+    assert flags[flags.index("--holdout-frac") + 1] == "0.02"
 
 
 def test_a_second_orchestrator_is_refused_while_the_first_runs(tmp_path, monkeypatch):
@@ -446,7 +436,7 @@ def test_the_default_program_is_the_2_0_run():
     assert cfg.oracle.gate_seeds == [42, 43] and cfg.oracle.shadow_until == 200_000
     pi = cfg.policy_iteration
     assert pi.committee_act_frac == 0.0 and pi.search_leasters
-    assert pi.blend == "search" and pi.eta == 0.014
+    assert pi.eta == 0.014
     assert list(cfg.final.references) == ["v1_1", "v1_0", "v2_release", "prod_30m"]
     assert cfg.final.release_reference == "v1_1"
     assert cfg.gates.iter1_play_only_min == 0.010 and cfg.gates.leaster_edge_se == 2.0

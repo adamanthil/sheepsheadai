@@ -1,9 +1,9 @@
-"""The 2.0 distillation recipe (Sheepshead_2.0_Plan_202611 section 5):
-targets from the search labels alone, and a distill that trains the history
+"""The distillation recipe on the 2.0 architecture
+(Sheepshead_2.0_Plan_202611 section 5): targets from the search labels
+alone, leaster rows among them, and a distill that trains the history
 oracle."""
 
 import json
-import os
 
 import pytest
 import torch
@@ -11,11 +11,6 @@ import torch
 from sheepshead.agent.oracle import HistoryOracleValueNetwork
 from sheepshead.agent.ppo import PPOAgent
 from sheepshead.game import ACTIONS
-from sheepshead.rl.search_advantage import (
-    AdvantageModel,
-    RowTable,
-    targets_for_table,
-)
 from sheepshead.tests.distill_test_helpers import always_pass, generate_game
 from sheepshead.tests.ppo_test_helpers import seed_all
 from sheepshead.training import policy_iteration as tpi
@@ -84,12 +79,8 @@ def _stage_args(corpus_dir, ckpt, out_dir, *extra):
         str(ckpt),
         "--out-dir",
         str(out_dir),
-        "--blend",
-        "search",
         "--eta",
         str(ETA),
-        "--batch-rows",
-        "32",
         "--buffer-episodes",
         "10",
         "--batch-segments",
@@ -114,12 +105,8 @@ def test_label_only_stages_fit_no_model_and_train_the_history_oracle(tmp_path):
     out_dir = tmp_path / "iter1"
     assert tpi.main(_stage_args(corpus_dir, ckpt, out_dir)) == 0
 
-    fit = json.loads((out_dir / "fit_report.json").read_text())
-    assert fit["selected"] is None and fit["rows"] == fit["rows_with_q"] > 0
-    assert not os.path.exists(out_dir / "advantage_model.pt")
     report = json.loads((out_dir / "target_report.json").read_text())
-    assert report["blend"] == "search" and report["eta"] == ETA
-    assert report["model_diagnostics"] is None and report["sigma_u2_by_class"] == {}
+    assert report["eta"] == ETA and report["rows"] > 0
 
     # Every searched row's target is the tilt of theta_k's prior by its own
     # centered Q at one temperature: t ∝ p * exp(clip(q~ / eta, ±8)).
@@ -127,12 +114,10 @@ def test_label_only_stages_fit_no_model_and_train_the_history_oracle(tmp_path):
     rows = leaster_rows = 0
     for ep in targeted["episodes"]:
         for e in ep:
-            if e.get("kind") != "action" or "pi_target_source" not in e:
+            if e.get("kind") != "action" or e["distill_set"] != "targeted":
                 continue
             rows += 1
             leaster_rows += int(e["node_class"].startswith("leaster|"))
-            assert e["pi_target_source"] == "search" and e["distill_set"] == "targeted"
-            assert e["pi_gamma"] == 1.0
             q = torch.tensor(e["search_q"], dtype=torch.float64)
             z = ((q - q.mean()) / ETA).clamp(-TILT_MAX, TILT_MAX)
             prior = torch.tensor(e["anchor_probs"], dtype=torch.float64)
@@ -142,7 +127,7 @@ def test_label_only_stages_fit_no_model_and_train_the_history_oracle(tmp_path):
                 expected,
                 atol=1e-5,
             )
-    assert rows == fit["rows"]
+    assert rows == report["rows"]
     # Leaster play is targeted like any other play row, not held to theta_k.
     assert leaster_rows > 0
 
@@ -164,33 +149,3 @@ def test_label_only_stages_fit_no_model_and_train_the_history_oracle(tmp_path):
         k for k, v in trained.state_dict().items() if not torch.equal(v, before[k])
     ]
     assert len(moved) > len(before) // 2
-
-
-def test_the_model_free_target_is_the_ablation_arm_on_rows_with_q(tmp_path):
-    """Dropping the advantage model changes nothing on a searched row: the
-    search blend gave the model weight zero there already."""
-    agent = _v2_agent()
-    corpus_dir, ckpt = _write_corpus(tmp_path, agent, {3: False, 4: False})
-    out_dir = tmp_path / "iter1"
-    assert tpi.main(_stage_args(corpus_dir, ckpt, out_dir)) == 0
-    table = RowTable.load(str(out_dir / "row_table.pt"))
-    torch.manual_seed(1)
-    model = AdvantageModel(agent, "adapter", heteroscedastic=True, bilinear=True)
-
-    def targets(model, blend):
-        return targets_for_table(
-            model,
-            table,
-            sigma_u2=1e-3,
-            kappa=1.0,
-            tilt_max=TILT_MAX,
-            eta=ETA,
-            blend=blend,
-        )
-
-    assert bool(table.has_q.all())
-    assert torch.equal(
-        targets(model, "search")["target"], targets(None, "search")["target"]
-    )
-    with pytest.raises(ValueError):
-        targets(None, "fay-herriot")

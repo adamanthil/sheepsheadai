@@ -9,9 +9,9 @@ the pre-registered run, which since 2026-11 is the 2.0 retrain on
 ``perceiver-recall-v2``. The 1.0 run's own configuration is the
 ``config.json`` beside its state (``runs/202609_recall_rc/program``); a
 config file written before a field existed takes the field's default here,
-so replaying 1.0 means pinning the fields section 5 of the 2.0 plan changed
-(architecture, oracle gates, leaster search, acting mode, blend, eta,
-tripwires). ``ProgramConfig.smoke_config()`` scales everything to a
+and the recipe code 1.0 ran that 2.0 dropped (committee acting, the
+advantage model and its blend) is gone from the tree: 1.0 is reproduced
+from the tag ``pipeline-1.0``. ``ProgramConfig.smoke_config()`` scales everything to a
 minutes-long end-to-end check of the same code paths.
 """
 
@@ -168,33 +168,19 @@ class PolicyIterationConfig:
     # first (it is a certified distill candidate), then iterate from the
     # adopted checkpoint.
     bidding_first: bool = True
-    # Smoke-only knobs for the fit/distill stages (None = module defaults).
-    fit_epochs: int | None = None
+    # Smoke-only knobs for the distill stage (None = module defaults).
     head_epochs: int | None = None
     holdout_frac: float | None = None
-    batch_rows: int | None = None
     buffer_episodes: int | None = None
     batch_segments: int | None = None
     probe_games: int | None = None
-    # The advantage the tilt reads (policy_iteration --blend). "search"
-    # since 2026-11-26: the node's own centered search Q, no advantage
-    # model (Pooling_Ablation_202611: label-only minus blend -0.0009 +-
-    # 0.0016 at iteration 1, -0.0001 +- 0.0007 at iteration 4, at a matched
-    # step). "fay-herriot" was the 1.0 recipe.
-    blend: str = "search"
-    # Global tilt temperature in advantage units (--eta), fixed for every
-    # iteration. 0.014 matches the label-only step to the blend's at 1.0's
-    # 0.0097: the raw labels are noisier than the blend, so the same eta
-    # gave a 60% larger step. The operator may replace it with an eta tuned
-    # per iteration before launch.
+    # Tilt temperature of the distillation target in advantage units
+    # (policy_iteration --eta), fixed for every iteration: each searched
+    # row's target is theta_k's policy tilted by the row's own centered
+    # search Q (label-only since 2026-11-26, Pooling_Ablation_202611).
+    # 0.014 matches the label-only step to the 1.0 blend's at its 0.0097.
+    # The operator may replace it with an eta tuned per iteration.
     eta: float = 0.014
-    # The advantage model's knobs (CE_Teacher_Design §22.5-22.6,
-    # Arm_D_Review §9.7-9.8); they do nothing under blend "search" and
-    # None leaves the stage's default. 1.0 ran cross_fit 5 with
-    # model_variance "one-sided-head", which needs the cross-fit.
-    cross_fit: int | None = None
-    distill_holdout_frac: float | None = None
-    model_variance: str | None = None
 
 
 @dataclass
@@ -405,10 +391,8 @@ class ProgramConfig:
             cert_games=3,
             cert_seeds=1,
             cert_h2h_deals=3,
-            fit_epochs=2,
             head_epochs=1,
             holdout_frac=0.34,
-            batch_rows=32,
             buffer_episodes=10,
             batch_segments=4,
             probe_games=0,

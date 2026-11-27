@@ -1229,16 +1229,10 @@ class Program:
             ),
         ]
         for name, val in (
-            ("--fit-epochs", pi.fit_epochs),
             ("--holdout-frac", pi.holdout_frac),
-            ("--batch-rows", pi.batch_rows),
             ("--buffer-episodes", pi.buffer_episodes),
             ("--batch-segments", pi.batch_segments),
             ("--probe-games", pi.probe_games),
-            ("--cross-fit", pi.cross_fit),
-            ("--distill-holdout-frac", pi.distill_holdout_frac),
-            ("--model-variance", pi.model_variance),
-            ("--blend", pi.blend),
             ("--eta", pi.eta),
         ):
             if val is not None:
@@ -1319,12 +1313,12 @@ class Program:
         self._check_stop(k, "corpus")
         if os.path.exists(os.path.join(it_dir, "distill_best.json")):
             self.skip(
-                f"iter {k} fit/target/distill",
+                f"iter {k} target/distill",
                 os.path.join(it_dir, "distill_best.json"),
             )
         else:
             self._run(
-                f"iter {k} fit/target/distill",
+                f"iter {k} target/distill",
                 self._py(
                     "sheepshead.training.policy_iteration",
                     "all",
@@ -2028,7 +2022,7 @@ class Program:
                     else f"committee-acted share {pi.committee_act_frac:g}"
                 )
                 + (", leasters searched" if pi.search_leasters else "")
-                + f", blend {pi.blend}, eta {pi.eta:g}) at {pi.iters} iters"
+                + f", eta {pi.eta:g}) at {pi.iters} iters"
                 + (f" ({pi.iters_schedule})" if pi.iters_schedule else "")
                 + f", {pi.trunk_epochs} trunk epochs @ {pi.lr:g}, lambda_ret {pi.lambda_ret:g}",
                 f"stop: play-only gain < {pi.stop_se_multiple:g} SE for "
