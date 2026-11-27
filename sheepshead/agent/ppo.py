@@ -169,6 +169,18 @@ class _UpdateEpochAccumulator:
         self.secret_loss_count = 0
 
 
+class PrivilegedCritic(NamedTuple):
+    """One privileged critic as the update sees it: its network and
+    optimizer, and the event keys its values and lambda-returns live under.
+    The oracle is one; a shadow critic, when attached, is another, and the
+    update treats them alike apart from whose values feed the advantages."""
+
+    network: Any
+    optimizer: Any
+    value_key: str
+    return_key: str
+
+
 class PPOAgent:
     # The architecture registry is duck-typed by design (see
     # architectures/registry.py): every spec builds a different concrete
@@ -974,6 +986,30 @@ class PPOAgent:
 
         return advantages, returns
 
+    def privileged_critics(self) -> list[PrivilegedCritic]:
+        """The oracle critic first, then the shadow critic if one is
+        attached; empty for an agent without an oracle."""
+        if self.oracle_critic is None:
+            return []
+        critics = [
+            PrivilegedCritic(
+                self.oracle_critic,
+                self.oracle_optimizer,
+                "value_oracle",
+                "return_oracle",
+            )
+        ]
+        if self.shadow_critic is not None:
+            critics.append(
+                PrivilegedCritic(
+                    self.shadow_critic,
+                    self.shadow_optimizer,
+                    "value_shadow",
+                    "return_shadow",
+                )
+            )
+        return critics
+
     def _oracle_sequence(self, network, start: int, end: int, kinds) -> list:
         """Events ``start..end``'s oracle observations as ``network`` reads
         them: every event's for a network that advances on the post-trick
@@ -1335,20 +1371,14 @@ class PPOAgent:
         return oracle_seqs, returns_oracle_bt, old_value_oracle_bt
 
     def _privileged_value_loss(
-        self,
-        network,
-        batch,
-        kinds,
-        is_action_bt,
-        return_key: str = "return_oracle",
-        value_key: str = "value_oracle",
+        self, critic: PrivilegedCritic, batch, kinds, is_action_bt
     ):
         """A privileged critic's loss on one minibatch of segments: a
         with-grad forward, clipped MSE against its own lambda-returns (the
-        limited critic's loss form), plus its aux-head losses. Serves the
-        oracle and, through the keys, the shadow critic."""
+        limited critic's loss form), plus its aux-head losses."""
+        network = critic.network
         seqs, returns_bt, old_value_bt = self._build_oracle_minibatch(
-            batch, kinds, network, return_key, value_key
+            batch, kinds, network, critic.return_key, critic.value_key
         )
         values_bt, trunk_bt = network.forward_sequences_full(seqs, device=device)
         flat_idx = is_action_bt.view(-1)
@@ -1985,27 +2015,25 @@ class PPOAgent:
         # Its graph is disjoint from encoder/actor/critic, so sharing
         # total_loss.backward() cannot leak privileged gradients into
         # the policy trunk.
-        oracle_loss = None
-        shadow_loss = None
+        # Privileged critics: each one's graph is disjoint from the policy
+        # stack and from the other's, and each takes its own backward, so
+        # privileged gradients cannot reach the policy trunk and a shadow
+        # critic cannot reach anything.
+        privileged_losses = []
         if oracle_active:
             t_fwd = time.time()
-            oracle_loss = self._privileged_value_loss(
-                self.oracle_critic, batch, kinds, minibatch.is_action_bt
-            )
-            acc.forward_time += time.time() - t_fwd
-            acc.oracle_loss_sum += oracle_loss.detach().item()
-            acc.oracle_loss_count += 1
-            if self.shadow_critic is not None:
-                # Its own graph and its own backward: nothing the shadow
-                # computes can reach another network's gradients.
-                shadow_loss = self._privileged_value_loss(
-                    self.shadow_critic,
-                    batch,
-                    kinds,
-                    minibatch.is_action_bt,
-                    "return_shadow",
-                    "value_shadow",
+            for critic in self.privileged_critics():
+                privileged_losses.append(
+                    (
+                        critic,
+                        self._privileged_value_loss(
+                            critic, batch, kinds, minibatch.is_action_bt
+                        ),
+                    )
                 )
+            acc.forward_time += time.time() - t_fwd
+            acc.oracle_loss_sum += privileged_losses[0][1].detach().item()
+            acc.oracle_loss_count += 1
 
         # Backward + step per minibatch
         t_bwd = time.time()
@@ -2020,22 +2048,18 @@ class PPOAgent:
             + self.unseen_trump_higher_than_hand_loss_coeff
             * unseen_trump_higher_than_hand_loss
         )
-        if oracle_loss is not None:
-            total_loss = total_loss + self.oracle_value_loss_coeff * oracle_loss
         if defer_step:
             (total_loss * loss_scale).backward()
-            if shadow_loss is not None:
-                (shadow_loss * loss_scale).backward()
+            for _, loss in privileged_losses:
+                (self.oracle_value_loss_coeff * loss * loss_scale).backward()
             acc.backward_time += time.time() - t_bwd
             return
         self.actor_optimizer.zero_grad()
         self.critic_optimizer.zero_grad()
-        if oracle_active:
-            self.oracle_optimizer.zero_grad()
         total_loss.backward()
-        if shadow_loss is not None:
-            self.shadow_optimizer.zero_grad()
-            shadow_loss.backward()
+        for critic, loss in privileged_losses:
+            critic.optimizer.zero_grad()
+            (self.oracle_value_loss_coeff * loss).backward()
         acc.backward_time += time.time() - t_bwd
 
         t_step = time.time()
@@ -2051,15 +2075,11 @@ class PPOAgent:
         self.actor_optimizer.step()
         self.critic_optimizer.step()
         if oracle_active:
-            torch.nn.utils.clip_grad_norm_(
-                self.oracle_critic.parameters(), self.max_grad_norm
-            )
-            self.oracle_optimizer.step()
-            if self.shadow_critic is not None:
+            for critic in self.privileged_critics():
                 torch.nn.utils.clip_grad_norm_(
-                    self.shadow_critic.parameters(), self.max_grad_norm
+                    critic.network.parameters(), self.max_grad_norm
                 )
-                self.shadow_optimizer.step()
+                critic.optimizer.step()
 
     def _run_update_epochs(
         self, epochs, batch_size, oracle_active, grad_accum=False
@@ -2103,9 +2123,8 @@ class PPOAgent:
                 self.actor_optimizer.zero_grad()
                 self.critic_optimizer.zero_grad()
                 if oracle_active:
-                    self.oracle_optimizer.zero_grad()
-                    if self.shadow_optimizer is not None:
-                        self.shadow_optimizer.zero_grad()
+                    for critic in self.privileged_critics():
+                        critic.optimizer.zero_grad()
             stepped_any = False
             for mb_start in range(0, len(segments), batch_size):
                 batch_idxs = perm[mb_start : mb_start + batch_size].tolist()
@@ -2198,33 +2217,16 @@ class PPOAgent:
                     for t in range(lengths[b]):
                         if kinds[s + t] == "action":
                             is_action_bt[b, t] = True
-                critics = [
-                    (
-                        self.oracle_critic,
-                        self.oracle_optimizer,
-                        "return_oracle",
-                        "value_oracle",
-                    )
-                ]
-                if self.shadow_critic is not None:
-                    critics.append(
-                        (
-                            self.shadow_critic,
-                            self.shadow_optimizer,
-                            "return_shadow",
-                            "value_shadow",
-                        )
-                    )
-                for network, optimizer, return_key, value_key in critics:
+                for critic in self.privileged_critics():
                     loss = self._privileged_value_loss(
-                        network, batch, kinds, is_action_bt, return_key, value_key
+                        critic, batch, kinds, is_action_bt
                     )
-                    optimizer.zero_grad()
+                    critic.optimizer.zero_grad()
                     loss.backward()
                     torch.nn.utils.clip_grad_norm_(
-                        network.parameters(), self.max_grad_norm
+                        critic.network.parameters(), self.max_grad_norm
                     )
-                    optimizer.step()
+                    critic.optimizer.step()
 
     def _collect_update_stats(self, t_update_start, targets, acc) -> dict:
         """Stage (c) of update(): assemble the returned stats dict from the
