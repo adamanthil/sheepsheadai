@@ -14,7 +14,9 @@ from sheepshead.agent.observation import (
     observation_for,
 )
 from sheepshead.game import (
+    ACTION_IDS,
     ACTIONS,
+    PARTNER_BY_JD,
     TRUMP,
     Game,
     get_partner_selection_mode,
@@ -24,6 +26,8 @@ from sheepshead.rewards import (
     compute_known_points_rel,
     compute_seen_trump_mask,
 )
+
+JD_PLAY_ID = ACTION_IDS["PLAY JD"]
 
 
 def greedy_health_probe(agent, n_games: int = 200, seed: int = 0) -> Dict:
@@ -92,6 +96,16 @@ def greedy_health_probe(agent, n_games: int = 200, seed: int = 0) -> Dict:
     points_abs_err = 0.0
     points_exact = points_total = 0
     unseen_higher_correct = 0
+    # When the hidden partner gives itself away (informational;
+    # JD_Concealment_202611 section 5): in JD-partner games, the play nodes
+    # of a non-picker seat that holds the JD while the partner is still
+    # unrevealed. The reveal is the node where it plays the JD — forced
+    # when the JD was its only legal card — and a "choice" node is one
+    # where another card was legal.
+    jd_reveal_tricks = [0] * 6
+    jd_reveal_forced = 0
+    jd_t0_choice = jd_t0_choice_jd = 0
+    jd_t0_lead = jd_t0_lead_jd = 0
     try:
         for g in range(n_games):
             game = Game(partner_selection_mode=get_partner_selection_mode(g))
@@ -151,6 +165,17 @@ def greedy_health_probe(agent, n_games: int = 200, seed: int = 0) -> Dict:
                                 c in TRUMP or c[-1] != called[-1] for c in player.hand
                             )
                         )
+                        is_jd_holder_node = (
+                            game.play_started
+                            and not game.is_leaster
+                            and game.partner_mode_flag == PARTNER_BY_JD
+                            and not game.alone_called
+                            and not game.partner
+                            and not player.is_picker
+                            and JD_PLAY_ID in valid
+                        )
+                        jd_is_lead = game.cards_played == 0
+                        jd_trick = min(int(game.current_trick), 5)
                         state = observation_for(player, agent)
                         is_play = game.play_started and all(
                             ACTIONS[x - 1].startswith("PLAY ") for x in valid
@@ -265,6 +290,18 @@ def greedy_health_probe(agent, n_games: int = 200, seed: int = 0) -> Dict:
                             partner_decisions += 1
                         elif name == "JD PARTNER" or name.startswith("CALL "):
                             partner_decisions += 1
+                        if is_jd_holder_node:
+                            played_jd = a == JD_PLAY_ID
+                            forced = len(valid) == 1
+                            if played_jd:
+                                jd_reveal_tricks[jd_trick] += 1
+                                jd_reveal_forced += int(forced)
+                            if jd_trick == 0 and not forced:
+                                jd_t0_choice += 1
+                                jd_t0_choice_jd += int(played_jd)
+                                if jd_is_lead:
+                                    jd_t0_lead += 1
+                                    jd_t0_lead_jd += int(played_jd)
                         if is_t0_def_lead:
                             t0_def_leads += 1
                             if name.startswith("PLAY ") and name[5:] in TRUMP:
@@ -372,6 +409,76 @@ def greedy_health_probe(agent, n_games: int = 200, seed: int = 0) -> Dict:
         "aux_points_exact": 100.0 * points_exact / max(points_total, 1),
         "aux_points_mae": points_abs_err / max(points_total, 1),
         "aux_unseen_higher_acc": 100.0 * unseen_higher_correct / max(seen_nodes, 1),
+        # JD reveal reads (informational, counts first so seeds pool
+        # exactly): reveals by a non-picker JD holder per trick 0-5 and how
+        # many were forced; the trick-0 nodes where it had another legal
+        # card, how many of those played the JD, and the same when leading.
+        # Reference on 1.1 over 100,000 greedy deals: mean reveal trick
+        # 2.57, 39.8% forced, trick-0 JD rate 16.6% (11.7% when leading).
+        "jd_reveal_trick_counts": list(jd_reveal_tricks),
+        "jd_reveals": sum(jd_reveal_tricks),
+        "jd_reveals_forced": jd_reveal_forced,
+        "jd_t0_choice_nodes": jd_t0_choice,
+        "jd_t0_choice_jd": jd_t0_choice_jd,
+        "jd_t0_lead_nodes": jd_t0_lead,
+        "jd_t0_lead_jd": jd_t0_lead_jd,
+        **jd_reveal_summary(
+            jd_reveal_tricks,
+            jd_reveal_forced,
+            jd_t0_choice,
+            jd_t0_choice_jd,
+            jd_t0_lead,
+            jd_t0_lead_jd,
+        ),
+    }
+
+
+def jd_reveal_summary(
+    reveal_trick_counts,
+    reveals_forced: int,
+    t0_choice_nodes: int,
+    t0_choice_jd: int,
+    t0_lead_nodes: int,
+    t0_lead_jd: int,
+) -> Dict:
+    """The JD reveal reads as rates, from counts (one probe's, or several
+    probes' summed): mean reveal trick (0-5), share of reveals per trick
+    and forced share in %, and the trick-0 JD rate in % at nodes with a
+    choice, overall and when leading."""
+    reveals = sum(reveal_trick_counts)
+    return {
+        "jd_reveal_trick_mean": (
+            sum(t * n for t, n in enumerate(reveal_trick_counts)) / reveals
+            if reveals
+            else 0.0
+        ),
+        "jd_reveal_trick_share": [
+            100.0 * n / max(reveals, 1) for n in reveal_trick_counts
+        ],
+        "jd_reveal_forced_rate": 100.0 * reveals_forced / max(reveals, 1),
+        "jd_t0_jd_rate": 100.0 * t0_choice_jd / max(t0_choice_nodes, 1),
+        "jd_t0_lead_jd_rate": 100.0 * t0_lead_jd / max(t0_lead_nodes, 1),
+    }
+
+
+def pooled_jd_reveal(probes: list) -> Dict:
+    """``jd_reveal_summary`` over several probes' counts, with the counts."""
+    tricks = [sum(p["jd_reveal_trick_counts"][t] for p in probes) for t in range(6)]
+    totals = {
+        key: sum(p[key] for p in probes)
+        for key in (
+            "jd_reveals_forced",
+            "jd_t0_choice_nodes",
+            "jd_t0_choice_jd",
+            "jd_t0_lead_nodes",
+            "jd_t0_lead_jd",
+        )
+    }
+    return {
+        "jd_reveals": sum(tricks),
+        "jd_reveal_trick_counts": tricks,
+        **totals,
+        **jd_reveal_summary(tricks, *totals.values()),
     }
 
 
