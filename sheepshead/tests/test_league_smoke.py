@@ -151,7 +151,7 @@ class TestPhaseWiring:
         torch.manual_seed(3)
         league = League(os.path.join(self.dir, "league"))
         spec = PHASE_SPECS["league"]
-        agent = PPOAgent(len(ACTIONS), critic_mode=spec.critic_mode, arch="onehot-ff")
+        agent = PPOAgent(len(ACTIONS), critic_mode=spec.critic_mode, arch="full")
         args = _args("league", "_wiring_league", entropy_controller=True, until=2)
         args.update_interval = NEVER  # no update inside the phase
         ratings = {mode: league.rating_model.rating() for mode in (0, 1)}
@@ -182,7 +182,7 @@ class TestPhaseWiring:
 
     def _pool_body(self):
         league = League(os.path.join(self.dir, "league"))
-        agent = PPOAgent(len(ACTIONS), arch="onehot-ff")
+        agent = PPOAgent(len(ACTIONS), arch="full")
         agent.gamma = PHASE_SPECS["bootstrap"].gamma
         args = _args("bootstrap", "_wiring_pool", until=4, num_workers=2)
         args.update_interval = NEVER

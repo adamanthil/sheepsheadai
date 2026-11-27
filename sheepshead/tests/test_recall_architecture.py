@@ -9,16 +9,13 @@ entry declares its observation contract truthfully, and the legacy layout
 is untouched (the golden fixtures pin its numerics separately).
 """
 
+import dataclasses
+
 import numpy as np
 import pytest
 import torch
 
 from sheepshead.agent.architectures.encoders import RecallEncoder
-from sheepshead.agent.architectures.onehot import (
-    ONEHOT_RECALL_STATE_DIM,
-    ONEHOT_STATE_DIM,
-    build_onehot_state,
-)
 from sheepshead.agent.architectures.registry import (
     ARCHITECTURES,
     available_architectures,
@@ -47,15 +44,12 @@ from sheepshead.scripted_agent import ScriptedAgent
 from sheepshead.tests.ppo_test_helpers import seed_all
 from sheepshead.training.train_ppo import build_arg_parser
 
-# The recall-contract ladder (Architecture_Ablation_202610), bottom to top.
-RECALL_LADDER = (
-    "onehot-recall",
-    "pooled-recall-uninformed-noaux",
-    "pooled-recall-noaux",
-    "full-recall-noaux",
-    "full-recall",
-    "perceiver-recall-nobilinear",
+# Every registered architecture that reads the human-recall observation.
+RECALL_ARCHS = (
     "perceiver-recall",
+    "perceiver-recall-pickseat",
+    "perceiver-recall-v2",
+    "perceiver-recall-v2-gru-oracle",
 )
 
 
@@ -123,11 +117,6 @@ class TestObservationContract:
             legacy_observation(Broken())
         assert legacy_observation(Plain()) is None
 
-    def test_onehot_encoder_fails_loudly_on_the_clean_observation(self):
-        state = Game(seed=1).players[0].get_state_dict()
-        with pytest.raises(KeyError, match="observation_for"):
-            build_onehot_state(state)
-
     def test_recall_agent_reads_exactly_recall_keys(self):
         seed_all(0)
         agent = PPOAgent(len(ACTIONS), arch="perceiver-recall")
@@ -154,15 +143,11 @@ class TestObservationContract:
             if spec.legacy_observation is None
             or not spec.legacy_observation.picker_memory
         }
-        assert recall == set(RECALL_LADDER) | {
-            "perceiver-recall-pickseat",
-            "perceiver-recall-v2",
-            "perceiver-recall-v2-gru-oracle",
-        }
+        assert recall == set(RECALL_ARCHS)
 
 
-class TestRecallLadder:
-    @pytest.mark.parametrize("arch", RECALL_LADDER)
+class TestRecallArchitectures:
+    @pytest.mark.parametrize("arch", RECALL_ARCHS)
     def test_reads_exactly_recall_keys_and_ignores_picker_memory(self, arch):
         seed_all(0)
         agent = PPOAgent(len(ACTIONS), arch=arch)
@@ -176,33 +161,16 @@ class TestRecallLadder:
         clean = Game(seed=2).players[0].get_state_dict()
         agent.encoder.encode_batch([clean])  # no KeyError without the keys
 
-    def test_onehot_recall_vector_is_legacy_minus_the_memory_sections(self):
+    def test_recall_is_the_plain_pointer_plus_the_bilinear_term(self, monkeypatch):
+        # perceiver-recall with the plain pointer actor (perceiver-shared-v2's).
+        plain_spec = dataclasses.replace(
+            get_spec("perceiver-recall"),
+            name="recall-plain-pointer",
+            build_actor=get_spec("perceiver-shared-v2").build_actor,
+        )
+        monkeypatch.setitem(ARCHITECTURES, plain_spec.name, plain_spec)
         seed_all(0)
-        legacy_agent = PPOAgent(len(ACTIONS), arch="onehot-ff")
-        state = _picker_states(legacy_agent)[0]
-        legacy = build_onehot_state(state)
-        recall = build_onehot_state(state, observe_picker_memory=False)
-        assert recall.shape == (ONEHOT_RECALL_STATE_DIM,)
-        assert ONEHOT_STATE_DIM - ONEHOT_RECALL_STATE_DIM == 2 * 34
-        # Sections before the blind/bury block (hand, trick cards, two flag
-        # rows) and after it keep their values and order.
-        cut = 34 + 5 * 34 + 5 + 5
-        assert legacy[cut : cut + 68].any(), "picker state carries no memory"
-        assert np.array_equal(recall[:cut], legacy[:cut])
-        assert np.array_equal(recall[cut:], legacy[cut + 68 :])
-
-    def test_uninformed_rung_differs_only_in_card_init(self):
-        seed_all(0)
-        uninformed = PPOAgent(len(ACTIONS), arch="pooled-recall-uninformed-noaux")
-        seed_all(0)
-        informed = PPOAgent(len(ACTIONS), arch="pooled-recall-noaux")
-        a, b = uninformed.encoder.state_dict(), informed.encoder.state_dict()
-        assert a.keys() == b.keys()
-        assert not torch.equal(a["card.weight"], b["card.weight"])
-
-    def test_nobilinear_rung_is_recall_without_the_bilinear_term(self):
-        seed_all(0)
-        plain = PPOAgent(len(ACTIONS), arch="perceiver-recall-nobilinear")
+        plain = PPOAgent(len(ACTIONS), arch=plain_spec.name)
         seed_all(0)
         recall = PPOAgent(len(ACTIONS), arch="perceiver-recall")
         assert plain.encoder.state_dict().keys() == recall.encoder.state_dict().keys()

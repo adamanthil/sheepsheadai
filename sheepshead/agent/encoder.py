@@ -705,7 +705,7 @@ class CardReasoningEncoder(nn.Module):
         (+ masks), the previous memory state, and the full 19-token set.
         The base implementation pools each bag and delegates to
         _fuse_and_update_memory; pool-free architectures (PerceiverEncoder,
-        PerceiverCtxMemEncoder, SharedReadoutEncoder in architectures.encoders)
+        SharedReadoutEncoder in architectures.encoders)
         override THIS seam to skip the bag pools entirely.
 
         Contract for overrides: return the encoder output dict
@@ -751,9 +751,7 @@ class CardReasoningEncoder(nn.Module):
 
         The narrower seam inside _pool_fuse_update, for variants that keep
         the bag pools but change what the memory GRU consumes or what the
-        output dict exposes (PooledMemoryEncoder drives the GRU with the
-        fused features; TokenReadEncoder additionally emits
-        'all_tokens'/'all_mask'). Same override contract as
+        output dict exposes (e.g. emitting 'all_tokens'/'all_mask'). Same override contract as
         _pool_fuse_update: return the encoder output dict, no RNG,
         no module construction; the base implementation is byte-identical
         to the historical inline code.
@@ -804,7 +802,7 @@ class CardReasoningEncoder(nn.Module):
             (B, T, 8, self.d_token_dim), dtype=torch.float32, device=device
         )
         # Allocated lazily on the first timestep if the encoder variant emits
-        # the full token set (TokenReadEncoder); stays None for the base class.
+        # the full token set (a perceiver-family encoder); stays None for the base class.
         all_tokens_out = None
         all_mask_out = None
         # Likewise for PickSeatRecallEncoder's per-row pick context.

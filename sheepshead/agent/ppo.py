@@ -1453,7 +1453,7 @@ class PPOAgent:
         flat_feat = features_bt.reshape(B * T, -1)
         flat_hand = hand_ids_bt.reshape(B * T, N)
         flat_mask = masks_bt.view(B * T, -1)
-        # Token-less encoders (onehot-ff) emit no hand_tokens; their actors
+        # Token-less encoders emit no hand_tokens; their actors
         # ignore the argument.
         hand_tokens_bt = encoder_out_seq.get("hand_tokens")  # (B, T, N, d_token)
         flat_tokens = (
@@ -1921,8 +1921,8 @@ class PPOAgent:
                             (h_norm[sel] > SOFTBAND_HNORM).sum().item()
                         )
 
-        # Auxiliary losses (skipped entirely for no-aux architecture
-        # variants: the placeholder logits carry no gradients, so the
+        # Auxiliary losses (skipped entirely for critics built without
+        # aux heads: the placeholder logits carry no gradients, so the
         # losses would be meaningless constants anyway).
         if self.critic.has_aux_heads:
             win_loss = F.binary_cross_entropy_with_logits(

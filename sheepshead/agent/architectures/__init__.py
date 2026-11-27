@@ -4,18 +4,9 @@ Each named ``ArchitectureSpec`` bundles the three network factories
 (encoder / actor / critic) that ``PPOAgent`` uses to build itself. The
 default ``full`` spec constructs byte-for-byte the same networks as the
 pre-registry code, so existing checkpoints and training behavior are
-unchanged; every other spec is an ablation rung or a future variant.
-
-The registry exists to support controlled architecture ablations: each
-adjacent rung of the ladder removes exactly one historical addition
-(auxiliary heads, transformer card reasoning, informed embedding
-initialization, the card-token pipeline itself), so paired training runs
-measure that component's contribution directly. Multi-seed replication is
-required for any conclusion — deep-RL comparisons are notoriously
-seed-sensitive (Henderson et al. 2018, "Deep Reinforcement Learning that
-Matters", arXiv:1709.06560), and controlled/equal-footing evaluation is the
-difference between measuring architectures and measuring tuning effort
-(Melis et al. 2018, arXiv:1707.05589).
+unchanged; every other spec is a perceiver-family variant. The registry
+holds only architectures carried by a checkpoint in models/ or used as a
+runtime default.
 
 Adding a variant = one ``register(ArchitectureSpec(...))`` call; the spec's
 ``name`` field is the registry key, and the trainers, checkpoint metadata

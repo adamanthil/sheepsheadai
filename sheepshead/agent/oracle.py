@@ -537,8 +537,8 @@ def load_oracle_state(network: nn.Module, state_dict: Dict[str, Any]) -> tuple:
 class OracleValueBase(nn.Module):
     """The value network over an oracle encoder's post-reasoning tokens:
     cross-attention readout (M learned queries over every token, mirroring
-    PerceiverCriticNetwork), value trunk, value head and the two optional
-    deterministic aux heads. Own encoder, own trunk, no parameter sharing
+    the perceiver-family critic readouts), value trunk, value head and
+    the two optional deterministic aux heads. Own encoder, own trunk, no parameter sharing
     with the policy stack. Trained only at update time on lambda-returns;
     used only to supply the GAE baseline (see module docstring).
 

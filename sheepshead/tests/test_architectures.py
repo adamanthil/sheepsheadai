@@ -5,9 +5,11 @@ Covers: every registered arch builds/plays/updates; the default "full" arch
 is construction-identical to building the networks directly (the registry
 adds no RNG activity — the guard behind bit-identical seeded training);
 checkpoint arch metadata (record / mismatch / legacy default / load_agent);
-the no-aux critic; the no-transformer encoder; and the one-hot state vector.
+the critic without aux heads (built directly); the base card-reasoning
+encoder; and the perceiver-family encoders.
 """
 
+import dataclasses
 import os
 import random
 import tempfile
@@ -23,18 +25,14 @@ from sheepshead.agent import ppo
 from sheepshead.agent.architectures.actors import MultiHeadRecurrentActorNetwork
 from sheepshead.agent.architectures.critics import RecurrentCriticNetwork
 from sheepshead.agent.architectures.encoders import (
-    PerceiverCtxMemEncoder,
     PerceiverEncoder,
-    PooledMemoryEncoder,
     SharedReadoutEncoder,
-    TokenReadEncoder,
 )
-from sheepshead.agent.architectures.onehot import (
-    ONEHOT_STATE_DIM,
-    OneHotFeedForwardEncoder,
-    build_onehot_state,
+from sheepshead.agent.architectures.registry import (
+    ARCHITECTURES,
+    available_architectures,
+    get_spec,
 )
-from sheepshead.agent.architectures.registry import available_architectures, get_spec
 from sheepshead.agent.encoder import CardEmbeddingConfig, CardReasoningEncoder
 from sheepshead.agent.ppo import PPOAgent
 from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, PARTNER_BY_JD, Game
@@ -98,15 +96,17 @@ def _play_episodes(agent: PPOAgent, n: int, seed0: int = 900_000) -> None:
 class TestRegistry:
     def test_available_architectures(self):
         names = available_architectures()
-        for expected in (
-            "full",
-            "full-uninformed",
-            "no-aux",
-            "no-transformer",
-            "no-transformer-uninformed",
-            "onehot-ff",
-        ):
-            assert expected in names
+        assert names == sorted(
+            (
+                "full",
+                "perceiver-shared-v2",
+                "perceiver-shared-v2-bp",
+                "perceiver-recall",
+                "perceiver-recall-pickseat",
+                "perceiver-recall-v2",
+                "perceiver-recall-v2-gru-oracle",
+            )
+        )
 
     def test_unknown_arch_raises_with_names(self):
         with pytest.raises(KeyError) as ctx:
@@ -191,14 +191,14 @@ class TestCheckpointArchMetadata:
         self._roundtrip(arch)
 
     def test_arch_mismatch_fails_loudly(self):
-        agent = PPOAgent(len(ACTIONS), arch="no-aux")
+        agent = PPOAgent(len(ACTIONS), arch="perceiver-shared-v2")
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "ckpt.pt")
             agent.save(path)
             full_agent = PPOAgent(len(ACTIONS))
             with pytest.raises(ValueError) as ctx:
                 full_agent.load(path)
-            assert "no-aux" in str(ctx.value)
+            assert "perceiver-shared-v2" in str(ctx.value)
 
     def test_legacy_checkpoint_defaults_to_full(self):
         agent = PPOAgent(len(ACTIONS))
@@ -231,7 +231,7 @@ class TestCheckpointArchMetadata:
             assert ppo.load_agent(path).gamma == 0.99
             # ...but not into a different arch.
             with pytest.raises(ValueError):
-                PPOAgent(len(ACTIONS), arch="no-transformer").load(path)
+                PPOAgent(len(ACTIONS), arch="perceiver-shared-v2").load(path)
 
 
 class TestLegacyValueTrunkShim:
@@ -354,54 +354,29 @@ class TestNoAuxCritic:
         for k, v in default.state_dict().items():
             assert torch.equal(v, with_flag.state_dict()[k])
 
-    def test_no_aux_agent_fewer_params_same_value_path(self):
+    def test_no_aux_critic_fewer_params_same_value_path(self):
         _seed_all(9)
         full = PPOAgent(len(ACTIONS))
         _seed_all(9)
-        lean = PPOAgent(len(ACTIONS), arch="no-aux")
+        lean_critic = RecurrentCriticNetwork(
+            d_card=full.encoder.d_card_dim,
+            d_model=full.encoder.d_model,
+            use_aux_heads=False,
+        )
         n_full = sum(p.numel() for p in full.critic.parameters())
-        n_lean = sum(p.numel() for p in lean.critic.parameters())
+        n_lean = sum(p.numel() for p in lean_critic.parameters())
         assert n_lean < n_full
         # Same value-trunk shape: the value path is architecturally identical.
-        assert {k for k in lean.critic.state_dict()} == {
+        assert {k for k in lean_critic.state_dict()} == {
             k
             for k in full.critic.state_dict()
             if k.startswith(("value_trunk", "value_head"))
         }
 
 
-class TestNoTransformer:
-    def test_reasoner_is_parameterless_noop(self):
-        enc = PooledMemoryEncoder()
-        assert sum(p.numel() for p in enc.card_reasoner.parameters()) == 0
-        tokens = torch.randn(2, 19, enc.d_token_dim)
-        mask = torch.ones(2, 19, dtype=torch.bool)
-        out = enc.card_reasoner(tokens, mask)
-        assert torch.equal(out, tokens)
-
-    def test_encode_batch_contract(self):
-        enc = PooledMemoryEncoder()
-        game = Game(seed=123)
-        out = enc.encode_batch([_legacy_obs(game.players[0])])
-        assert tuple(out["features"].shape) == (1, 256)
-        assert tuple(out["hand_tokens"].shape) == (1, 8, enc.d_token_dim)
-
-    def test_memory_feeds_features(self):
-        # The whole point of the pooled-memory design: without attention the
-        # base encoder's memory is write-only, so this variant must route the
-        # recurrent state into the features the heads consume.
-        enc = PooledMemoryEncoder()
-        game = Game(seed=124)
-        s = _legacy_obs(game.players[0])
-        out1 = enc.encode_batch([s])
-        out2 = enc.encode_batch([s], memory_in=out1["memory_out"])
-        assert not torch.equal(out1["features"], out2["features"])
-        # Heads consume the recurrent state itself (pre-transformer LSTM shape).
-        assert torch.equal(out1["features"], out1["memory_out"])
-
+class TestCardReasoningEncoder:
     def test_base_encoder_memory_is_write_only_without_attention(self):
-        # Documents why PooledMemoryEncoder exists: plain n_reasoning_layers=0
-        # leaves features independent of memory.
+        # Plain n_reasoning_layers=0 leaves features independent of memory.
         enc = CardReasoningEncoder(
             card_config=CardEmbeddingConfig(), n_reasoning_layers=0
         )
@@ -421,68 +396,7 @@ class TestNoTransformer:
         assert not torch.equal(informed.card.weight, uninformed.card.weight)
 
 
-class TestTokenRead:
-    def test_encoder_adds_tokens_without_changing_anything_else(self):
-        # Same seed -> same params (TokenReadEncoder adds none) -> the
-        # standard outputs must be byte-identical to the base encoder.
-        torch.manual_seed(7)
-        base = CardReasoningEncoder(card_config=CardEmbeddingConfig())
-        torch.manual_seed(7)
-        enc = TokenReadEncoder(card_config=CardEmbeddingConfig())
-        game = Game(seed=126)
-        s = _legacy_obs(game.players[0])
-        out_b, out_t = base.encode_batch([s]), enc.encode_batch([s])
-        assert torch.equal(out_b["features"], out_t["features"])
-        assert torch.equal(out_b["memory_out"], out_t["memory_out"])
-        assert "all_tokens" not in out_b
-        assert tuple(out_t["all_tokens"].shape) == (1, 19, enc.d_token_dim)
-        assert tuple(out_t["all_mask"].shape) == (1, 19)
-        # Context + memory tokens always valid (readout needs >= 1 key).
-        assert bool(out_t["all_mask"][:, :2].all())
-
-    def test_encode_sequences_carries_tokens(self):
-        enc = TokenReadEncoder(card_config=CardEmbeddingConfig())
-        game = Game(seed=127)
-        seqs = [
-            [_legacy_obs(game.players[0]), _legacy_obs(game.players[0])],
-            [_legacy_obs(game.players[1])],
-        ]
-        out = enc.encode_sequences(seqs)
-        assert tuple(out["all_tokens"].shape) == (2, 2, 19, enc.d_token_dim)
-        assert tuple(out["all_mask"].shape) == (2, 2, 19)
-        assert out["all_mask"].dtype == torch.bool
-
-    def test_readout_reaches_the_logits(self):
-        # Perturbing a token the pools would summarize must change the
-        # logits through the readout path alone.
-        _seed_all(8)
-        agent = PPOAgent(len(ACTIONS), arch="full-tokenread")
-        game = Game(seed=128)
-        s = _legacy_obs(game.players[0])
-        enc_out = agent.encoder.encode_batch([s])
-        mask = torch.ones(1, len(ACTIONS), dtype=torch.bool)
-        hand_ids = torch.as_tensor(s["hand_ids"], dtype=torch.long).view(1, -1)
-        with torch.no_grad():
-            _, logits1 = agent.actor.forward_with_logits(
-                enc_out, mask, hand_ids, agent.encoder.card
-            )
-            enc_out["all_tokens"] = enc_out["all_tokens"].clone()
-            # Perturb the post-reasoning MEMORY token (index 1, always
-            # valid; trick/blind/bury tokens are masked pre-play). The base
-            # architecture discards this token entirely, so a logit change
-            # proves the readout's unmediated path.
-            enc_out["all_tokens"][:, 1, :] += 1.0
-            _, logits2 = agent.actor.forward_with_logits(
-                enc_out, mask, hand_ids, agent.encoder.card
-            )
-        assert not torch.equal(logits1, logits2)
-
-    def test_actor_requires_tokens(self):
-        _seed_all(9)
-        agent = PPOAgent(len(ACTIONS), arch="full-tokenread")
-        with pytest.raises(RuntimeError):
-            agent.actor._adapt_features(torch.randn(1, 256))
-
+class TestBaseActor:
     def test_base_actor_ignores_token_kwargs(self):
         # The threaded-through kwargs must be inert for the default arch.
         _seed_all(10)
@@ -527,140 +441,21 @@ class TestPerceiver:
         assert torch.equal(out1["features"], out1["memory_out"])
         assert tuple(out1["all_tokens"].shape) == (1, 19, enc.d_token_dim)
 
-    def test_actor_ignores_features_reads_tokens(self):
-        _seed_all(12)
-        agent = PPOAgent(len(ACTIONS), arch="perceiver")
-        game = Game(seed=131)
-        s = _legacy_obs(game.players[0])
-        enc_out = agent.encoder.encode_batch([s])
-        mask = torch.ones(1, len(ACTIONS), dtype=torch.bool)
-        hand_ids = torch.as_tensor(s["hand_ids"], dtype=torch.long).view(1, -1)
-        with torch.no_grad():
-            _, logits1 = agent.actor.forward_with_logits(
-                enc_out, mask, hand_ids, agent.encoder.card
-            )
-            enc_out2 = dict(enc_out)
-            enc_out2["features"] = torch.randn_like(enc_out["features"])
-            _, logits2 = agent.actor.forward_with_logits(
-                enc_out2, mask, hand_ids, agent.encoder.card
-            )
-            enc_out3 = dict(enc_out)
-            enc_out3["all_tokens"] = enc_out["all_tokens"].clone()
-            enc_out3["all_tokens"][:, 1, :] += 1.0
-            _, logits3 = agent.actor.forward_with_logits(
-                enc_out3, mask, hand_ids, agent.encoder.card
-            )
-        assert torch.equal(logits1, logits2)
-        assert not torch.equal(logits1, logits3)
-
-    def test_critic_reads_tokens_and_sequences(self):
-        _seed_all(13)
-        agent = PPOAgent(len(ACTIONS), arch="perceiver")
-        game = Game(seed=132)
-        s = _legacy_obs(game.players[0])
-        enc_out = agent.encoder.encode_batch([s])
-        with torch.no_grad():
-            v1 = agent.critic(enc_out)
-            enc_out2 = dict(enc_out)
-            enc_out2["all_tokens"] = enc_out["all_tokens"].clone()
-            enc_out2["all_tokens"][:, 1, :] += 1.0
-            v2 = agent.critic(enc_out2)
-        assert tuple(v1.shape) == (1, 1)
-        assert not torch.equal(v1, v2)
-        seq_out = agent.encoder.encode_sequences([[s, s], [s]])
-        vals = agent.critic.sequence_values(seq_out)
-        assert tuple(vals.shape) == (2, 2)
-        with pytest.raises(RuntimeError):
-            agent.critic.aux_predictions(enc_out)
-
     def test_size_variants_propagate(self):
         _seed_all(15)
-        agent = PPOAgent(len(ACTIONS), arch="perceiver-dmodel128")
-        assert agent.state_size == 128
         enc = PerceiverEncoder(d_token=128)
         assert enc.d_token_dim == 128
         game = Game(seed=134)
         out = enc.encode_batch([_legacy_obs(game.players[0])])
         assert tuple(out["all_tokens"].shape) == (1, 19, 128)
 
-    def test_attention_shape_variants(self):
-        _seed_all(16)
-        agent = PPOAgent(len(ACTIONS), arch="perceiver-readq8")
-        assert tuple(agent.actor.readout_query.shape) == (8, 64)
-        assert tuple(agent.critic.readout_query.shape) == (8, 64)
-        # End-to-end: a non-default readout shape must act.
-        game = Game(seed=140)
-        p = game.players[0]
-        valid = p.get_valid_action_ids()
-        a, _, _ = agent.act(_legacy_obs(p), list(valid), p.position)
-        assert a in valid
-
-        agent2 = PPOAgent(len(ACTIONS), arch="perceiver-readheads2")
-        assert agent2.actor.readout_mha.num_heads == 2
-        assert agent2.critic.readout_mha.num_heads == 2
-
-        agent3 = PPOAgent(len(ACTIONS), arch="perceiver-rheads8")
-        assert agent3.encoder.card_reasoner.attn_layers[0].num_heads == 8
-
-        # Helper defaults still reproduce the base perceiver readout shape,
-        # so the pre-existing size variants are untouched by the refactor.
-        agent4 = PPOAgent(len(ACTIONS), arch="perceiver-layers6")
-        assert tuple(agent4.actor.readout_query.shape) == (4, 64)
-        assert agent4.actor.readout_mha.num_heads == 4
-
-    def test_perceiver_aux_critic(self):
-        _seed_all(17)
-        agent = PPOAgent(len(ACTIONS), arch="perceiver-aux")
-        assert agent.critic.has_aux_heads
-        for mod in ("win_head", "points_head", "trump_aux", "readout_query"):
-            assert hasattr(agent.critic, mod), mod
-        # Encoder is still pool-free.
-        assert not hasattr(agent.encoder, "pool_hand")
-        game = Game(seed=141)
-        enc_out = agent.encoder.encode_batch([_legacy_obs(game.players[0])])
-        win_prob, _exp_ret, secret_prob, points = agent.critic.aux_predictions(enc_out)
-        assert 0.0 <= win_prob <= 1.0
-        assert 0.0 <= secret_prob <= 1.0
-        assert len(points) == 5
-        # Sequence aux features come from the token readout, (B, T, d_model).
-        s = _legacy_obs(game.players[0])
-        seq_out = agent.encoder.encode_sequences([[s, s]])
-        aux_bt = agent.critic.aux_sequence_features(seq_out)
-        assert tuple(aux_bt.shape) == (1, 2, 256)
-
-    def test_decomposition_hybrids(self):
-        from sheepshead.agent.architectures.actors import (
-            MultiHeadRecurrentActorNetwork,
-            PerceiverActorNetwork,
-        )
-        from sheepshead.agent.architectures.critics import (
-            PerceiverCriticNetwork,
-            RecurrentCriticNetwork,
-        )
-
-        _seed_all(19)
-        # readout-actor: perceiver actor + pooled no-aux critic, pools alive.
-        ra = PPOAgent(len(ACTIONS), arch="readout-actor")
-        assert isinstance(ra.actor, PerceiverActorNetwork)
-        assert isinstance(ra.critic, RecurrentCriticNetwork)
-        assert not ra.critic.has_aux_heads
-        assert hasattr(ra.encoder, "pool_hand")
-        # readout-critic: standard pointer actor + perceiver critic.
-        rc = PPOAgent(len(ACTIONS), arch="readout-critic")
-        assert not isinstance(rc.actor, PerceiverActorNetwork)
-        assert isinstance(rc.actor, MultiHeadRecurrentActorNetwork)
-        assert isinstance(rc.critic, PerceiverCriticNetwork)
-        assert hasattr(rc.encoder, "pool_hand")
-
     def test_shared_readout_features_and_aux(self):
         _seed_all(21)
-        agent = PPOAgent(len(ACTIONS), arch="perceiver-shared")
-        enc = agent.encoder
-        # Pools/fusion gone; shared readout present; aux critic wired.
+        enc = SharedReadoutEncoder()
+        # Pools/fusion gone; shared readout present.
         assert not hasattr(enc, "pool_hand")
         assert not hasattr(enc, "feature_proj")
         assert hasattr(enc, "readout_query")
-        assert agent.critic.has_aux_heads
         game = Game(seed=144)
         s = _legacy_obs(game.players[0])
         out = enc.encode_batch([s])
@@ -720,22 +515,6 @@ class TestPerceiver:
         assert isinstance(v1.readout_proj, torch.nn.Linear)
         assert v1.readout_n_queries == 4
 
-    def test_ctxmem_context_token_drives_recurrence(self):
-        _seed_all(20)
-        enc = PerceiverCtxMemEncoder()
-        game = Game(seed=143)
-        s = _legacy_obs(game.players[0])
-        out = enc.encode_batch([s])
-        with torch.no_grad():
-            zero_mem = torch.zeros(1, 256)
-            expect = enc.memory_gru(out["all_tokens"][:, 0, :], zero_mem)
-        assert torch.allclose(out["memory_out"], expect, atol=1e-6)
-        # Param-identical to the perceiver encoder (driver change only).
-        base = PerceiverEncoder()
-        assert sum(p.numel() for p in enc.parameters()) == sum(
-            p.numel() for p in base.parameters()
-        )
-
     def test_base_aux_seam_bit_identical(self):
         _seed_all(18)
         agent = PPOAgent(len(ACTIONS), arch="full")
@@ -781,64 +560,20 @@ class TestSizeVariants:
         assert enc.pool_hand.proj.out_features == 64
         assert enc.pool_blind.proj.out_features == 32
 
-    def test_agent_state_size_follows_encoder(self):
+    def test_agent_state_size_follows_encoder(self, monkeypatch):
         _seed_all(6)
-        agent = PPOAgent(len(ACTIONS), arch="full-dmodel128")
+        spec = dataclasses.replace(
+            get_spec("full"),
+            name="full-dmodel128",
+            build_encoder=lambda: CardReasoningEncoder(
+                card_config=CardEmbeddingConfig(), d_model=128
+            ),
+        )
+        monkeypatch.setitem(ARCHITECTURES, spec.name, spec)
+        agent = PPOAgent(len(ACTIONS), arch=spec.name)
         assert agent.state_size == 128
         mem = agent.get_recurrent_memory(None)
         assert tuple(mem.shape) == (128,)
-
-
-class TestOneHotState:
-    def test_dim_and_determinism(self):
-        game = Game(seed=77)
-        state = _legacy_obs(game.players[0])
-        v1 = build_onehot_state(state)
-        v2 = build_onehot_state(state)
-        assert v1.shape == (ONEHOT_STATE_DIM,)
-        assert np.array_equal(v1, v2)
-
-    def test_hand_multi_hot_matches_hand_ids(self):
-        game = Game(seed=78)
-        state = _legacy_obs(game.players[2])
-        vec = build_onehot_state(state)
-        hand = vec[:34]
-        expected = set(int(c) for c in state["hand_ids"] if int(c) > 0)
-        assert {i for i in range(34) if hand[i] == 1.0} == expected
-        assert hand.sum() == len(expected)
-
-    def test_empty_state_is_zero_safe_given_the_memory_interface(self):
-        # Header scalars default to 0; only the picker-memory keys are strict
-        # (a clean observation must never be encoded as zero memory).
-        memory = {
-            "blind_ids": np.zeros(2, dtype=np.uint8),
-            "bury_ids": np.zeros(2, dtype=np.uint8),
-        }
-        vec = build_onehot_state(memory)
-        assert vec.shape == (ONEHOT_STATE_DIM,)
-        assert np.isfinite(vec).all()
-        with pytest.raises(KeyError, match="observation_for"):
-            build_onehot_state({})
-
-    def test_encoder_contract_no_hand_tokens(self):
-        enc = OneHotFeedForwardEncoder()
-        game = Game(seed=79)
-        batch = [_legacy_obs(p) for p in game.players]
-        out = enc.encode_batch(batch)
-        assert tuple(out["features"].shape) == (5, 256)
-        assert tuple(out["memory_out"].shape) == (5, 256)
-        assert "hand_tokens" not in out
-        seq_out = enc.encode_sequences([batch, batch[:2]])
-        assert tuple(seq_out["features"].shape) == (2, 5, 256)
-        assert "hand_tokens" not in seq_out
-
-    def test_memory_actually_recurs(self):
-        enc = OneHotFeedForwardEncoder()
-        game = Game(seed=80)
-        s = _legacy_obs(game.players[0])
-        out1 = enc.encode_batch([s])
-        out2 = enc.encode_batch([s], memory_in=out1["memory_out"])
-        assert not torch.equal(out1["features"], out2["features"])
 
 
 if __name__ == "__main__":

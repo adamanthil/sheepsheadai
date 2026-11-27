@@ -125,12 +125,12 @@ class TestCheckpointPickleSafety:
     pickled class paths — so classes can move between modules freely."""
 
     def test_fresh_save_loads_weights_only(self):
-        agent = PPOAgent(len(ACTIONS), arch="no-aux")
+        agent = PPOAgent(len(ACTIONS), arch="perceiver-shared-v2")
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "ckpt.pt")
             agent.save(path)
             ckpt = torch.load(path, map_location="cpu", weights_only=True)
-            assert ckpt["arch"] == "no-aux"
+            assert ckpt["arch"] == "perceiver-shared-v2"
 
     @pytest.mark.skipif(
         not os.path.exists(

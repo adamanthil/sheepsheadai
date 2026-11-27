@@ -26,15 +26,35 @@ def analyze_env(monkeypatch, tmp_path):
         get_settings.cache_clear()
 
 
-def test_simulate_with_no_aux_critic(analyze_env, monkeypatch):
-    """Architectures without auxiliary critic heads (e.g. "no-aux") must
-    simulate cleanly with every aux-derived field left None, instead of
-    crashing on the missing critic_adapter."""
-    import server.services.analyze as analyze_mod
+def _no_aux_agent(monkeypatch):
+    """An agent whose critic has no auxiliary heads (``use_aux_heads=False``);
+    no registered architecture is built that way, so the spec is derived."""
+    import dataclasses
+
+    from sheepshead.agent.architectures.critics import RecurrentCriticNetwork
+    from sheepshead.agent.architectures.registry import ARCHITECTURES, get_spec
     from sheepshead.agent.ppo import PPOAgent
     from sheepshead.game import ACTIONS
 
-    agent = PPOAgent(len(ACTIONS), arch="no-aux")
+    spec = dataclasses.replace(
+        get_spec("full"),
+        name="full-no-aux",
+        build_critic=lambda enc: RecurrentCriticNetwork(
+            d_card=enc.d_card_dim, d_model=enc.d_model, use_aux_heads=False
+        ),
+        has_aux_heads=False,
+    )
+    monkeypatch.setitem(ARCHITECTURES, spec.name, spec)
+    return PPOAgent(len(ACTIONS), arch=spec.name)
+
+
+def test_simulate_with_no_aux_critic(analyze_env, monkeypatch):
+    """Critics without auxiliary heads must
+    simulate cleanly with every aux-derived field left None, instead of
+    crashing on the missing critic_adapter."""
+    import server.services.analyze as analyze_mod
+
+    agent = _no_aux_agent(monkeypatch)
     monkeypatch.setattr(analyze_mod, "load_agent", lambda path: agent)
 
     resp = analyze_mod.simulate_game(AnalyzeSimulateRequest(seed=7, deterministic=True))
@@ -109,7 +129,7 @@ def test_simulate_calibration_summary(analyze_env, monkeypatch):
 
 def test_simulate_with_oracle_critic(analyze_env, monkeypatch):
     """An oracle-mode agent must report a privileged value on every
-    decision; a limited agent must not (covered by the no-aux test's
+    decision; a limited agent must not (covered by the no-aux-critic test's
     schema default)."""
     import server.services.analyze as analyze_mod
     from sheepshead.agent.ppo import PPOAgent
@@ -244,10 +264,8 @@ def test_stochastic_default_uses_the_deployed_sampling(analyze_env, monkeypatch)
     import server.services.analyze as analyze_mod
     import server.services.pick_analysis as pick_mod
     from server.config import get_settings
-    from sheepshead.agent.ppo import PPOAgent
-    from sheepshead.game import ACTIONS
 
-    agent = PPOAgent(len(ACTIONS), arch="no-aux")
+    agent = _no_aux_agent(monkeypatch)
     monkeypatch.setattr(analyze_mod, "load_agent", lambda path: agent)
     monkeypatch.setattr(pick_mod, "load_agent", lambda path: agent)
 

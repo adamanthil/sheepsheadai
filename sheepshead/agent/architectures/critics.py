@@ -9,111 +9,6 @@ from sheepshead.agent.architectures.pick_seat import PickSeatResidual
 from sheepshead.game import DECK_IDS, TRUMP
 
 
-class TokenReadoutValueMixin:
-    """Token-readout value path shared by the perceiver critics.
-
-    Provides the cross-attention readout construction and the value
-    forward/sequence path that PerceiverCriticNetwork and
-    PerceiverAuxCriticNetwork have in common (the latter previously
-    borrowed these methods by class-attribute assignment). Plain mixin,
-    not an nn.Module: it registers modules only inside _build_readout,
-    which the host class calls at the historical point in its __init__ —
-    attribute order (query -> MHA -> proj) and RNG consumption are
-    load-bearing for state_dict layout and seeded bit-identity.
-    """
-
-    def _build_readout(
-        self, d_token: int, d_model: int, n_readout_queries: int, n_readout_heads: int
-    ):
-        self._d_token = int(d_token)
-        self.readout_n_queries = int(n_readout_queries)
-        self.readout_query = nn.Parameter(
-            torch.randn(self.readout_n_queries, self._d_token)
-        )
-        self.readout_mha = nn.MultiheadAttention(
-            self._d_token, int(n_readout_heads), batch_first=True
-        )
-        self.readout_proj = nn.Linear(
-            self.readout_n_queries * self._d_token, int(d_model)
-        )
-
-    def _readout(self, all_tokens: torch.Tensor, all_mask: torch.Tensor):
-        B = all_tokens.size(0)
-        q = self.readout_query.unsqueeze(0).expand(B, -1, -1)
-        attn_out, _ = self.readout_mha(
-            q,
-            all_tokens,
-            all_tokens,
-            key_padding_mask=~all_mask,
-            need_weights=False,
-        )
-        return self.readout_proj(
-            attn_out.reshape(B, self.readout_n_queries * self._d_token)
-        )
-
-    def forward(self, encoder_out: Dict[str, torch.Tensor]):
-        feat = self.value_trunk(
-            self._readout(encoder_out["all_tokens"], encoder_out["all_mask"])
-        )
-        return self.value_head(feat)
-
-    def sequence_values(self, encoder_out_seq: Dict[str, torch.Tensor]):
-        at = encoder_out_seq["all_tokens"]  # (B, T, N, d_token)
-        am = encoder_out_seq["all_mask"]  # (B, T, N)
-        B, T, N, d = at.shape
-        r = self._readout(at.reshape(B * T, N, d), am.reshape(B * T, N))
-        return self.value_head(self.value_trunk(r)).view(B, T)
-
-
-class PerceiverCriticNetwork(TokenReadoutValueMixin, nn.Module):
-    """Value network with its own cross-attention readout over the token set.
-
-    The `perceiver` rung's critic: no shared trunk features — M learned
-    queries attend over the 19 post-reasoning tokens, then the same deep
-    value trunk shape as RecurrentCriticNetwork produces the value. No
-    auxiliary heads (compare perceiver against `no-aux` as well as `full`).
-    """
-
-    def __init__(
-        self,
-        d_token: int = 64,
-        d_model: int = 256,
-        n_readout_queries: int = 4,
-        n_readout_heads: int = 4,
-    ):
-        super().__init__()
-        self.has_aux_heads = False
-        d_model = int(d_model)
-        self._build_readout(d_token, d_model, n_readout_queries, n_readout_heads)
-        # Same shape as RecurrentCriticNetwork.value_trunk / value_head.
-        act = nn.SiLU
-        self.value_trunk = nn.Sequential(
-            nn.LayerNorm(d_model),
-            nn.Linear(d_model, d_model),
-            act(),
-            nn.Linear(d_model, d_model),
-            act(),
-        )
-        self.value_head = nn.Linear(d_model, 1)
-        # Orthogonal init for the dense stack (critic convention); the MHA
-        # keeps torch defaults (encoder AttentionPool convention).
-        for mod in (self.readout_proj, self.value_trunk, self.value_head):
-            mod.apply(self._init_weights)
-
-    @staticmethod
-    def _init_weights(m):
-        if isinstance(m, nn.Linear):
-            nn.init.orthogonal_(m.weight, gain=1.0)
-            if m.bias is not None:
-                nn.init.constant_(m.bias, 0.0)
-
-    def aux_predictions(self, *args, **kwargs):
-        raise RuntimeError(
-            "aux predictions require auxiliary heads, but the perceiver "
-            "critic is built without them."
-        )
-
-
 class RecurrentCriticNetwork(nn.Module):
     """Critic head using encoder features directly."""
 
@@ -207,7 +102,7 @@ class RecurrentCriticNetwork(nn.Module):
         if not self.has_aux_heads:
             raise RuntimeError(
                 f"{what} requires auxiliary heads, but this critic was built "
-                "without them (a no-aux architecture variant)."
+                "without them (use_aux_heads=False)."
             )
 
     def _init_weights(self, m):
@@ -237,9 +132,7 @@ class RecurrentCriticNetwork(nn.Module):
         return value
 
     def sequence_values(self, encoder_out_seq: Dict[str, torch.Tensor]):
-        """Values over an encoded sequence batch, (B, T). Overridable seam:
-        token-readout critics (PerceiverCriticNetwork) consume the token set
-        instead of the fused features."""
+        """Values over an encoded sequence batch, (B, T). Overridable seam."""
         value_feat_bt = self.value_trunk(encoder_out_seq["features"])
         values_bt = self.value_head(value_feat_bt).squeeze(-1)
         if self.pick_seat_residual is not None:
@@ -250,9 +143,7 @@ class RecurrentCriticNetwork(nn.Module):
 
     def aux_sequence_features(self, encoder_out_seq: Dict[str, torch.Tensor]):
         """Adapter features for the aux heads over a sequence batch,
-        (B, T, d_model). Overridable seam: token-readout critics
-        (PerceiverAuxCriticNetwork) compute these from their own attention
-        readout instead of the fused features."""
+        (B, T, d_model). Overridable seam."""
         return self.critic_adapter(encoder_out_seq["features"])
 
     def _aux_features_single(self, encoder_out: Dict[str, torch.Tensor]):
@@ -362,49 +253,3 @@ class RecurrentCriticNetwork(nn.Module):
         self._require_aux("unseen_trump_higher_than_hand_logits")
         h = self.trump_aux(feat)
         return self.unseen_trump_higher_than_hand_head(h).squeeze(-1)
-
-
-class PerceiverAuxCriticNetwork(TokenReadoutValueMixin, RecurrentCriticNetwork):
-    """Perceiver critic WITH the full auxiliary-head stack.
-
-    The operator's intended perceiver design: inherits every aux head
-    (win/return/secret-partner/points + trump tracking) and the deep value
-    trunk from RecurrentCriticNetwork, and replaces the feature source —
-    one cross-attention readout over the post-reasoning token set feeds
-    BOTH the value trunk and the shallow aux adapter, so aux gradients
-    shape the readout + encoder exactly as they shape the pooled trunk in
-    `full`. The readout and the value forward/sequence path come from
-    TokenReadoutValueMixin (ahead of RecurrentCriticNetwork in the MRO),
-    shared with PerceiverCriticNetwork.
-    """
-
-    def __init__(
-        self,
-        d_token: int = 64,
-        d_model: int = 256,
-        d_card: int = 16,
-        n_readout_queries: int = 4,
-        n_readout_heads: int = 4,
-    ):
-        super().__init__(d_card=d_card, use_aux_heads=True, d_model=d_model)
-        self._build_readout(d_token, d_model, n_readout_queries, n_readout_heads)
-        # super().__init__ already orthogonal-initialized the inherited stack;
-        # only the projection is initialized here (MHA keeps torch defaults,
-        # the encoder AttentionPool convention).
-        self.readout_proj.apply(self._init_weights)
-
-    def _readout_bt(self, encoder_out_seq: Dict[str, torch.Tensor]):
-        at = encoder_out_seq["all_tokens"]  # (B, T, N, d_token)
-        am = encoder_out_seq["all_mask"]  # (B, T, N)
-        B, T, N, d = at.shape
-        return self._readout(at.reshape(B * T, N, d), am.reshape(B * T, N)).view(
-            B, T, -1
-        )
-
-    def aux_sequence_features(self, encoder_out_seq: Dict[str, torch.Tensor]):
-        return self.critic_adapter(self._readout_bt(encoder_out_seq))
-
-    def _aux_features_single(self, encoder_out: Dict[str, torch.Tensor]):
-        return self.critic_adapter(
-            self._readout(encoder_out["all_tokens"], encoder_out["all_mask"])
-        )

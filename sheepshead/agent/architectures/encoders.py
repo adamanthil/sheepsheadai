@@ -2,8 +2,8 @@
 
 Subclasses of encoder.CardReasoningEncoder that override its two
 documented seams (_pool_fuse_update / _fuse_and_update_memory) to
-produce the ablation and redesign rungs. Moved verbatim from the
-original single-file architectures.py; state_dicts and RNG behavior
+produce the perceiver family (PerceiverEncoder -> SharedReadoutEncoder ->
+RecallEncoder -> PickSeatRecallEncoder). State_dicts and RNG behavior
 are unchanged (checkpoints store no class paths)."""
 
 import torch
@@ -17,130 +17,15 @@ from sheepshead.agent.token_layout import (
 )
 
 # ---------------------------------------------------------------------------
-# Pooled-memory encoder (the "no-transformer" rung)
-# ---------------------------------------------------------------------------
-
-
-class PooledMemoryEncoder(CardReasoningEncoder):
-    """Embeddings + attention pools + recurrence, no cross-card transformer.
-
-    Restores the pre-transformer recurrence shape (encoder -> LSTM over the
-    fused 256-d features -> heads; see ppo.py before commit 0729e11): the
-    fused pooled features feed a GRUCell(256, 256) and the heads consume the
-    recurrent state itself.
-
-    Why not just n_reasoning_layers=0 on the base class? Without attention
-    the base encoder's memory token cannot mix back into the features and
-    the context-fed GRU input never sees the cards — memory becomes
-    write-only, i.e. the policy would be effectively memoryless. That would
-    conflate "no transformer" with "no usable memory". Here memory sees
-    everything the heads see, so the rung isolates cross-card attention.
-
-    The inherited memory token machinery (memory_in_proj, card_type id 1)
-    stays constructed but is inert with zero reasoning layers (~16k dead
-    params — accepted to keep the base encode_batch untouched).
-    """
-
-    def __init__(
-        self,
-        card_config: "CardEmbeddingConfig | None" = None,
-        observe_picker_memory: bool = True,
-    ):
-        super().__init__(
-            card_config=card_config or CardEmbeddingConfig(),
-            n_reasoning_layers=0,
-            observe_picker_memory=observe_picker_memory,
-        )
-        # Replace the context-token GRU (d_token -> d_model) with a
-        # fused-features GRU.
-        self.memory_gru = nn.GRUCell(self.d_model, self.d_model)
-
-    def _fuse_and_update_memory(
-        self,
-        context_out,
-        hand_tok_out,
-        hand_vec,
-        trick_vec,
-        blind_vec,
-        bury_vec,
-        memory_in,
-        all_tokens=None,
-        all_mask=None,
-    ):
-        del all_tokens, all_mask  # not exposed by this rung
-        features = self.feature_proj(
-            torch.cat([hand_vec, trick_vec, blind_vec, bury_vec, context_out], dim=1)
-        )
-        memory_out = self.memory_gru(features, memory_in)
-        return {
-            "features": memory_out,
-            "hand_tokens": hand_tok_out,
-            "context_token": context_out,
-            "memory_out": memory_out,
-        }
-
-
-# ---------------------------------------------------------------------------
-# Token-readout encoder (the "full-tokenread" rung)
-# ---------------------------------------------------------------------------
-
-
-class TokenReadEncoder(CardReasoningEncoder):
-    """`full`'s encoder, additionally exposing the post-reasoning token set.
-
-    Zero new parameters and no change to features or memory: the standard
-    outputs are byte-identical to the base class; 'all_tokens'
-    (B, 19, d_token) and 'all_mask' (B, 19) are emitted alongside them so a
-    readout-equipped actor (actors.TokenReadActorNetwork) can attend over the
-    tokens directly instead of seeing them only through the per-bag
-    attention pools. The memory recurrence is untouched: context token →
-    GRUCell → d_model state, re-projected to a memory token next step by
-    memory_in_proj — and because the post-reasoning memory token is part of
-    'all_tokens', the actor's readout reads memory directly too (the base
-    architecture discards that token).
-    """
-
-    def _fuse_and_update_memory(
-        self,
-        context_out,
-        hand_tok_out,
-        hand_vec,
-        trick_vec,
-        blind_vec,
-        bury_vec,
-        memory_in,
-        all_tokens=None,
-        all_mask=None,
-    ):
-        out = super()._fuse_and_update_memory(
-            context_out,
-            hand_tok_out,
-            hand_vec,
-            trick_vec,
-            blind_vec,
-            bury_vec,
-            memory_in,
-        )
-        # _pool_fuse_update always supplies both; the None defaults exist only
-        # to match the base signature. Consumers probe for the KEY (.get, or
-        # `"all_tokens" not in out`), so an absent stream stays absent rather
-        # than becoming a None value.
-        if all_tokens is not None and all_mask is not None:
-            out["all_tokens"] = all_tokens
-            out["all_mask"] = all_mask
-        return out
-
-
-# ---------------------------------------------------------------------------
-# Perceiver-IO encoder (the "perceiver" rung — clean token-centric design)
+# Perceiver-IO encoder (token-centric base of the shared-readout family)
 # ---------------------------------------------------------------------------
 
 
 class PerceiverEncoder(CardReasoningEncoder):
     """Token-centric encoder: embeddings + transformer + recurrence, nothing
     else. The per-bag attention pools and the fused feature trunk are GONE —
-    every consumer (PerceiverActorNetwork, PerceiverCriticNetwork) reads the
-    post-reasoning token set through its own attention readout.
+    every consumer (the actor and critic of the architectures built on it) reads
+    the post-reasoning token set through its own attention readout.
 
     Memory (operator's design, 2026-07-06): the GRU input is the
     post-reasoning MEMORY token — the transformer's own "what to remember"
@@ -211,43 +96,6 @@ class PerceiverEncoder(CardReasoningEncoder):
         memory_out = self.memory_gru(all_tokens[:, MEMORY_TOKEN, :], memory_in)
         return {
             "features": memory_out,  # vestigial (see class docstring)
-            "hand_tokens": hand_tok_out,
-            "context_token": context_out,
-            "memory_out": memory_out,
-            "all_tokens": all_tokens,
-            "all_mask": all_mask,
-        }
-
-
-class PerceiverCtxMemEncoder(PerceiverEncoder):
-    """PerceiverEncoder with `full`'s memory driver: the GRU input is the
-    post-reasoning CONTEXT token (index 0) instead of the memory token.
-    Decomposition arm for the perceiver-probe loss (2026-07): the probe
-    changed three things at once (actor trunk, critic trunk, memory driver);
-    `perceiver` vs `perceiver-ctxmem` isolates the memory-driver change
-    alone. Same GRUCell shape, zero parameter change.
-    """
-
-    def _pool_fuse_update(
-        self,
-        context_out,
-        hand_tok_out,
-        hand_mask,
-        trick_tok_out,
-        trick_mask,
-        blind_tok_out,
-        blind_mask,
-        bury_tok_out,
-        bury_mask,
-        memory_in,
-        all_tokens,
-        all_mask,
-    ):
-        # Memory write: the post-reasoning CONTEXT token (index 0), as in
-        # the base architecture.
-        memory_out = self.memory_gru(all_tokens[:, CONTEXT_TOKEN, :], memory_in)
-        return {
-            "features": memory_out,  # vestigial (see PerceiverEncoder)
             "hand_tokens": hand_tok_out,
             "context_token": context_out,
             "memory_out": memory_out,
@@ -368,7 +216,7 @@ class RecallEncoder(SharedReadoutEncoder):
        is the picker's own action, so both must be carried by the memory
        from then on, as a human carries them (agent/observation.py).
     2. **Memory driver = post-reasoning MEMORY token.** The GRU consumes the
-       transformer's own "what to remember" slot (the ``perceiver`` rung's
+       transformer's own "what to remember" slot (PerceiverEncoder's
        design) instead of the context token: under the recall constraint
        the memory token is the only path by which the blind and bury reach
        later decisions, so the architecture should make the network learn

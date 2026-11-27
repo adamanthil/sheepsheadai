@@ -2,10 +2,13 @@
 checkpoint compatibility, deal-seeded games (seat rotation), and the
 extended greedy probe."""
 
+import dataclasses
 import random
 
 import torch
 
+from sheepshead.agent.architectures.critics import RecurrentCriticNetwork
+from sheepshead.agent.architectures.registry import ARCHITECTURES, get_spec
 from sheepshead.agent.oracle import team_aux_labels
 from sheepshead.agent.ppo import PPOAgent, load_agent
 from sheepshead.eval.health_probe import (
@@ -190,11 +193,21 @@ def test_greedy_probe_reports_seen_trump_recall():
     assert 0 <= probe["seen_trump_bury_cards"] <= probe["seen_trump_recall_cards"]
 
 
-def test_greedy_probe_seen_trump_absent_without_aux_heads():
-    """A critic without aux heads (the `no-aux` ablation arch) scores no
-    seen-trump nodes; the keys stay present and zero."""
+def test_greedy_probe_seen_trump_absent_without_aux_heads(monkeypatch):
+    """A critic without aux heads (``use_aux_heads=False``; no registered
+    architecture is built that way) scores no seen-trump nodes; the keys stay
+    present and zero."""
     seed_all(SEED)
-    agent = PPOAgent(len(ACTIONS), critic_mode="limited", arch="no-aux")
+    spec = dataclasses.replace(
+        get_spec("full"),
+        name="full-no-aux",
+        build_critic=lambda enc: RecurrentCriticNetwork(
+            d_card=enc.d_card_dim, d_model=enc.d_model, use_aux_heads=False
+        ),
+        has_aux_heads=False,
+    )
+    monkeypatch.setitem(ARCHITECTURES, spec.name, spec)
+    agent = PPOAgent(len(ACTIONS), critic_mode="limited", arch=spec.name)
     assert not agent.critic.has_aux_heads
     probe = greedy_health_probe(agent, n_games=3, seed=1)
     assert probe["seen_trump_nodes"] == 0

@@ -94,7 +94,7 @@ def tiny_agent():
     # Real PPOAgent needed only because parallel_stream's publish_weights()
     # torch.save's the encoder/actor/critic state dicts; the lightest arch
     # keeps construction cheap. Shared read-only across tests in this file.
-    return PPOAgent(len(ACTIONS), arch="onehot-ff")
+    return PPOAgent(len(ACTIONS), arch="full")
 
 
 class TestWindowSizing:

@@ -24,7 +24,7 @@ from sheepshead.training.league_worker import (
     publish_weights,
 )
 
-ARCH = "onehot-ff"  # cheapest registered arch: keeps agent construction fast
+ARCH = "full"  # the default architecture
 
 
 def _make_ctx(run_dir: str, agent: PPOAgent) -> SimpleNamespace:

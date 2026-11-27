@@ -45,9 +45,11 @@ class TestIsWatched:
 
 class TestParseTrailer:
     def test_names_and_reason(self):
-        assert parse_trailer("perceiver-recall, full-recall (re-init, again)") == {
+        assert parse_trailer(
+            "perceiver-recall, perceiver-shared-v2-bp (re-init, again)"
+        ) == {
             "perceiver-recall",
-            "full-recall",
+            "perceiver-shared-v2-bp",
         }
 
     def test_repeated_trailers_joined_by_git(self):

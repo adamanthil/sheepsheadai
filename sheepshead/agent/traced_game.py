@@ -206,8 +206,8 @@ def _run_inference_step(
 
         value = agent.critic(encoder_out)
 
-        # Auxiliary critic heads via accessor. No-aux architecture variants
-        # (e.g. "no-aux", "perceiver") have no adapter or aux heads at all,
+        # Auxiliary critic heads via accessor. Critics built without aux
+        # heads (use_aux_heads=False) have no adapter or aux heads at all,
         # so every aux-derived field stays None for them.
         win_prob: Optional[float] = None
         expected_final: Optional[float] = None

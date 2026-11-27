@@ -21,7 +21,7 @@ scale: trainer, update, oracle gates, corpus, projection, cert; it runs
 too). A commit that changes a unit's outputs on purpose says so in
 the trailer block at the end of its message:
 
-    Changes-Network-Outputs: perceiver-recall, full-recall (re-init pointer_V)
+    Changes-Network-Outputs: perceiver-recall, perceiver-recall-v2 (re-init pointer_V)
 
 Names are comma-separated, parenthesized text is a free-form reason, and
 ``all`` names every unit. For a named unit the range is split around the
@@ -375,7 +375,7 @@ that makes them, in the trailer block at the end, naming each affected
 architecture ("search" for the ISMCTS fixture, "program" for the end-to-end
 training fingerprint, "all" for everything):
 
-    {TRAILER}: perceiver-recall, full-recall (why, briefly)
+    {TRAILER}: perceiver-recall, perceiver-recall-v2 (why, briefly)
 
 The check then exempts only that commit for those names and still compares
 everything before and after it."""

@@ -42,7 +42,7 @@ def _read_csv(path):
 def _run(tmp_path, phase, **overrides):
     spec = train_ppo.PHASE_SPECS[phase]
     league = League(str(tmp_path / "league"))
-    agent = PPOAgent(len(ACTIONS), critic_mode=spec.critic_mode, arch="onehot-ff")
+    agent = PPOAgent(len(ACTIONS), critic_mode=spec.critic_mode, arch="full")
     agent.set_trainable_heads(spec.trainable_heads)
     args = SimpleNamespace(
         phase=phase,
