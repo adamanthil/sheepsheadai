@@ -83,6 +83,21 @@ CALLED_PARTNER_CARDS = CALLED_ACES + CALLED_10S
 UNDER_TOKEN = "UNDER"
 UNDER_CARD_ID = 33  # 0 = empty, 1-32 = real cards, 33 = unknown under
 
+# Card-location table (``Player.get_card_locations``): one row per deck card
+# (card id - 1) with the columns below. A card is in exactly one location.
+CARD_LOCATION_COLUMNS = 5
+COL_LOCATION, COL_SEAT, COL_TRICK, COL_ORDER, COL_UNDER = range(CARD_LOCATION_COLUMNS)
+(
+    LOC_NONE,  # never produced by a real game; padding for partial tables
+    LOC_HAND,
+    LOC_BLIND,
+    LOC_BURY,
+    LOC_UNDER,  # the called under, declared and not yet played
+    LOC_TRICK,  # on the table in the current trick
+    LOC_PLAYED,  # played in an earlier trick
+) = range(7)
+CARD_LOCATION_COUNT = 7
+
 ACTIONS = [
     "PICK",
     "PASS",
@@ -1127,8 +1142,10 @@ class Player:
         Strict superset of ``get_state_dict``: same keys and conventions, plus
         hidden state — every opponent's hand, the true blind/bury (all seats,
         not just the picker), the under card, the secret partner's seat, and
-        public points taken. Used only for centralized value estimation during
-        training (asymmetric actor-critic); actors never see this dict.
+        public points taken, and where every card is now (``card_locations``,
+        see ``get_card_locations``). Used only for centralized value
+        estimation during training (asymmetric actor-critic); actors never
+        see this dict.
 
         Must be captured at decision time: hands shrink as cards are played.
         """
@@ -1178,7 +1195,58 @@ class Player:
             ],
             dtype=np.uint8,
         )
+        obs["card_locations"] = self.get_card_locations()
         return obs
+
+    def get_card_locations(self):
+        """Where every card is, as this player's oracle sees it: a (32, 5)
+        uint8 table indexed by card id - 1 with columns (location, seat,
+        trick, order, under).
+
+        ``location`` is a ``LOC_*`` code. ``seat`` is the relative seat (1 =
+        this player) holding or having played the card, the picker for the
+        bury and a held under, 0 for the blind. ``trick`` is the trick index
+        + 1 and ``order`` the position from that trick's leader (1 = led),
+        both 0 for a card not yet played. ``under`` marks the called under
+        card wherever it is, including after it is played face-down.
+
+        Sources apply in the order blind, bury, held under, hands, played,
+        later ones overriding: a picked-up blind card sits in the picker's
+        hand and a buried one in the bury; in a leaster the blind stays where
+        it is. Together with the full-information observation this is the
+        whole public history, so a feed-forward network can read it with no
+        recall (Sheepshead_2.0_Plan_202611 section 2).
+        """
+        game = self.game
+        table = np.zeros((len(DECK), CARD_LOCATION_COLUMNS), dtype=np.uint8)
+
+        def rel(seat: int) -> int:
+            return ((seat - self.position) % 5) + 1 if seat else 0
+
+        def put(card, location, seat=0, trick=0, order=0):
+            table[DECK_IDS[card] - 1, :COL_UNDER] = (location, seat, trick, order)
+
+        picker_rel = rel(game.picker)
+        for card in game.blind:
+            put(card, LOC_BLIND)
+        for card in game.bury:
+            put(card, LOC_BURY, picker_rel)
+        if game.under_card:
+            put(game.under_card, LOC_UNDER, picker_rel)
+            table[DECK_IDS[game.under_card] - 1, COL_UNDER] = 1
+        for player in game.players:
+            for card in player.hand:
+                put(card, LOC_HAND, rel(player.position))
+        for trick in range(min(game.current_trick, len(game.history) - 1) + 1):
+            location = LOC_TRICK if trick == game.current_trick else LOC_PLAYED
+            leader = game.leaders[trick]
+            for seat, card in enumerate(game.history[trick], start=1):
+                if not card:
+                    continue
+                if card == UNDER_TOKEN:
+                    card = game.under_card
+                put(card, location, rel(seat), trick + 1, ((seat - leader) % 5) + 1)
+        return table
 
     def get_last_trick_oracle_state_dict(self):
         last_idx = max(0, self.game.current_trick - 1)
