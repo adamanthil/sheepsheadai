@@ -1614,7 +1614,7 @@ def row_model_variance(
 
 
 def targets_for_table(
-    model: AdvantageModel,
+    model: "AdvantageModel | None",
     table: RowTable,
     *,
     sigma_u2: "float | torch.Tensor",
@@ -1633,14 +1633,19 @@ def targets_for_table(
     says how the head's per-row variance enters; ``oof`` supplies
     out-of-fold a_model / per-row sigma_u^2 in place of the model's;
     ``eta`` is the global value-unit tilt temperature (build_tilt_target);
-    ``blend`` forces the blend weight for the pooling ablation
-    (blend_advantages)."""
+    ``blend`` forces the blend weight (blend_advantages). With ``model``
+    None the pooled advantage is zero on every row, which only the
+    ``search`` blend can use: the target is then the tilt by the node's own
+    centered search Q, and a row without Q keeps theta_k's prior."""
+    if model is None and (blend != "search" or oof is not None):
+        raise ValueError("targets without a model need blend='search' and no oof")
     su2_rows = (
         sigma_u2
         if isinstance(sigma_u2, torch.Tensor)
         else torch.full((len(table),), float(sigma_u2))
     )
-    model.eval()
+    if model is not None:
+        model.eval()
     out_t, out_z, out_g, out_v, out_a, out_m, out_s = [], [], [], [], [], [], []
     with torch.no_grad():
         for b in index_batches(
@@ -1650,6 +1655,8 @@ def targets_for_table(
             if oof is not None:
                 a_model = oof[0][b]
                 su2_head = oof[1][b] if oof[1] is not None else None
+            elif model is None:
+                a_model, su2_head = torch.zeros_like(table.advantage[b]), None
             else:
                 a_model, su2_head = predict_rows(model, table, b)
             su2_b = row_model_variance(model_variance, su2_rows[b], su2_head)

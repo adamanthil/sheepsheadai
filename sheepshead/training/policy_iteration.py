@@ -3,6 +3,12 @@
 recipe of §20.9-§20.11; Training_Program_Redesign §4.4): one offline
 iteration from a frozen theta_k corpus to a certified candidate.
 
+    With ``--blend search`` (the label-only recipe, Pooling_Ablation_202611:
+    the pooled model adds nothing measurable at a matched step size) the
+    target is the tilt of theta_k's prior by each node's own centered
+    search Q. ``fit`` then only builds the row table and ``target`` reads
+    no model; everything about the advantage model below is skipped.
+
     fit      Stage 1 + 1b. Encode every searched play row through the
              frozen theta_k and fit the pooled advantage model — a twin of
              the play pointer (with the bilinear state x card term and a
@@ -103,9 +109,10 @@ from sheepshead.rl.search_advantage import (
 
 # Partition codes for the per-row policy-loss channel (0 = no policy loss).
 # targeted  = searched play rows with a Stage-2 target (CE toward it);
-# retention = bidding-head and leaster-play rows (KL to theta_k's act-time
-#             policy — search cannot speak there, so the projection must
-#             not move them: Learning without Forgetting, Li & Hoiem 2016).
+# retention = bidding-head rows, and leaster-play rows of a corpus that did
+#             not search leasters (KL to theta_k's act-time policy — search
+#             does not speak there, so the projection must not move them:
+#             Learning without Forgetting, Li & Hoiem 2016).
 SET_CODES = {"none": 0, "targeted": 1, "retention": 3}
 
 # Adoption bars for ``cert`` (Training_Program_Redesign §4.4 / §20.9).
@@ -191,7 +198,7 @@ def split_by_game(episodes: list, holdout_frac: float, seed: int) -> tuple[list,
 # --------------------------------------------------------------------------- #
 # fit
 # --------------------------------------------------------------------------- #
-def stage_fit(args) -> FitReport:
+def stage_fit(args) -> FitReport | None:
     log = _log_to(os.path.join(args.out_dir, "policy_iteration.log"))
     agent = load_agent(args.ckpt)
     _freeze(agent)
@@ -234,6 +241,26 @@ def stage_fit(args) -> FitReport:
             f"{int(table.has_q.sum())} with Q ({(time.time() - t0) / 60:.1f} min)"
         )
     _log_noise_model(table, args, log)
+    if args.blend == "search":
+        # The target reads the search labels alone: no advantage model, no
+        # cross-fit. A model or out-of-fold file from an earlier blend run
+        # in this directory must not be mistaken for this run's.
+        for stale in ("advantage_model.pt", OOF_FILE):
+            if os.path.exists(os.path.join(args.out_dir, stale)):
+                os.remove(os.path.join(args.out_dir, stale))
+        with open(os.path.join(args.out_dir, "fit_report.json"), "w") as f:
+            json.dump(
+                {
+                    "selected": None,
+                    "skipped": "blend search: the target reads no advantage model",
+                    "rows": len(table),
+                    "rows_with_q": int(table.has_q.sum()),
+                },
+                f,
+                indent=2,
+            )
+        log("[fit] blend search: row table only, no advantage model")
+        return None
     train_idx, hold_idx = split_rows_by_game(table, args.holdout_frac, args.seed)
     log(f"[fit] split: {len(train_idx)} train / {len(hold_idx)} holdout rows (by game)")
 
@@ -380,65 +407,87 @@ def stage_target(args) -> dict:
     log = _log_to(os.path.join(args.out_dir, "policy_iteration.log"))
     agent = load_agent(args.ckpt)
     _freeze(agent)
-    with open(os.path.join(args.out_dir, "fit_report.json")) as f:
-        fit = json.load(f)
-    model = AdvantageModel(agent, fit["selected"], heteroscedastic=True, bilinear=True)
-    model.load_state_dict(torch.load(os.path.join(args.out_dir, "advantage_model.pt")))
+    search_only = args.blend == "search"
     table = RowTable.load(os.path.join(args.out_dir, "row_table.pt"))
     _log_noise_model(table, args, log)
+    model = None
     oof = None
-    oof_path = os.path.join(args.out_dir, OOF_FILE)
-    if os.path.exists(oof_path) and fit.get("cross_fit"):
-        d = torch.load(oof_path, map_location="cpu", weights_only=False)
-        oof = (d["a_model"], d["sigma_u2_head"])
-    if oof is not None:
-        # §22.5 item 2: out-of-fold predictions on every row, so the
-        # residuals are honest everywhere and the per-class sigma_u^2 needs
-        # no floor; the blend's a_model is the one that never saw the row.
-        sigma_u2 = float(fit["cross_fit"]["sigma_u2"])
-        ev = evaluate_rows(
-            model, table, torch.arange(len(table)), var_floor=args.var_floor, oof=oof
-        )
-        su2_all_rows = class_residual_variances(
-            ev.per_class, sigma_u2, args.class_shrink_rows
-        )
-        su2_holdout = class_residual_variances(
-            fit["per_class"], sigma_u2, args.class_shrink_rows
-        )
-        su2_by_class = su2_all_rows
+    ev = None
+    fit: dict = {}
+    sigma_u2 = 0.0
+    su2_by_class: dict = {}
+    su2_all_rows: dict = {}
+    su2_holdout: dict = {}
+    if search_only:
         log(
-            f"[target] capacity {fit['selected']}, cross-fit "
-            f"{fit['cross_fit']['folds']} folds: out-of-fold per-class sigma_u2 "
-            f"(global {sigma_u2:.3e}; {len(su2_by_class)} classes, no floor), "
-            f"kappa {args.kappa}, tilt_max {args.tilt_max}"
+            "[target] blend search: each row's target is the tilt by its own "
+            f"centered search Q (no advantage model); tilt_max {args.tilt_max}"
         )
     else:
-        sigma_u2 = float(fit["sigma_u2"])
-        # §20.6: per-class residual variance re-estimated on EVERY row with Q
-        # (train + holdout; the held-out cells are thin and the count
-        # shrinkage would pin gamma near the global), shrunk toward the global
-        # value — floored at the held-out estimate (fit_report per_class), the
-        # model's true out-of-sample error on the class
-        # (floor_class_variances).
-        ev = evaluate_rows(
-            model, table, torch.arange(len(table)), var_floor=args.var_floor
+        with open(os.path.join(args.out_dir, "fit_report.json")) as f:
+            fit = json.load(f)
+        model = AdvantageModel(
+            agent, fit["selected"], heteroscedastic=True, bilinear=True
         )
-        su2_all_rows = class_residual_variances(
-            ev.per_class, sigma_u2, args.class_shrink_rows
+        model.load_state_dict(
+            torch.load(os.path.join(args.out_dir, "advantage_model.pt"))
         )
-        su2_holdout = class_residual_variances(
-            fit["per_class"], sigma_u2, args.class_shrink_rows
-        )
-        su2_by_class = floor_class_variances(su2_all_rows, su2_holdout)
-        log(
-            f"[target] capacity {fit['selected']}, per-class sigma_u2 "
-            f"(global {sigma_u2:.3e}; {len(su2_by_class)} classes, "
-            f"{sum(su2_by_class[c] > su2_all_rows[c] for c in su2_by_class)} floored "
-            f"at the held-out estimate), kappa {args.kappa}, tilt_max {args.tilt_max}"
-        )
+        oof_path = os.path.join(args.out_dir, OOF_FILE)
+        if os.path.exists(oof_path) and fit.get("cross_fit"):
+            d = torch.load(oof_path, map_location="cpu", weights_only=False)
+            oof = (d["a_model"], d["sigma_u2_head"])
+        if oof is not None:
+            # §22.5 item 2: out-of-fold predictions on every row, so the
+            # residuals are honest everywhere and the per-class sigma_u^2 needs
+            # no floor; the blend's a_model is the one that never saw the row.
+            sigma_u2 = float(fit["cross_fit"]["sigma_u2"])
+            ev = evaluate_rows(
+                model,
+                table,
+                torch.arange(len(table)),
+                var_floor=args.var_floor,
+                oof=oof,
+            )
+            su2_all_rows = class_residual_variances(
+                ev.per_class, sigma_u2, args.class_shrink_rows
+            )
+            su2_holdout = class_residual_variances(
+                fit["per_class"], sigma_u2, args.class_shrink_rows
+            )
+            su2_by_class = su2_all_rows
+            log(
+                f"[target] capacity {fit['selected']}, cross-fit "
+                f"{fit['cross_fit']['folds']} folds: out-of-fold per-class sigma_u2 "
+                f"(global {sigma_u2:.3e}; {len(su2_by_class)} classes, no floor), "
+                f"kappa {args.kappa}, tilt_max {args.tilt_max}"
+            )
+        else:
+            sigma_u2 = float(fit["sigma_u2"])
+            # §20.6: per-class residual variance re-estimated on EVERY row with Q
+            # (train + holdout; the held-out cells are thin and the count
+            # shrinkage would pin gamma near the global), shrunk toward the global
+            # value — floored at the held-out estimate (fit_report per_class), the
+            # model's true out-of-sample error on the class
+            # (floor_class_variances).
+            ev = evaluate_rows(
+                model, table, torch.arange(len(table)), var_floor=args.var_floor
+            )
+            su2_all_rows = class_residual_variances(
+                ev.per_class, sigma_u2, args.class_shrink_rows
+            )
+            su2_holdout = class_residual_variances(
+                fit["per_class"], sigma_u2, args.class_shrink_rows
+            )
+            su2_by_class = floor_class_variances(su2_all_rows, su2_holdout)
+            log(
+                f"[target] capacity {fit['selected']}, per-class sigma_u2 "
+                f"(global {sigma_u2:.3e}; {len(su2_by_class)} classes, "
+                f"{sum(su2_by_class[c] > su2_all_rows[c] for c in su2_by_class)} floored "
+                f"at the held-out estimate), kappa {args.kappa}, tilt_max {args.tilt_max}"
+            )
     su2 = sigma_u2_rows(table.node_class, su2_by_class, sigma_u2)
     for cls in sorted(su2_by_class):
-        r = ev.per_class.get(cls)
+        r = ev.per_class.get(cls) if ev is not None else None
         if r and r["n"] >= 100:
             g = su2_by_class[cls] / (su2_by_class[cls] + r["noise_floor"])
             log(
@@ -454,7 +503,11 @@ def stage_target(args) -> dict:
         )
     elif args.weights != "precision":
         log(f"[target] CE weights {args.weights}")
-    if args.model_variance != "class" and (oof is None or oof[1] is None):
+    if (
+        not search_only
+        and args.model_variance != "class"
+        and (oof is None or oof[1] is None)
+    ):
         # An in-sample head has seen the residuals it would be judged by.
         raise SystemExit(
             f"--model-variance {args.model_variance} needs the cross-fit's "
@@ -466,20 +519,20 @@ def stage_target(args) -> dict:
         sigma_u2=su2,
         kappa=args.kappa,
         tilt_max=args.tilt_max,
-        model_variance=args.model_variance,
+        model_variance="class" if search_only else args.model_variance,
         oof=oof,
         eta=eta,
         blend=args.blend,
     )
-    if args.blend != "fay-herriot":
-        log(f"[target] blend {args.blend}: gamma forced, the pooling ablation")
+    if args.blend == "model":
+        log("[target] blend model: gamma forced to 0, the pooling ablation")
     q_rows = table.has_q
     head_raised = (
         float((built["sigma_u2"][q_rows] > su2[q_rows]).float().mean())
         if bool(q_rows.any())
         else 0.0
     )
-    if args.model_variance != "class":
+    if args.model_variance != "class" and not search_only:
         log(
             f"[target] model variance {args.model_variance}: the out-of-fold head "
             f"sets sigma_u2 on {100 * head_raised:.1f}% of rows with Q; gamma p50 "
@@ -488,14 +541,18 @@ def stage_target(args) -> dict:
 
     # Arm_D_Review_202610 §8: is the model's part of each target supported
     # by the search labels? Diagnostic only; nothing below reads it.
-    model_diag = model_push_diagnostics(
-        table,
-        built["a_model"],
-        built["gamma"],
-        tilt_scale(built["v_post"], kappa=args.kappa, eta=eta),
-        table.noise_var,
-        tilt_max=args.tilt_max,
-        out_of_fold=oof is not None,
+    model_diag = (
+        None
+        if search_only
+        else model_push_diagnostics(
+            table,
+            built["a_model"],
+            built["gamma"],
+            tilt_scale(built["v_post"], kappa=args.kappa, eta=eta),
+            table.noise_var,
+            tilt_max=args.tilt_max,
+            out_of_fold=oof is not None,
+        )
     )
 
     shards, manifest = load_corpus(args.corpus_dir)
@@ -521,7 +578,10 @@ def stage_target(args) -> dict:
         event["search_target"] = [float(t[a - 1]) for a in valid]
         event["has_search_target"] = True
         event["distill_set"] = "targeted"
-        event["pi_target_source"] = "blend" if bool(table.has_q[r]) else "model"
+        if search_only:
+            event["pi_target_source"] = "search" if bool(table.has_q[r]) else "prior"
+        else:
+            event["pi_target_source"] = "blend" if bool(table.has_q[r]) else "model"
         event["pi_gamma"] = float(built["gamma"][r])
         event["pi_v_post"] = float(built["v_post"][r])
         event["pi_z_max"] = float(z_abs[r])
@@ -556,7 +616,7 @@ def stage_target(args) -> dict:
         "z_max_p90": float(z_abs.quantile(0.9)),
         "frac_z_clipped": float((z_abs >= args.tilt_max - 1e-6).float().mean()),
         "blend": args.blend,
-        "model_variance": args.model_variance,
+        "model_variance": None if search_only else args.model_variance,
         "model_variance_head_rows": head_raised,
         "sigma_u2_by_class": su2_by_class,
         "sigma_u2_by_class_all_rows": su2_all_rows,
@@ -623,8 +683,9 @@ def stage_target(args) -> dict:
                 f"{_pct(c['clipped_disagree_committee_confident'])} "
                 f"(n={c['n_clipped_committee_confident']})"
             )
-    for line in format_model_diagnostics(model_diag, RETURN_SCALE):
-        log(line)
+    if model_diag is not None:
+        for line in format_model_diagnostics(model_diag, RETURN_SCALE):
+            log(line)
     return report
 
 
