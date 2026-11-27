@@ -100,6 +100,7 @@ from sheepshead.training.oracle_gate import (
     online_verdict,
     shadow_csv_row,
 )
+from sheepshead.training.stage_args import default_of, parse
 
 PHASES = ("bootstrap", "league", "bidding", "pick_seat")
 
@@ -147,6 +148,43 @@ PROGRESS_CSV_HEADER = [
 # checkpoint at the gate (shadow critic included) and shadow_gate.json are
 # written, and the orchestrator halts for review.
 SHADOW_GATE_FAILED_RC = 3
+
+
+@dataclass
+class TrainArgs:
+    """The trainer's arguments. ``build_arg_parser`` documents each one;
+    the ``None`` defaults marked below are filled per phase by
+    ``resolve_args``."""
+
+    phase: str
+    run_name: str
+    until: int
+    resume: str | None = None
+    arch: str = "perceiver-recall"
+    league_dir: str | None = None  # default: runs/<run-name>/league
+    seed_checkpoints: str | None = None
+    oracle_init: str | None = None
+    oracle_aux_heads: bool = True
+    shadow_arch: str | None = None
+    shadow_init: str | None = None
+    shadow_until: int = 0
+    shadow_window: int = 100_000
+    shadow_ev_margin: float = ONLINE_EV_MARGIN
+    shadow_sigma_margin: float = ONLINE_SIGMA_MARGIN
+    update_interval: int | None = None  # resolved: the phase's hyperparams
+    save_interval: int = 50_000
+    snapshot_interval: int | None = None  # resolved: 0 bootstrap, else 50000
+    greedy_eval_interval: int = 50_000
+    greedy_eval_games: int = 200
+    entropy_controller: bool | None = None  # resolved: on for the league phase
+    entropy_play_floor: float = 0.28
+    aux_det_scale: float = DETERMINISTIC_AUX_SCALE
+    leaster_watchdog: bool = True
+    num_workers: int = 8
+    seed: int = 42
+    worker_device: str | None = None
+    worker_compile: str | None = None
+    worker_compile_granularity: int = 32
 
 
 class ShadowGateFailed(Exception):
@@ -462,7 +500,9 @@ def _setup_telemetry_csvs(checkpoint_dir: str, start_episode: int):
     return progress_csv, greedy_csv
 
 
-def _setup_entropy_controller(args, checkpoint_dir: str, context: MainPhaseContext):
+def _setup_entropy_controller(
+    args: TrainArgs, checkpoint_dir: str, context: MainPhaseContext
+):
     """The target-entropy controller (SAC automatic temperature, discrete
     form; entropy_controller.py) owns the coefficients when enabled:
     bumpless attach — alpha from the phase's fixed values, targets from the
@@ -470,7 +510,7 @@ def _setup_entropy_controller(args, checkpoint_dir: str, context: MainPhaseConte
     state across restarts, and the orchestrator edits the same file for
     the single play-target step (Training_Program_Redesign §5.1)."""
     path = os.path.join(checkpoint_dir, "entropy_controller.json")
-    if not getattr(args, "entropy_controller", False):
+    if not args.entropy_controller:
         return None, path
     if os.path.exists(path):
         controller = EntropyTargetController.load(path)
@@ -481,7 +521,7 @@ def _setup_entropy_controller(args, checkpoint_dir: str, context: MainPhaseConte
     else:
         controller = EntropyTargetController(
             config=EntropyControllerConfig(
-                floors={"play": float(getattr(args, "entropy_play_floor", 0.28))}
+                floors={"play": float(args.entropy_play_floor)}
             )
         )
         print("🎯 Entropy controller fresh (bumpless targets pending)")
@@ -493,12 +533,12 @@ def _setup_entropy_controller(args, checkpoint_dir: str, context: MainPhaseConte
     return controller, path
 
 
-def spawn_worker_pool(args, league: League, context: MainPhaseContext):
+def spawn_worker_pool(args: TrainArgs, league: League, context: MainPhaseContext):
     """The versioned-weights worker pool (league_worker protocol), or None
     for the in-process sequential path (num_workers <= 1)."""
     inference_flags = (
-        getattr(args, "worker_compile", None),
-        getattr(args, "worker_device", None),
+        args.worker_compile,
+        args.worker_device,
     )
     if args.num_workers <= 1:
         if any(inference_flags):
@@ -510,8 +550,8 @@ def spawn_worker_pool(args, league: League, context: MainPhaseContext):
     if any(inference_flags):
         print(
             "⚡ worker inference: "
-            f"device={getattr(args, 'worker_device', None) or 'process default'}, "
-            f"compile={getattr(args, 'worker_compile', None) or 'off'} "
+            f"device={args.worker_device or 'process default'}, "
+            f"compile={args.worker_compile or 'off'} "
             "(throughput only; not bit-comparable with an eager run)"
         )
     return get_context("spawn").Pool(
@@ -526,11 +566,9 @@ def spawn_worker_pool(args, league: League, context: MainPhaseContext):
                 "critic_mode": "limited",  # workers never train the oracle
                 "oracle_aux_heads": False,
                 "reward_mode": context.reward_mode,
-                "worker_device": getattr(args, "worker_device", None),
-                "worker_compile": getattr(args, "worker_compile", None),
-                "worker_compile_granularity": getattr(
-                    args, "worker_compile_granularity", 32
-                ),
+                "worker_device": args.worker_device,
+                "worker_compile": args.worker_compile,
+                "worker_compile_granularity": args.worker_compile_granularity,
             },
         ),
     )
@@ -837,7 +875,7 @@ def run_phase(
     training_agent: PPOAgent,
     league: League,
     training_ratings: dict,
-    args,
+    args: TrainArgs,
     start_episode: int,
     end_episode: int,
     checkpoint_dir: str,
@@ -846,11 +884,8 @@ def run_phase(
     under the phase named by ``args.phase``; returns the last episode
     played. Mutates the league's ratings/EMAs and ``training_ratings``.
 
-    ``args`` needs: phase, seed, run_name, num_workers, update_interval
-    (transitions per update), save_interval, snapshot_interval,
-    greedy_eval_interval, greedy_eval_games, leaster_watchdog,
-    entropy_controller (+ entropy_play_floor), until, and optionally the
-    worker inference flags."""
+    ``args`` is a resolved ``TrainArgs`` (``resolve_args``)."""
+    assert args.update_interval is not None, "resolve_args(args) first"
     spec = PHASE_SPECS[args.phase]
     hp = hyperparams_for(args.phase)
     context = MainPhaseContext(
@@ -872,7 +907,7 @@ def run_phase(
     )
     progress_csv, greedy_csv = _setup_telemetry_csvs(checkpoint_dir, start_episode)
     shadow_csv = os.path.join(checkpoint_dir, "shadow_gate.csv")
-    shadow_until = int(getattr(args, "shadow_until", 0) or 0)
+    shadow_until = int(args.shadow_until or 0)
     if training_agent.shadow_critic is not None:
         truncate_csv_rows_past_episode(shadow_csv, start_episode)
         context.oracle_event_frames = training_agent.shadow_critic.uses_event_frames
@@ -891,9 +926,7 @@ def run_phase(
         training_ratings=training_ratings,
         entropy_controller=entropy_controller,
         entropy_controller_path=entropy_controller_path,
-        watchdog=(
-            LeasterWatchdog() if getattr(args, "leaster_watchdog", False) else None
-        ),
+        watchdog=(LeasterWatchdog() if args.leaster_watchdog else None),
         pool=pool,
         progress_csv=progress_csv,
         greedy_csv=greedy_csv,
@@ -966,7 +999,9 @@ def seed_league_from_checkpoints(league: League, spec: str) -> None:
     print(f"🌱 Seeded league with {len(paths)} checkpoints as past_mains")
 
 
-def warn_if_oracle_overwrite(agent: PPOAgent, oracle_init: str, resume: str) -> None:
+def warn_if_oracle_overwrite(
+    agent: PPOAgent, oracle_init: str, resume: str | None
+) -> None:
     """Loud banner before --oracle-init clobbers a trained oracle: the flag
     exists for resuming PRE-oracle checkpoints (gen 1 of the league phase);
     applying it to a checkpoint that already restored oracle weights
@@ -979,15 +1014,15 @@ def warn_if_oracle_overwrite(agent: PPOAgent, oracle_init: str, resume: str) -> 
         )
 
 
-def attach_shadow(agent: PPOAgent, args, start_episode: int) -> None:
+def attach_shadow(agent: PPOAgent, args: TrainArgs, start_episode: int) -> None:
     """Attach the online oracle gate's shadow critic (``--shadow-arch``'s
     oracle layout) when this invocation starts before ``--shadow-until``.
     Its weights come from the resumed checkpoint when that carries a shadow
     (a restart inside the gate window), else from ``--shadow-init``. Built
     under a forked RNG so the run's own random stream is the one a run
     without a shadow would have."""
-    shadow_arch = getattr(args, "shadow_arch", None)
-    shadow_until = int(getattr(args, "shadow_until", 0) or 0)
+    shadow_arch = args.shadow_arch
+    shadow_until = int(args.shadow_until or 0)
     if not shadow_arch or agent.oracle_critic is None or start_episode >= shadow_until:
         return
     spec = get_spec(shadow_arch)
@@ -1005,7 +1040,7 @@ def attach_shadow(agent: PPOAgent, args, start_episode: int) -> None:
         restored = agent.restore_shadow_critic(
             torch.load(args.resume, map_location="cpu", weights_only=False)
         )
-    if not restored and getattr(args, "shadow_init", None):
+    if not restored and args.shadow_init:
         agent.shadow_critic.load_state_dict(
             torch.load(args.shadow_init, map_location="cpu", weights_only=True),
             strict=True,
@@ -1021,7 +1056,7 @@ def attach_shadow(agent: PPOAgent, args, start_episode: int) -> None:
     )
 
 
-def build_training_agent(args) -> tuple[PPOAgent, int]:
+def build_training_agent(args: TrainArgs) -> tuple[PPOAgent, int]:
     """Construct (or resume) the training agent for ``args.phase``; returns
     (agent, start episode)."""
     spec = PHASE_SPECS[args.phase]
@@ -1032,7 +1067,7 @@ def build_training_agent(args) -> tuple[PPOAgent, int]:
             len(ACTIONS),
             critic_mode=spec.critic_mode,
             arch=arch,
-            oracle_aux_heads=bool(getattr(args, "oracle_aux_heads", True)),
+            oracle_aux_heads=bool(args.oracle_aux_heads),
         )
         agent.load(args.resume, load_optimizers=True, checkpoint=ckpt)
         start_episode = episode_of(args.resume)
@@ -1058,7 +1093,7 @@ def build_training_agent(args) -> tuple[PPOAgent, int]:
     agent.gamma = spec.gamma
     agent.set_trainable_heads(spec.trainable_heads)
     agent.set_deterministic_aux_scale(args.aux_det_scale)
-    if getattr(args, "oracle_init", None):
+    if args.oracle_init:
         warn_if_oracle_overwrite(agent, args.oracle_init, args.resume)
         state_dict = torch.load(args.oracle_init, map_location="cpu", weights_only=True)
         agent.oracle_critic.load_state_dict(state_dict, strict=True)
@@ -1080,89 +1115,119 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--until", type=int, required=True, help="train to this ABSOLUTE episode"
     )
-    p.add_argument("--resume", default=None, help="checkpoint to continue from")
+    p.add_argument(
+        "--resume",
+        default=default_of(TrainArgs, "resume"),
+        help="checkpoint to continue from",
+    )
     p.add_argument(
         "--arch",
-        default="perceiver-recall",
+        default=default_of(TrainArgs, "arch"),
         choices=available_architectures(),
         help="architecture of a fresh bootstrap agent (resumed phases read it "
         "from the checkpoint)",
     )
-    p.add_argument("--league-dir", default=None, help="default runs/<run-name>/league")
+    p.add_argument(
+        "--league-dir",
+        default=default_of(TrainArgs, "league_dir"),
+        help="default runs/<run-name>/league",
+    )
     p.add_argument(
         "--seed-checkpoints",
-        default=None,
+        default=default_of(TrainArgs, "seed_checkpoints"),
         help="glob or dir of checkpoints seeding an EMPTY league as past_mains",
     )
     p.add_argument(
         "--oracle-init",
-        default=None,
+        default=default_of(TrainArgs, "oracle_init"),
         help="pretrained oracle state_dict (pretrain_oracle.py) loaded after --resume",
     )
     p.add_argument(
         "--oracle-aux-heads",
         action=argparse.BooleanOptionalAction,
-        default=True,
+        default=default_of(TrainArgs, "oracle_aux_heads"),
         help="build the oracle critic with the team membership / team points "
         "aux heads (Learning_System_Redesign §4.3)",
     )
     p.add_argument(
         "--shadow-arch",
-        default=None,
+        default=default_of(TrainArgs, "shadow_arch"),
         help="architecture whose oracle layout trains beside the oracle as a "
         "shadow critic until --shadow-until (the online oracle gate, "
         "sheepshead.training.oracle_gate); its values never reach the policy",
     )
     p.add_argument(
         "--shadow-init",
-        default=None,
+        default=default_of(TrainArgs, "shadow_init"),
         help="pretrained state_dict the shadow critic starts from",
     )
     p.add_argument(
         "--shadow-until",
         type=int,
-        default=0,
+        default=default_of(TrainArgs, "shadow_until"),
         help="ABSOLUTE episode at which the gate is read and the shadow "
         f"dropped; a failed gate exits {SHADOW_GATE_FAILED_RC}",
     )
     p.add_argument(
         "--shadow-window",
         type=int,
-        default=100_000,
+        default=default_of(TrainArgs, "shadow_window"),
         help="episodes before --shadow-until the gate pools",
     )
-    p.add_argument("--shadow-ev-margin", type=float, default=ONLINE_EV_MARGIN)
-    p.add_argument("--shadow-sigma-margin", type=float, default=ONLINE_SIGMA_MARGIN)
+    p.add_argument(
+        "--shadow-ev-margin",
+        type=float,
+        default=default_of(TrainArgs, "shadow_ev_margin"),
+    )
+    p.add_argument(
+        "--shadow-sigma-margin",
+        type=float,
+        default=default_of(TrainArgs, "shadow_sigma_margin"),
+    )
     p.add_argument(
         "--update-interval",
         type=int,
-        default=None,
+        default=default_of(TrainArgs, "update_interval"),
         help="transitions per PPO update (default: the phase's hyperparams)",
     )
-    p.add_argument("--save-interval", type=int, default=50_000)
+    p.add_argument(
+        "--save-interval", type=int, default=default_of(TrainArgs, "save_interval")
+    )
     p.add_argument(
         "--snapshot-interval",
         type=int,
-        default=None,
+        default=default_of(TrainArgs, "snapshot_interval"),
         help="episodes between population snapshots (default: 50000 for the "
         "league phases, never for the bootstrap; 0 = never)",
     )
-    p.add_argument("--greedy-eval-interval", type=int, default=50_000)
-    p.add_argument("--greedy-eval-games", type=int, default=200)
+    p.add_argument(
+        "--greedy-eval-interval",
+        type=int,
+        default=default_of(TrainArgs, "greedy_eval_interval"),
+    )
+    p.add_argument(
+        "--greedy-eval-games",
+        type=int,
+        default=default_of(TrainArgs, "greedy_eval_games"),
+    )
     p.add_argument(
         "--entropy-controller",
         action=argparse.BooleanOptionalAction,
-        default=None,
+        default=default_of(TrainArgs, "entropy_controller"),
         help="target-entropy controller owns the coefficients (default: on "
         "for the league phase, off for the bootstrap and the bidding phase; "
         "the orchestrator passes --no-entropy-controller for league "
         "generation 1)",
     )
-    p.add_argument("--entropy-play-floor", type=float, default=0.28)
+    p.add_argument(
+        "--entropy-play-floor",
+        type=float,
+        default=default_of(TrainArgs, "entropy_play_floor"),
+    )
     p.add_argument(
         "--aux-det-scale",
         type=float,
-        default=DETERMINISTIC_AUX_SCALE,
+        default=default_of(TrainArgs, "aux_det_scale"),
         help="loss-coefficient multiplier of the four deterministic aux heads "
         "over their original values (1.0 = the 202609_recall_rc bootstrap's "
         "coefficients; Architecture_Ablation_202610)",
@@ -1170,28 +1235,34 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--leaster-watchdog",
         action=argparse.BooleanOptionalAction,
-        default=True,
+        default=default_of(TrainArgs, "leaster_watchdog"),
         help="pick-entropy kick against the all-PASS/leaster collapse",
     )
-    p.add_argument("--num-workers", type=int, default=8)
-    p.add_argument("--seed", type=int, default=42)
+    p.add_argument(
+        "--num-workers", type=int, default=default_of(TrainArgs, "num_workers")
+    )
+    p.add_argument("--seed", type=int, default=default_of(TrainArgs, "seed"))
     p.add_argument(
         "--worker-device",
-        default=None,
+        default=default_of(TrainArgs, "worker_device"),
         help="device for worker inference (e.g. mps); throughput only",
     )
     p.add_argument(
         "--worker-compile",
         nargs="?",
         const="default",
-        default=None,
+        default=default_of(TrainArgs, "worker_compile"),
         help="torch.compile the encoder in workers; throughput only",
     )
-    p.add_argument("--worker-compile-granularity", type=int, default=32)
+    p.add_argument(
+        "--worker-compile-granularity",
+        type=int,
+        default=default_of(TrainArgs, "worker_compile_granularity"),
+    )
     return p
 
 
-def resolve_args(args) -> None:
+def resolve_args(args: TrainArgs) -> None:
     """Fill phase-dependent defaults in place."""
     hp = hyperparams_for(args.phase)
     if args.update_interval is None:
@@ -1200,19 +1271,20 @@ def resolve_args(args) -> None:
         args.snapshot_interval = 0 if args.phase == "bootstrap" else 50_000
     if args.entropy_controller is None:
         args.entropy_controller = args.phase == "league"
-    if args.league_dir is None:
-        args.league_dir = os.path.join("runs", args.run_name, "league")
 
 
 def main(argv=None) -> int:
-    args = build_arg_parser().parse_args(argv)
+    args = parse(build_arg_parser(), TrainArgs, argv)
     resolve_args(args)
     set_all_seeds(args.seed)
     run_dir = os.path.join("runs", args.run_name)
     checkpoint_dir = os.path.join(run_dir, "checkpoints")
     os.makedirs(checkpoint_dir, exist_ok=True)
 
-    league = League(args.league_dir, league_config_for(args.phase))
+    league = League(
+        args.league_dir or os.path.join("runs", args.run_name, "league"),
+        league_config_for(args.phase),
+    )
     if len(league) == 0 and args.seed_checkpoints:
         seed_league_from_checkpoints(league, args.seed_checkpoints)
     if len(league) == 0:

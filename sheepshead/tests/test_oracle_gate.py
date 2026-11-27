@@ -4,10 +4,10 @@ off its statistics, the offline four-fit gate, and the conversion that
 continues a run on the control oracle."""
 
 import csv
+import dataclasses
 import json
 import os
 import random
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -34,7 +34,7 @@ NEVER = 1_000_000_000
 
 
 def _args(run_name, **overrides):
-    base = dict(
+    args = train_ppo.TrainArgs(
         phase="league",
         seed=13,
         run_name=run_name,
@@ -56,8 +56,7 @@ def _args(run_name, **overrides):
         shadow_ev_margin=10.0,
         shadow_sigma_margin=10.0,
     )
-    base.update(overrides)
-    return SimpleNamespace(**base)
+    return dataclasses.replace(args, **overrides)
 
 
 def _league_agent():

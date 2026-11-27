@@ -8,12 +8,12 @@ that must not carry the privileged critic, and the bidding-only phase
 whose frozen play path must stay bit-identical through an update.
 """
 
+import dataclasses
 import glob
 import os
 import random
 import shutil
 import tempfile
-from types import SimpleNamespace
 
 import pytest
 import torch
@@ -21,7 +21,7 @@ import torch
 from sheepshead.agent.ppo import PPOAgent
 from sheepshead.game import ACTIONS
 from sheepshead.training.league import ROLE_PAST_MAIN, League
-from sheepshead.training.train_ppo import PHASE_SPECS, run_phase
+from sheepshead.training.train_ppo import PHASE_SPECS, TrainArgs, run_phase
 
 # Exercises the real training loop end to end (~20s).
 pytestmark = pytest.mark.slow
@@ -29,8 +29,8 @@ pytestmark = pytest.mark.slow
 NEVER = 1_000_000_000
 
 
-def _args(phase: str, run_name: str, **overrides) -> SimpleNamespace:
-    base = dict(
+def _args(phase: str, run_name: str, **overrides) -> TrainArgs:
+    args = TrainArgs(
         phase=phase,
         seed=13,
         run_name=run_name,
@@ -45,8 +45,7 @@ def _args(phase: str, run_name: str, **overrides) -> SimpleNamespace:
         entropy_controller=False,
         entropy_play_floor=0.28,
     )
-    base.update(overrides)
-    return SimpleNamespace(**base)
+    return dataclasses.replace(args, **overrides)
 
 
 class TestRunPhase:

@@ -42,7 +42,8 @@ from sheepshead.agent.token_layout import (
 from sheepshead.game import ACTIONS, Game
 from sheepshead.scripted_agent import ScriptedAgent
 from sheepshead.tests.ppo_test_helpers import seed_all
-from sheepshead.training.train_ppo import build_arg_parser
+from sheepshead.training.stage_args import parse
+from sheepshead.training.train_ppo import TrainArgs, build_arg_parser
 
 # Every registered architecture that reads the human-recall observation.
 RECALL_ARCHS = (
@@ -197,8 +198,8 @@ class TestDeterministicAuxScale:
 
     def test_trainer_flag_defaults_to_the_baked_scale(self):
         base = ["--phase", "bootstrap", "--run-name", "x", "--until", "1"]
-        assert build_arg_parser().parse_args(base).aux_det_scale == 2.5
-        args = build_arg_parser().parse_args(base + ["--aux-det-scale", "1.0"])
+        assert parse(build_arg_parser(), TrainArgs, base).aux_det_scale == 2.5
+        args = parse(build_arg_parser(), TrainArgs, base + ["--aux-det-scale", "1.0"])
         assert args.aux_det_scale == 1.0
 
 

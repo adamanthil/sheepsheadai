@@ -263,20 +263,31 @@ class TestWiring:
         # in the league phases (bumpless attach at the settled operating
         # point); the bootstrap runs its own fixed linear schedule; the
         # orchestrator opts league generation 1 out explicitly.
-        from sheepshead.training.train_ppo import build_arg_parser, resolve_args
+        from sheepshead.training.stage_args import parse
+        from sheepshead.training.train_ppo import (
+            TrainArgs,
+            build_arg_parser,
+            resolve_args,
+        )
 
-        league = build_arg_parser().parse_args(
-            ["--phase", "league", "--run-name", "x", "--until", "1"]
+        league = parse(
+            build_arg_parser(),
+            TrainArgs,
+            ["--phase", "league", "--run-name", "x", "--until", "1"],
         )
         resolve_args(league)
         assert league.entropy_controller is True
         assert league.entropy_play_floor == 0.28
-        boot = build_arg_parser().parse_args(
-            ["--phase", "bootstrap", "--run-name", "x", "--until", "1"]
+        boot = parse(
+            build_arg_parser(),
+            TrainArgs,
+            ["--phase", "bootstrap", "--run-name", "x", "--until", "1"],
         )
         resolve_args(boot)
         assert boot.entropy_controller is False
-        off = build_arg_parser().parse_args(
+        off = parse(
+            build_arg_parser(),
+            TrainArgs,
             [
                 "--phase",
                 "league",
@@ -285,7 +296,7 @@ class TestWiring:
                 "--until",
                 "1",
                 "--no-entropy-controller",
-            ]
+            ],
         )
         resolve_args(off)
         assert off.entropy_controller is False

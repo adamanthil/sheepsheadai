@@ -90,7 +90,7 @@ def test_league_commands_distinguish_generation_one(tmp_path, monkeypatch):
     # the program-level default (CPU) stays for the other phases.
     assert gen1[gen1.index("--worker-device") + 1] == p.cfg.league.worker_device
     assert gen1[gen1.index("--worker-compile") + 1] == p.cfg.league.worker_compile
-    assert "--worker-device" not in stages.worker_flags(p.cfg)
+    assert "--worker-device" not in stages.bootstrap_trainer(p.cfg, None)
     # Rendering the command materializes nothing (--dry-run renders it
     # before any bootstrap exists); the seeds appear when generation 1
     # is about to train.

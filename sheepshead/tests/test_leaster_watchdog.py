@@ -7,7 +7,8 @@ from collections import deque
 from types import SimpleNamespace
 
 from sheepshead.rl.leaster_watchdog import LeasterWatchdog
-from sheepshead.training.train_ppo import build_arg_parser
+from sheepshead.training.stage_args import parse
+from sheepshead.training.train_ppo import TrainArgs, build_arg_parser
 
 
 def _window(rate, n=3000):
@@ -75,8 +76,8 @@ class TestLeasterWatchdog:
         # bootstrap enters the all-PASS attractor (Architecture_Ablation §4.5)
         # and anchor-free league generations re-entered it (stage 1).
         base = ["--phase", "bootstrap", "--run-name", "x", "--until", "10"]
-        assert build_arg_parser().parse_args(base).leaster_watchdog is True
-        off = build_arg_parser().parse_args(base + ["--no-leaster-watchdog"])
+        assert parse(build_arg_parser(), TrainArgs, base).leaster_watchdog is True
+        off = parse(build_arg_parser(), TrainArgs, base + ["--no-leaster-watchdog"])
         assert off.leaster_watchdog is False
 
 

@@ -7,56 +7,59 @@ from __future__ import annotations
 
 import os
 import sys
+from typing import TypedDict
 
 from sheepshead.training.program_config import ProgramConfig
 from sheepshead.training.program_run import RunPaths
-from sheepshead.training.train_ppo import episode_of
+from sheepshead.training.stage_args import command
+from sheepshead.training.train_ppo import TrainArgs, build_arg_parser, episode_of
 
 
 def py(module: str, *args: str) -> list[str]:
     return [sys.executable, "-m", module, *args]
 
 
-def worker_flags(
+class WorkerOptions(TypedDict):
+    num_workers: int
+    seed: int
+    worker_device: str | None
+    worker_compile: str | None
+
+
+def worker_options(
     cfg: ProgramConfig, device: str | None = None, compile_: str | None = None
-) -> list[str]:
-    """Worker-pool flags; a phase may override the program-level device and
-    compile setting (the league generations run on MPS + compile)."""
-    flags = ["--num-workers", str(cfg.num_workers), "--seed", str(cfg.seed)]
-    device = device or cfg.worker_device
-    compile_ = compile_ or cfg.worker_compile
-    if device:
-        flags += ["--worker-device", device]
-    if compile_:
-        flags += ["--worker-compile", compile_]
-    return flags
+) -> WorkerOptions:
+    """The trainer's worker-pool arguments; a phase may override the
+    program-level device and compile setting (the league generations run on
+    MPS + compile)."""
+    return {
+        "num_workers": cfg.num_workers,
+        "seed": cfg.seed,
+        "worker_device": device or cfg.worker_device,
+        "worker_compile": compile_ or cfg.worker_compile,
+    }
+
+
+def train(args: TrainArgs) -> list[str]:
+    return command("sheepshead.training.train_ppo", build_arg_parser(), args)
 
 
 def bootstrap_trainer(cfg: ProgramConfig, resume: str | None) -> list[str]:
     """Phase 0: shaped self-play, from scratch or from ``resume``."""
-    cmd = py(
-        "sheepshead.training.train_ppo",
-        "--phase",
-        "bootstrap",
-        "--arch",
-        cfg.arch,
-        "--run-name",
-        f"{cfg.run_name}/bootstrap",
-        "--until",
-        str(cfg.bootstrap.episodes),
-        "--save-interval",
-        str(cfg.bootstrap.save_interval),
-        "--greedy-eval-interval",
-        str(cfg.bootstrap.greedy_eval_interval),
-        "--greedy-eval-games",
-        str(cfg.bootstrap.greedy_eval_games),
-        *worker_flags(cfg),
+    return train(
+        TrainArgs(
+            phase="bootstrap",
+            arch=cfg.arch,
+            run_name=f"{cfg.run_name}/bootstrap",
+            until=cfg.bootstrap.episodes,
+            resume=resume,
+            save_interval=cfg.bootstrap.save_interval,
+            greedy_eval_interval=cfg.bootstrap.greedy_eval_interval,
+            greedy_eval_games=cfg.bootstrap.greedy_eval_games,
+            update_interval=cfg.bootstrap.update_interval or None,
+            **worker_options(cfg),
+        )
     )
-    if cfg.bootstrap.update_interval:
-        cmd += ["--update-interval", str(cfg.bootstrap.update_interval)]
-    if resume:
-        cmd += ["--resume", resume]
-    return cmd
 
 
 def oracle_generate(cfg: ProgramConfig, paths: RunPaths) -> list[str]:
@@ -130,32 +133,21 @@ def league_trainer(
     cfg: ProgramConfig, paths: RunPaths, g: int, resume: str
 ) -> list[str]:
     """Phase 2: league generation ``g``, from ``resume`` to its boundary."""
-    cmd = py(
-        "sheepshead.training.train_ppo",
-        "--phase",
-        "league",
-        "--resume",
-        resume,
-        "--run-name",
-        f"{cfg.run_name}/league",
-        "--league-dir",
-        paths.league_members_dir,
-        "--until",
-        str(paths.boundary(g)),
-        "--save-interval",
-        str(cfg.league.save_interval),
-        "--snapshot-interval",
-        str(cfg.league.snapshot_interval),
-        "--greedy-eval-interval",
-        str(cfg.league.greedy_eval_interval),
-        "--greedy-eval-games",
-        str(cfg.league.greedy_eval_games),
-        "--entropy-play-floor",
-        str(cfg.league.entropy_play_floor),
-        *worker_flags(cfg, cfg.league.worker_device, cfg.league.worker_compile),
+    args = TrainArgs(
+        phase="league",
+        arch=cfg.arch,  # read from the checkpoint; named for the record
+        resume=resume,
+        run_name=f"{cfg.run_name}/league",
+        league_dir=paths.league_members_dir,
+        until=paths.boundary(g),
+        save_interval=cfg.league.save_interval,
+        snapshot_interval=cfg.league.snapshot_interval,
+        greedy_eval_interval=cfg.league.greedy_eval_interval,
+        greedy_eval_games=cfg.league.greedy_eval_games,
+        entropy_play_floor=cfg.league.entropy_play_floor,
+        update_interval=cfg.league.update_interval or None,
+        **worker_options(cfg, cfg.league.worker_device, cfg.league.worker_compile),
     )
-    if cfg.league.update_interval:
-        cmd += ["--update-interval", str(cfg.league.update_interval)]
     if g == 1:
         # Generation 1: seeded population, fixed entropy coefficients (the
         # controller attaches at the boundary), and the pretrained oracle
@@ -163,29 +155,22 @@ def league_trainer(
         # generation's own checkpoints carries a trained oracle, which
         # --oracle-init would overwrite with the pretrain fit (and could not
         # load at all after adopt-control changed the layout).
-        cmd += ["--seed-checkpoints", paths.seeds_glob, "--no-entropy-controller"]
+        args.seed_checkpoints = paths.seeds_glob
+        args.entropy_controller = False
         if episode_of(resume) == 0:
-            cmd += ["--oracle-init", paths.oracle_init]
+            args.oracle_init = paths.oracle_init
         ora = cfg.oracle
         if ora.control_arch and ora.shadow_until > 0:
             # The online oracle gate: the control oracle as a shadow critic
             # from the offline gate's fit, dropped at its end episode (a
             # restart past it attaches none).
-            cmd += [
-                "--shadow-arch",
-                ora.control_arch,
-                "--shadow-init",
-                paths.gate_fit("control"),
-                "--shadow-until",
-                str(ora.shadow_until),
-                "--shadow-window",
-                str(ora.shadow_window),
-                "--shadow-ev-margin",
-                str(ora.shadow_ev_margin),
-                "--shadow-sigma-margin",
-                str(ora.shadow_sigma_margin),
-            ]
-    return cmd
+            args.shadow_arch = ora.control_arch
+            args.shadow_init = paths.gate_fit("control")
+            args.shadow_until = ora.shadow_until
+            args.shadow_window = ora.shadow_window
+            args.shadow_ev_margin = ora.shadow_ev_margin
+            args.shadow_sigma_margin = ora.shadow_sigma_margin
+    return train(args)
 
 
 def corpus(cfg: ProgramConfig, k: int, theta_k: str, corpus_dir: str) -> list[str]:
@@ -316,31 +301,22 @@ def bidding_trainer(
     are the telemetry on that rate during the phase, not only at the
     certificate."""
     pi = cfg.policy_iteration
-    cmd = py(
-        "sheepshead.training.train_ppo",
-        "--phase",
-        "bidding",
-        "--resume",
-        candidate,
-        "--run-name",
-        f"{cfg.run_name}/pi/iter{k}/bidding",
-        "--league-dir",
-        pi.league_dir or paths.league_members_dir,
-        "--until",
-        str(pi.bidding_episodes),
-        "--save-interval",
-        str(max(pi.bidding_episodes, 1)),
-        "--snapshot-interval",
-        "0",
-        "--greedy-eval-interval",
-        str(cfg.league.greedy_eval_interval),
-        "--greedy-eval-games",
-        str(cfg.league.greedy_eval_games),
-        *worker_flags(cfg),
+    return train(
+        TrainArgs(
+            phase="bidding",
+            arch=cfg.arch,  # read from the checkpoint; named for the record
+            resume=candidate,
+            run_name=f"{cfg.run_name}/pi/iter{k}/bidding",
+            league_dir=pi.league_dir or paths.league_members_dir,
+            until=pi.bidding_episodes,
+            save_interval=max(pi.bidding_episodes, 1),
+            snapshot_interval=0,
+            greedy_eval_interval=cfg.league.greedy_eval_interval,
+            greedy_eval_games=cfg.league.greedy_eval_games,
+            update_interval=cfg.league.update_interval or None,
+            **worker_options(cfg),
+        )
     )
-    if cfg.league.update_interval:
-        cmd += ["--update-interval", str(cfg.league.update_interval)]
-    return cmd
 
 
 def exploit_audit(cfg: ProgramConfig, release: str) -> list[str]:

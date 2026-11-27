@@ -11,7 +11,6 @@ Compilation itself is stubbed out — ``sheepshead/tests/test_search_encode_path
 covers the wrapper, and paying inductor codegen here would buy nothing.
 """
 
-import argparse
 from typing import cast
 
 import pytest
@@ -28,7 +27,8 @@ from sheepshead.search.ismcts import (
 from sheepshead.training import league_worker
 from sheepshead.training.league import League
 from sheepshead.training.league_streams import MainPhaseContext
-from sheepshead.training.train_ppo import build_arg_parser
+from sheepshead.training.stage_args import parse
+from sheepshead.training.train_ppo import TrainArgs, build_arg_parser
 
 ARCH = "perceiver-shared-v2"
 BASE_ARGS = ["--phase", "league", "--run-name", "x", "--until", "1"]
@@ -120,7 +120,9 @@ def test_the_flags_reach_the_pool_initargs():
     worker cannot read the parent's argparse namespace."""
     from sheepshead.training.train_ppo import spawn_worker_pool
 
-    args = build_arg_parser().parse_args(
+    args = parse(
+        build_arg_parser(),
+        TrainArgs,
         [
             *BASE_ARGS,
             "--num-workers",
@@ -131,7 +133,7 @@ def test_the_flags_reach_the_pool_initargs():
             "reduce-overhead",
             "--worker-compile-granularity",
             "64",
-        ]
+        ],
     )
     captured = {}
 
@@ -160,12 +162,12 @@ def test_the_flags_reach_the_pool_initargs():
 
 
 def test_a_bare_worker_compile_means_default_mode():
-    args = build_arg_parser().parse_args([*BASE_ARGS, "--worker-compile"])
+    args = parse(build_arg_parser(), TrainArgs, [*BASE_ARGS, "--worker-compile"])
     assert args.worker_compile == "default"
 
 
 def test_the_options_default_to_off():
-    args = build_arg_parser().parse_args(BASE_ARGS)
+    args = parse(build_arg_parser(), TrainArgs, BASE_ARGS)
     assert args.worker_compile is None
     assert args.worker_device is None
 
@@ -175,8 +177,12 @@ def test_an_inert_flag_is_announced(capsys):
     from an optimization that simply did not help."""
     from sheepshead.training.train_ppo import spawn_worker_pool
 
-    args = argparse.Namespace(
-        num_workers=1, worker_compile="default", worker_device=None
+    args = TrainArgs(
+        phase="bootstrap",
+        run_name="x",
+        until=1,
+        num_workers=1,
+        worker_compile="default",
     )
     assert (
         spawn_worker_pool(

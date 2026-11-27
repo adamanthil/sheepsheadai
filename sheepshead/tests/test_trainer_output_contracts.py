@@ -3,8 +3,6 @@ progress and greedy-health CSV schemas and the checkpoint key-set /
 filename pattern. Values are training-dependent and not pinned."""
 
 import csv
-import os
-from types import SimpleNamespace
 
 import pytest
 import torch
@@ -13,6 +11,7 @@ from sheepshead.agent.ppo import PPOAgent
 from sheepshead.game import ACTIONS
 from sheepshead.training import train_ppo
 from sheepshead.training.league import League
+from sheepshead.training.stage_args import parse
 
 pytestmark = pytest.mark.slow
 
@@ -44,7 +43,7 @@ def _run(tmp_path, phase, **overrides):
     league = League(str(tmp_path / "league"))
     agent = PPOAgent(len(ACTIONS), critic_mode=spec.critic_mode, arch="full")
     agent.set_trainable_heads(spec.trainable_heads)
-    args = SimpleNamespace(
+    args = train_ppo.TrainArgs(
         phase=phase,
         seed=1,
         run_name="charcap",
@@ -106,19 +105,24 @@ class TestGreedyCSV:
 
 
 def test_cli_defaults_resolve_per_phase():
-    p = train_ppo.build_arg_parser()
-    boot = p.parse_args(["--phase", "bootstrap", "--run-name", "x", "--until", "1"])
+    def parsed(phase):
+        return parse(
+            train_ppo.build_arg_parser(),
+            train_ppo.TrainArgs,
+            ["--phase", phase, "--run-name", "x", "--until", "1"],
+        )
+
+    boot = parsed("bootstrap")
     train_ppo.resolve_args(boot)
     assert boot.update_interval == 4096
     assert boot.snapshot_interval == 0
     assert boot.entropy_controller is False
-    league = p.parse_args(["--phase", "league", "--run-name", "x", "--until", "1"])
+    league = parsed("league")
     train_ppo.resolve_args(league)
     assert league.update_interval == 16_384
     assert league.snapshot_interval == 50_000
     assert league.entropy_controller is True
-    assert league.league_dir == os.path.join("runs", "x", "league")
-    bidding = p.parse_args(["--phase", "bidding", "--run-name", "x", "--until", "1"])
+    bidding = parsed("bidding")
     train_ppo.resolve_args(bidding)
     assert bidding.entropy_controller is False
 
