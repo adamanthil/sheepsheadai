@@ -25,6 +25,7 @@ revisit (item 5):
 | 3 | Panel references | Check that 1.0's recorded panel reads pair with reads on today's panels; if not, re-read 1.0's tripwire checkpoints (§5) |
 | 4 | Spread bar | Build the relative play-logit-spread bar: fail when the candidate is more than 0.3 below θ_k (§5, "Distillation target") |
 | 5 | Tilt temperature (may revisit) | η is fixed at 0.014 for now. The operator may replace it with an auto-tuned η before launch, for example solving η each iteration to hit a target KL p50. Not decided; nothing is built for it |
+| 6 | JD reveal probes | Build the two informational cert reads: reveal-trick distribution and trick-0 JD rate. They gate nothing (§5, "JD reveal probes") |
 
 ## Scope of 2.0
 
@@ -417,6 +418,18 @@ Decided: fail when the candidate's spread is more than 0.3 below θ_k's, read in
 cert. Every label-only student so far would pass (the lowest is 0.10 under θ₀), and the
 earlier collapse would still fail. The alternative, reporting the spread and gating
 nothing on it, was not taken.
+
+**JD reveal probes: informational only (operator, 11-26).** Each iteration's cert also
+reports, in JD mode under greedy play, for a non-picker JD holder: (a) the distribution
+and mean of the trick at which the JD is played, with the share of reveals that were
+forced (the JD the only legal card), and (b) the rate of playing the JD at trick-0 nodes
+where another card was legal. Neither gates anything and neither enters the release
+criterion or the tripwires; they are logged to show whether a label-only, policy-sampled
+lineage drifts in when it gives the partner away. Reference reads on 1.1
+(`JD_Concealment_202611.md` §5, 100,000 deals): mean reveal trick 2.57, 39.8% forced,
+trick-0 JD rate 16.6% (11.7% when leading). That study found every way of holding the JD
+longer loses points, so a later reveal is not a target. To build: the two reads in the
+cert's convention pass, from the node record of `runs/jd_concealment_202611/jd_engine.py`.
 
 **Gate tooling (to build).** `stop_after` only accepts `iter{k}.{stage}`, so the offline
 gate needs a pause point after oracle pretraining.
@@ -814,3 +827,7 @@ read at the WRONG nodes (§7.1 there) has not been run.
   when more than 0.3 below θ_k, since label-only students would fail the fixed 3.6 at
   iteration 1 (§5). η stays fixed at 0.014 for now; the operator may revisit auto-tuning
   it before launch.
+- **2026-11-26.** JD concealment study concluded (`JD_Concealment_202611.md`): the hidden
+  partner is worth about 0.06 a deal, but holding the JD longer loses points in every
+  arm. No change to the plan. Operator: add the reveal-trick distribution and the
+  trick-0 JD rate to the per-iteration cert as informational reads, gating nothing (§5).
