@@ -14,7 +14,7 @@ from sheepshead.agent.observation import (
 from sheepshead.agent.ppo import PPOAgent
 from sheepshead.game import ACTIONS, Game
 
-CURRENT_ARCHITECTURES = {"perceiver-recall-v2"}
+CURRENT_ARCHITECTURES = {"perceiver-recall-v2", "perceiver-recall-v2-gru-oracle"}
 PASS = ACTIONS.index("PASS") + 1
 OPENING_LEADER_REL = [(1, 1), (2, 5), (3, 4), (4, 3), (5, 2)]
 

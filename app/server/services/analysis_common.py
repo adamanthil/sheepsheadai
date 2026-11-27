@@ -70,7 +70,7 @@ def build_probability_list(decision: Decision) -> List[AnalyzeProbability]:
 
 def compute_oracle_values(
     agent: Any,
-    oracle_events: Dict[int, List[Dict[str, Any]]],
+    oracle_events: Dict[int, List[Dict[str, Any] | None]],
     oracle_decision_pos: List[tuple[int, int]],
     trace: List[AnalyzeActionDetail],
     device: torch.device,

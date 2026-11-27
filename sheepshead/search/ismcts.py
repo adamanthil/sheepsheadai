@@ -566,41 +566,50 @@ class _OracleCapture:
     observer states + post-trick frames, in game order, fresh zero memory per
     sequence).
 
-    One instance per search. A disabled instance is a null object — every
-    method early-returns — so call sites stay unconditional. During the world
-    build each world accumulates a PREFIX stream (stored here keyed by world
-    identity); each sim then extends a shallow copy of its pool world's prefix
-    along its own descent/rollout path. Prefix dicts are shared
-    immutably across sims, never mutated."""
+    One instance per search. ``enabled`` says oracle leaves are evaluated at
+    all; ``records`` says the leaf value depends on the stream before the
+    leaf, which is true of the recurrent oracle and false of the history
+    oracle (its leaf state carries the history, so nothing is captured and
+    a leaf's stream is the leaf state alone). An instance that does not
+    record is a null object — every method early-returns — so call sites
+    stay unconditional. During the world build each world accumulates a
+    PREFIX stream (stored here keyed by world identity); each sim then
+    extends a shallow copy of its pool world's prefix along its own
+    descent/rollout path. Prefix dicts are shared immutably across sims,
+    never mutated."""
 
-    __slots__ = ("enabled", "_agent", "_prefix_by_world")
+    __slots__ = ("enabled", "records", "_agent", "_prefix_by_world")
 
     def __init__(self, enabled: bool, agent=None):
         self.enabled = enabled
+        self.records = enabled and bool(
+            getattr(agent, "oracle_uses_event_frames", True)
+        )
         self._agent = agent
         self._prefix_by_world: dict[int, list] = {}
 
     def record_decision(self, stream: list, player) -> None:
         """Append the observer's pre-action oracle state (call only for the
         observer's own decisions)."""
-        if self.enabled:
+        if self.records:
             stream.append(oracle_observation_for(player, self._agent))
 
     def record_trick(self, stream: list, observer_player) -> None:
         """Append the observer's post-trick oracle frame."""
-        if self.enabled:
+        if self.records:
             stream.append(observer_player.get_last_trick_oracle_state_dict())
 
     def store_prefix(self, world, prefix: list) -> None:
         """Register a root-ready world's prefix stream (keyed by identity;
         pool worlds stay alive for the duration of the search)."""
-        if self.enabled:
+        if self.records:
             self._prefix_by_world[id(world)] = prefix
 
     def seq_for_world(self, world) -> list:
         """A per-sim shallow copy of ``world``'s prefix stream ([] when
-        disabled or unknown — matching a fresh sim's empty stream)."""
-        if not self.enabled:
+        nothing is recorded or the world is unknown — matching a fresh
+        sim's empty stream)."""
+        if not self.records:
             return []
         return list(self._prefix_by_world.get(id(world), []))
 
@@ -1312,7 +1321,7 @@ class ISMCTSTeacher:
                     )
                 game.players[seat - 1].act(action_id)
         self._observe_trick_lockstep(games, seat_memories)
-        if self._oracle.enabled:
+        if self._oracle.records:
             for i, game in enumerate(games):
                 if game.was_trick_just_completed:
                     self._oracle.record_trick(
@@ -1563,9 +1572,10 @@ class ISMCTSTeacher:
         """Oracle leaf evaluation: one ragged batch over the critic requests'
         full-information event streams (prefix + path + the leaf decision
         state), fresh zero memory per sequence — the training protocol of
-        forward_sequences. Same value units as the limited critic (both
-        trained on the same lambda-returns). Overwrites ``values_np`` rows.
-        No-op unless oracle capture is armed."""
+        forward_sequences. For an oracle that reads no event frames the
+        stream is the leaf state alone. Same value units as the limited
+        critic (both trained on the same lambda-returns). Overwrites
+        ``values_np`` rows. No-op unless oracle leaves are armed."""
         if not self._oracle.enabled:
             return
         critic_rows = [

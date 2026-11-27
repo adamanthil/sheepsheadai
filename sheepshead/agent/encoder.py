@@ -265,7 +265,8 @@ class CardReasoningEncoder(nn.Module):
             nn.LayerNorm(self.d_model),
         )
 
-    def _build_informed_card_init(self, d_card: int, max_points: float) -> torch.Tensor:
+    @staticmethod
+    def _build_informed_card_init(d_card: int, max_points: float) -> torch.Tensor:
         """
         Build an informed (34, d_card) init matrix with layout (requires d_card >= 10):
           [0]  suit_trump (1.0 if trump),

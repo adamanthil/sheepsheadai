@@ -15,6 +15,11 @@ from sheepshead.agent.observation import (
     LEGACY_SEATLESS_RECALL,
     LegacyObservation,
 )
+from sheepshead.agent.oracle import (
+    HistoryOracleValueNetwork,
+    OracleClass,
+    OracleValueNetwork,
+)
 
 from .actors import (
     MultiHeadRecurrentActorNetwork,
@@ -65,6 +70,11 @@ class ArchitectureSpec:
     # here. Declarative; the runtime truth for the keys is
     # encoder.observation_keys(), and the golden test welds the two.
     legacy_observation: LegacyObservation | None = None
+    # The privileged (oracle) critic's layout, agent/oracle.py: the class,
+    # called with ``use_aux_heads``. Built only by an agent in oracle critic
+    # mode; collection reads its ``uses_event_frames`` whether or not an
+    # oracle is built (league workers act in limited mode).
+    build_oracle: OracleClass = OracleValueNetwork
 
 
 # ---------------------------------------------------------------------------
@@ -788,7 +798,27 @@ register(
         description=(
             "perceiver-recall under the current observation: leader_rel "
             "carries the seat relative to the dealer from the deal on, to "
-            "the trunk and the oracle alike. For training from scratch."
+            "the trunk and the oracle alike. The oracle is the feed-forward "
+            "history layout. For training from scratch "
+            "(Sheepshead_2.0_Plan_202611)."
+        ),
+        build_encoder=lambda: RecallEncoder(card_config=CardEmbeddingConfig()),
+        build_actor=_bilinear_pointer_actor,
+        build_critic=_aux_critic,
+        has_aux_heads=True,
+        build_oracle=HistoryOracleValueNetwork,
+    )
+)
+
+
+register(
+    ArchitectureSpec(
+        name="perceiver-recall-v2-gru-oracle",
+        description=(
+            "perceiver-recall-v2 with the recurrent oracle: the control for "
+            "the history-oracle gates, and the architecture a run continues "
+            "on if a gate fails. Encoder, actor and limited critic are "
+            "perceiver-recall-v2's, tensor for tensor."
         ),
         build_encoder=lambda: RecallEncoder(card_config=CardEmbeddingConfig()),
         build_actor=_bilinear_pointer_actor,

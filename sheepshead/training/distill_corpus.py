@@ -73,6 +73,7 @@ import numpy as np
 
 from sheepshead.agent.observation import (
     last_trick_observation_for,
+    last_trick_oracle_observation_for,
     observation_for,
     oracle_observation_for,
 )
@@ -531,8 +532,8 @@ def play_corpus_game(task: tuple) -> dict:
                         agent.observe(obs_state, player_id=seat.position)
                         obs = {"kind": "observation", "state": obs_state}
                         if collect_oracle:
-                            obs["oracle_state"] = (
-                                seat.get_last_trick_oracle_state_dict()
+                            obs["oracle_state"] = last_trick_oracle_observation_for(
+                                seat, agent
                             )
                         seat_transitions[seat.position].append(obs)
 

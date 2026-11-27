@@ -19,6 +19,7 @@ import numpy as np
 
 from sheepshead.agent.observation import (
     last_trick_observation_for,
+    last_trick_oracle_observation_for,
     observation_for,
     oracle_observation_for,
 )
@@ -451,7 +452,7 @@ def _finalize_rewards(
                     "unseen_trump_higher_than_hand_label", None
                 ),
             }
-        if ev.get("oracle_state") is not None:
+        if "oracle_state" in ev:
             out["oracle_state"] = ev["oracle_state"]
         episode_events.append(out)
     return episode_events
@@ -466,6 +467,7 @@ def play_population_game(
     reward_mode: str = "shaped",
     collect_oracle: bool = False,
     game_seed: int | None = None,
+    oracle_event_frames: bool = False,
 ) -> tuple:
     """Play a single game with the training agent and population opponents.
 
@@ -478,6 +480,12 @@ def play_population_game(
     decision time, while the Game holds the hidden cards) to every training-agent
     event, for the privileged critic's GAE baseline (critic_mode="oracle").
     When False the event dicts are byte-identical to the historical schema.
+    The post-trick observation events carry the oracle's frame when the
+    training agent's oracle reads them, else None
+    (``last_trick_oracle_observation_for``); ``oracle_event_frames`` stores
+    the frame regardless, for a consumer that fits a recurrent oracle to an
+    agent whose own oracle is not (the pretraining dataset, the shadow
+    critic).
 
     Returns:
         tuple: (game, episode_events, final_scores, training_agent_data, opponents_by_position)
@@ -588,6 +596,10 @@ def play_population_game(
                             if collect_oracle:
                                 obs_transition["oracle_state"] = (
                                     seat.get_last_trick_oracle_state_dict()
+                                    if oracle_event_frames
+                                    else last_trick_oracle_observation_for(
+                                        seat, training_agent
+                                    )
                                 )
                             episode_transitions.append(obs_transition)
                         else:

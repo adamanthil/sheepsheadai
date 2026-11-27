@@ -17,10 +17,13 @@ Two commands:
              checkpoint (hero rotating through the seats against frozen
              copies of itself) and store each hero stream's full-information
              observations with gamma-discounted returns and a stratum label.
-  pretrain   fit the production ``OracleValueNetwork`` (with its two
-             validated aux heads: per-seat team membership, team points with
-             bury) to those returns; early stop on validation value-MSE;
-             per-stratum explained variance on a test split for the record.
+             The post-trick frames are stored whatever the checkpoint's
+             oracle layout, so one dataset fits either.
+  pretrain   fit the oracle of ``--arch`` (default: the architecture of the
+             dataset's checkpoint), with its two validated aux heads
+             (per-seat team membership, team points with bury), to those
+             returns; early stop on validation value-MSE; per-stratum
+             explained variance on a test split for the record.
 
 Usage:
   uv run python -m sheepshead.training.pretrain_oracle generate \\
@@ -129,6 +132,7 @@ def _worker_episodes(task) -> list[dict]:
             training_agent_position=(e % 5) + 1,
             reward_mode="terminal",
             collect_oracle=True,
+            oracle_event_frames=True,
         )
         agent.store_episode_events(events)
         kinds = [ev["kind"] for ev in agent.events]
@@ -206,9 +210,12 @@ def cmd_generate(args) -> int:
     print(f"{len(episodes)} episodes, {n_rows} action rows")
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
+    from sheepshead.agent.ppo import load_agent
+
     torch.save(
         {
             "ckpt": args.ckpt,
+            "arch": load_agent(args.ckpt).arch_name,
             "episodes_requested": args.episodes,
             "seed": args.seed,
             "gamma": args.gamma,
@@ -268,77 +275,97 @@ def print_report(rep: dict) -> None:
             )
 
 
-def cmd_pretrain(args) -> int:
-    """Train the production headed OracleValueNetwork on a frozen-policy
-    dataset and save its state_dict for train_ppo --oracle-init: value MSE
-    plus the two aux losses at the limited critic's coefficients, model
-    selection on validation value-MSE."""
-    from sheepshead.agent.oracle import OracleValueNetwork, team_aux_labels
-    from sheepshead.agent.ppo import device
+def episode_batch(net, eps: list, device) -> tuple:
+    """One batch of dataset episodes through ``net``: (sequences, values
+    (B, T), trunk features (B, T, d), targets (B, T), decision mask
+    (B, T)). A network that reads no event frames gets ``None`` in place
+    of the post-trick observations."""
+    frames = net.uses_event_frames
+    seqs = [
+        [
+            ob if frames or is_action else None
+            for ob, is_action in zip(ep["obs"], ep["is_action"])
+        ]
+        for ep in eps
+    ]
+    vals, trunk = net.forward_sequences_full(seqs, device=device)
+    B, T = vals.shape
+    target = torch.zeros((B, T), device=vals.device)
+    mask = torch.zeros((B, T), dtype=torch.bool, device=vals.device)
+    for b, ep in enumerate(eps):
+        for t, (is_a, g) in enumerate(zip(ep["is_action"], ep["g"])):
+            if is_a:
+                target[b, t] = g
+                mask[b, t] = True
+    return seqs, vals, trunk, target, mask
 
-    torch.manual_seed(args.seed)
-    random.seed(args.seed)
-    np.random.seed(args.seed)
 
-    data = torch.load(args.dataset, weights_only=False)
-    episodes = data["episodes"]
+def dataset_split(episodes: list) -> tuple[list, list, list]:
+    """(train, val, test): a fixed 80 / 10 / 10 split by episode index, so
+    every fit on a dataset is scored on the same test episodes."""
     test = [ep for i, ep in enumerate(episodes) if i % 10 == 0]
     val = [ep for i, ep in enumerate(episodes) if i % 10 == 1]
     train = [ep for i, ep in enumerate(episodes) if i % 10 >= 2]
-    print(
-        f"{len(episodes)} episodes (gamma={data.get('gamma')}): "
-        f"train {len(train)}, val {len(val)}, test {len(test)}"
-    )
+    return train, val, test
 
-    net = OracleValueNetwork(use_aux_heads=True).to(device)
-    opt = torch.optim.Adam(net.param_groups(args.lr))
-    rng = random.Random(args.seed)
 
-    def batch_forward(eps):
-        seqs = [ep["obs"] for ep in eps]
-        vals, trunk = net.forward_sequences_full(seqs, device=device)
-        B, T = vals.shape
-        target = torch.zeros((B, T), device=vals.device)
-        mask = torch.zeros((B, T), dtype=torch.bool, device=vals.device)
-        for b, ep in enumerate(eps):
-            for t, (is_a, g) in enumerate(zip(ep["is_action"], ep["g"])):
-                if is_a:
-                    target[b, t] = g
-                    mask[b, t] = True
-        return seqs, vals, trunk, target, mask
-
+def fit_oracle(
+    net,
+    train: list,
+    val: list,
+    *,
+    seed: int,
+    device,
+    lr: float = 3e-4,
+    batch_size: int = 48,
+    max_epochs: int = 25,
+    patience: int = 3,
+    aux_partner_coeff: float = 0.1,
+    aux_points_coeff: float = 0.2,
+    label: str = "pretrain",
+) -> dict:
+    """Fit ``net`` in place: value MSE plus the two aux losses at the
+    limited critic's coefficients, Adam, gradient clip 0.5, model selection
+    on validation value-MSE (the best epoch's weights are restored).
+    Batches are episodes, so every layout sees the same decision rows in a
+    step. Returns the validation curve and train-step throughput."""
+    opt = torch.optim.Adam(net.param_groups(lr))
+    rng = random.Random(seed)
     best_val, best_state, bad, curve = float("inf"), None, 0, []
-    for epoch in range(args.max_epochs):
+    step_time, step_rows, steps = 0.0, 0, 0
+    for epoch in range(max_epochs):
         t0 = time.time()
         net.train()
-        for batch_idx in batch_indices(list(range(len(train))), args.batch_size, rng):
+        for batch_idx in batch_indices(list(range(len(train))), batch_size, rng):
             eps = [train[i] for i in batch_idx]
-            seqs, vals, trunk, target, mask = batch_forward(eps)
+            t_step = time.perf_counter()
+            seqs, vals, trunk, target, mask = episode_batch(net, eps, device)
             m_loss, p_loss = net.aux_losses(trunk, seqs, mask)
             loss = (
                 masked_mse(vals, target, mask)
-                + args.aux_partner_coeff * m_loss
-                + args.aux_points_coeff * p_loss
+                + aux_partner_coeff * m_loss
+                + aux_points_coeff * p_loss
             )
             opt.zero_grad()
             loss.backward()
             torch.nn.utils.clip_grad_norm_(net.parameters(), 0.5)
             opt.step()
+            step_time += time.perf_counter() - t_step
+            step_rows += int(mask.sum())
+            steps += 1
         net.eval()
         with torch.no_grad():
             se, n = 0.0, 0
-            for batch_idx in batch_indices(
-                list(range(len(val))), args.batch_size, None
-            ):
+            for batch_idx in batch_indices(list(range(len(val))), batch_size, None):
                 eps = [val[i] for i in batch_idx]
-                _, vals, _, target, mask = batch_forward(eps)
+                _, vals, _, target, mask = episode_batch(net, eps, device)
                 if bool(mask.any()):
                     se += float(((vals - target) ** 2)[mask].sum())
                     n += int(mask.sum())
             val_mse = se / max(n, 1)
         curve.append(val_mse)
         print(
-            f"  [pretrain] epoch {epoch + 1}: val MSE {val_mse:.5f} "
+            f"  [{label}] epoch {epoch + 1}: val MSE {val_mse:.5f} "
             f"({time.time() - t0:.0f}s)",
             flush=True,
         )
@@ -347,27 +374,84 @@ def cmd_pretrain(args) -> int:
             best_state = copy.deepcopy(net.state_dict())
         else:
             bad += 1
-            if bad > args.patience:
+            if bad > patience:
                 break
     if best_state is not None:
         net.load_state_dict(best_state)
     net.eval()
+    return {
+        "best_val_mse": best_val,
+        "val_curve": curve,
+        "timing": {
+            "train_steps": steps,
+            "sec_per_step": step_time / max(steps, 1),
+            "decision_rows_per_sec": step_rows / max(step_time, 1e-9),
+        },
+    }
 
-    rows = []
+
+def predict_rows(net, episodes: list, device, batch_size: int = 48) -> np.ndarray:
+    """``net``'s values at every decision row of ``episodes``, in episode
+    then event order."""
+    net.eval()
+    preds: list[float] = []
     with torch.no_grad():
-        for i in range(0, len(test), args.batch_size):
-            chunk = test[i : i + args.batch_size]
-            vals = net.forward_sequences([ep["obs"] for ep in chunk], device=device)
-            for b, ep in enumerate(chunk):
-                for t, is_a in enumerate(ep["is_action"]):
-                    if is_a:
-                        rows.append(
-                            {
-                                "g": ep["g"][t],
-                                "v": float(vals[b, t]),
-                                "strata": ep["strata"][t],
-                            }
-                        )
+        for i in range(0, len(episodes), batch_size):
+            _, vals, _, _, mask = episode_batch(
+                net, episodes[i : i + batch_size], device
+            )
+            preds.extend(vals[mask].tolist())
+    return np.asarray(preds)
+
+
+def cmd_pretrain(args) -> int:
+    """Train the headed oracle of ``--arch`` on a frozen-policy dataset and
+    save its state_dict for train_ppo --oracle-init."""
+    from sheepshead.agent.architectures.registry import get_spec
+    from sheepshead.agent.oracle import team_aux_labels
+    from sheepshead.agent.ppo import device
+
+    torch.manual_seed(args.seed)
+    random.seed(args.seed)
+    np.random.seed(args.seed)
+
+    data = torch.load(args.dataset, weights_only=False)
+    episodes = data["episodes"]
+    train, val, test = dataset_split(episodes)
+    arch = args.arch or data.get("arch") or "perceiver-recall"
+    net = get_spec(arch).build_oracle(use_aux_heads=True).to(device)
+    print(
+        f"{len(episodes)} episodes (gamma={data.get('gamma')}): "
+        f"train {len(train)}, val {len(val)}, test {len(test)}; "
+        f"{type(net).__name__} ({arch})"
+    )
+
+    def batch_forward(eps):
+        return episode_batch(net, eps, device)
+
+    fit = fit_oracle(
+        net,
+        train,
+        val,
+        seed=args.seed,
+        device=device,
+        lr=args.lr,
+        batch_size=args.batch_size,
+        max_epochs=args.max_epochs,
+        patience=args.patience,
+        aux_partner_coeff=args.aux_partner_coeff,
+        aux_points_coeff=args.aux_points_coeff,
+    )
+    best_val, curve = fit["best_val_mse"], fit["val_curve"]
+
+    preds = predict_rows(net, test, device, args.batch_size)
+    rows = [
+        {"g": ep["g"][t], "v": float(v), "strata": ep["strata"][t]}
+        for (ep, t), v in zip(
+            ((ep, t) for ep in test for t, a in enumerate(ep["is_action"]) if a),
+            preds,
+        )
+    ]
     report = stratum_report(rows)
     print("\n[pretrain] per-stratum EV (test):")
     print_report(report)
@@ -403,6 +487,8 @@ def cmd_pretrain(args) -> int:
         json.dumps(
             {
                 "dataset": args.dataset,
+                "arch": arch,
+                "oracle": type(net).__name__,
                 "gamma": data.get("gamma"),
                 "seed": args.seed,
                 "best_val_mse": best_val,
@@ -434,6 +520,12 @@ def main(argv=None) -> int:
     g.add_argument("--out", required=True)
     p = sub.add_parser("pretrain")
     p.add_argument("--dataset", required=True)
+    p.add_argument(
+        "--arch",
+        default=None,
+        help="architecture whose oracle layout to fit (default: the dataset "
+        "checkpoint's; perceiver-recall for datasets that predate the field)",
+    )
     p.add_argument("--lr", type=float, default=3e-4)
     p.add_argument("--batch-size", type=int, default=48)
     p.add_argument("--max-epochs", type=int, default=25)

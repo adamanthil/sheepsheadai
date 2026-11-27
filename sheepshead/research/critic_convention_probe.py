@@ -50,6 +50,7 @@ import torch
 from sheepshead.agent import ppo
 from sheepshead.agent.observation import (
     last_trick_observation_for,
+    last_trick_oracle_observation_for,
     observation_for,
     oracle_observation_for,
 )
@@ -198,7 +199,7 @@ def collect_nodes(
             seed=seed * 1_000_003 + g_idx,
         )
         agent.reset_recurrent_state()
-        oracle_events: dict[int, list[dict]] = {p: [] for p in range(1, 6)}
+        oracle_events: dict[int, list[dict | None]] = {p: [] for p in range(1, 6)}
         while not game.is_done():
             actor = next((p for p in game.players if p.get_valid_action_ids()), None)
             if actor is None:
@@ -252,7 +253,7 @@ def collect_nodes(
                     )
                     if want_oracle:
                         oracle_events[seat.position].append(
-                            seat.get_last_trick_oracle_state_dict()
+                            last_trick_oracle_observation_for(seat, agent)
                         )
             if node_taken and len(nodes) >= n_nodes:
                 break
@@ -300,7 +301,9 @@ def probe_branch(
                         and seat.position == node.leader
                         and v_next_orc is None
                     ):
-                        orc_events.append(seat.get_last_trick_oracle_state_dict())
+                        orc_events.append(
+                            last_trick_oracle_observation_for(seat, agent)
+                        )
 
         ret = _return_from(g, node.leader, node.trick)
         realized.append(ret)

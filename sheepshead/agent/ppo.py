@@ -8,6 +8,7 @@ import torch.optim as optim
 
 from sheepshead.agent.architectures.registry import get_spec
 from sheepshead.agent.observation import LegacyObservation
+from sheepshead.agent.oracle import load_oracle_state
 from sheepshead.game import (
     ACTION_IDS,
     BURY_ACTIONS,
@@ -288,9 +289,7 @@ class PPOAgent:
         self.oracle_points_coeff = 0.2
         self._oracle_lr_ratios = [0.2, 1.0]  # card embeddings, rest
         if critic_mode == "oracle":
-            from sheepshead.agent.oracle import OracleValueNetwork
-
-            self.oracle_critic = OracleValueNetwork(use_aux_heads=oracle_aux_heads).to(
+            self.oracle_critic = spec.build_oracle(use_aux_heads=oracle_aux_heads).to(
                 device
             )
             self.oracle_optimizer = optim.Adam(
@@ -566,6 +565,13 @@ class PPOAgent:
             is_play = name.startswith(self.PLAY_HEAD_PREFIXES)
             prm.requires_grad_(train_all or not is_play)
         self.trainable_heads = mode
+
+    @property
+    def oracle_uses_event_frames(self) -> bool:
+        """Whether this architecture's oracle reads the post-trick
+        observation frames (``OracleValueBase.uses_event_frames``). Read off
+        the spec, so it answers for an agent that built no oracle too."""
+        return self.arch_spec.build_oracle.uses_event_frames
 
     def strip_oracle(self):
         """Drop the oracle critic and its optimizer (reverting to limited
@@ -863,7 +869,7 @@ class PPOAgent:
                 # Oracle mode: full-information observation captured at
                 # decision time, consumed by _fill_oracle_values(). Only added
                 # when collected so limited-mode events stay byte-identical.
-                if ev.get("oracle_state") is not None:
+                if "oracle_state" in ev:
                     record["oracle_state"] = ev["oracle_state"]
                 self.events.append(record)
             else:
@@ -875,7 +881,10 @@ class PPOAgent:
                     "mask": mask,
                     "player_id": ev.get("player_id"),
                 }
-                if ev.get("oracle_state") is not None:
+                # Kept whenever collection provided it, None included: an
+                # oracle that reads no post-trick frames stores None here,
+                # and dropping the key would make the event look uncollected.
+                if "oracle_state" in ev:
                     record["oracle_state"] = ev["oracle_state"]
                 self.events.append(record)
 
@@ -914,37 +923,52 @@ class PPOAgent:
 
         return advantages, returns
 
-    def _fill_oracle_values(self, chunk_size: int = 64):
-        """Batch-compute oracle values for every stored action event.
+    def _oracle_sequence(self, network, start: int, end: int, kinds) -> list:
+        """Events ``start..end``'s oracle observations as ``network`` reads
+        them: every event's for a network that advances on the post-trick
+        frames, the decisions' alone (``None`` elsewhere) for one that does
+        not."""
+        frames = network.uses_event_frames
+        return [
+            self.events[i]["oracle_state"] if frames or kinds[i] == "action" else None
+            for i in range(start, end + 1)
+        ]
 
-        Runs the recurrent oracle critic (no grad) over each episode's full
-        event stream — observation events advance the memory exactly as they
-        do for the limited critic's training forward — and writes
-        ``value_oracle`` into action events. Called once at the top of
+    def _fill_oracle_values(
+        self, chunk_size: int = 64, network=None, value_key: str = "value_oracle"
+    ):
+        """Batch-compute ``network``'s values (default: the oracle critic's)
+        for every stored action event.
+
+        Runs the oracle critic (no grad) over each episode's full event
+        stream and writes ``value_oracle`` into action events. For the
+        recurrent layout the observation events advance the memory exactly
+        as they do for the limited critic's training forward; the history
+        layout reads the decision rows alone. Called once at the top of
         update(); rollout/workers never touch the oracle."""
         kinds = [e["kind"] for e in self.events]
         segments = self._segments_from_events(kinds)
         if not segments:
             return
+        network = network if network is not None else self.oracle_critic
+        frames = network.uses_event_frames
         for i, e in enumerate(self.events):
-            if e.get("oracle_state") is None:
+            if (frames or kinds[i] == "action") and e.get("oracle_state") is None:
                 raise ValueError(
-                    "critic_mode='oracle' requires every event to carry an "
-                    f"oracle_state (missing at event {i}); collect episodes "
-                    "with collect_oracle=True"
+                    "critic_mode='oracle' requires an oracle_state on every "
+                    + ("event" if frames else "action event")
+                    + f" (missing at event {i}); collect episodes with "
+                    "collect_oracle=True"
                 )
         with torch.no_grad():
             for c in range(0, len(segments), chunk_size):
                 chunk = segments[c : c + chunk_size]
-                seqs = [
-                    [self.events[i]["oracle_state"] for i in range(s, e + 1)]
-                    for (s, e) in chunk
-                ]
-                vals = self.oracle_critic.forward_sequences(seqs, device=device)
+                seqs = [self._oracle_sequence(network, s, e, kinds) for (s, e) in chunk]
+                vals = network.forward_sequences(seqs, device=device)
                 for b, (s, e) in enumerate(chunk):
                     for t, i in enumerate(range(s, e + 1)):
                         if kinds[i] == "action":
-                            self.events[i]["value_oracle"] = float(vals[b, t].item())
+                            self.events[i][value_key] = float(vals[b, t].item())
 
     def compute_gae_dual(self):
         """Dual GAE for oracle mode.
@@ -1207,10 +1231,19 @@ class PPOAgent:
             search_target_bt,
         )
 
-    def _build_oracle_minibatch(self, batch, kinds):
+    def _build_oracle_minibatch(
+        self,
+        batch,
+        kinds,
+        network=None,
+        return_key: str = "return_oracle",
+        value_key: str = "value_oracle",
+    ):
         """Oracle-mode companion to _build_minibatch_tensors: per-segment
         oracle observation sequences plus (B, T) targets. Kept separate so
-        the limited-mode tensor path stays byte-identical."""
+        the limited-mode tensor path stays byte-identical. ``network`` and
+        the two keys default to the oracle critic's."""
+        network = network if network is not None else self.oracle_critic
         oracle_seqs = []
         ret_list = []
         old_v_list = []
@@ -1218,11 +1251,13 @@ class PPOAgent:
         for seg_start, seg_end in batch:
             ev_range = range(seg_start, seg_end + 1)
             lengths.append(seg_end - seg_start + 1)
-            oracle_seqs.append([self.events[i]["oracle_state"] for i in ev_range])
+            oracle_seqs.append(
+                self._oracle_sequence(network, seg_start, seg_end, kinds)
+            )
             ret_list.append(
                 torch.tensor(
                     [
-                        self.events[i].get("return_oracle", 0.0)
+                        self.events[i].get(return_key, 0.0)
                         if kinds[i] == "action"
                         else 0.0
                         for i in ev_range
@@ -1234,7 +1269,7 @@ class PPOAgent:
             old_v_list.append(
                 torch.tensor(
                     [
-                        self.events[i].get("value_oracle", 0.0)
+                        self.events[i].get(value_key, 0.0)
                         if kinds[i] == "action"
                         else 0.0
                         for i in ev_range
@@ -1246,6 +1281,43 @@ class PPOAgent:
         returns_oracle_bt = self._pad_to_bt(ret_list, lengths, 0.0)
         old_value_oracle_bt = self._pad_to_bt(old_v_list, lengths, 0.0)
         return oracle_seqs, returns_oracle_bt, old_value_oracle_bt
+
+    def _privileged_value_loss(
+        self,
+        network,
+        batch,
+        kinds,
+        is_action_bt,
+        return_key: str = "return_oracle",
+        value_key: str = "value_oracle",
+    ):
+        """A privileged critic's loss on one minibatch of segments: a
+        with-grad forward, clipped MSE against its own lambda-returns (the
+        limited critic's loss form), plus its aux-head losses."""
+        seqs, returns_bt, old_value_bt = self._build_oracle_minibatch(
+            batch, kinds, network, return_key, value_key
+        )
+        values_bt, trunk_bt = network.forward_sequences_full(seqs, device=device)
+        flat_idx = is_action_bt.view(-1)
+        value = values_bt.reshape(-1)[flat_idx]
+        target = returns_bt.reshape(-1)[flat_idx]
+        old_value = old_value_bt.reshape(-1)[flat_idx]
+        value_clipped = old_value + torch.clamp(
+            value - old_value, -self.value_clip_epsilon, self.value_clip_epsilon
+        )
+        loss = torch.max(
+            F.mse_loss(value, target, reduction="none"),
+            F.mse_loss(value_clipped, target, reduction="none"),
+        ).mean()
+        if network.has_aux_heads:
+            membership_loss, team_points_loss = network.aux_losses(
+                trunk_bt, seqs, is_action_bt
+            )
+            loss = loss + (
+                self.oracle_membership_coeff * membership_loss
+                + self.oracle_points_coeff * team_points_loss
+            )
+        return loss
 
     def _forward_vectorized(self, states_input, masks_bt):
         """Vectorized forward pass for training with recurrent memory.
@@ -1577,7 +1649,7 @@ class PPOAgent:
                 v_ora = np.array([e["value_oracle"] for e in acts])
                 v_lim = np.array([e["value"] for e in acts])
                 var_g = float(np.var(g_emp)) + 1e-8
-                oracle_stats = {
+                oracle_stats: dict[str, Any] | None = {
                     "ev_oracle": float(1.0 - np.var(g_emp - v_ora) / var_g),
                     "ev_limited": float(1.0 - np.var(g_emp - v_lim) / var_g),
                 }
@@ -1821,41 +1893,11 @@ class PPOAgent:
         # the policy trunk.
         oracle_loss = None
         if oracle_active:
-            (
-                oracle_seqs,
-                returns_oracle_bt,
-                old_value_oracle_bt,
-            ) = self._build_oracle_minibatch(batch, kinds)
             t_fwd = time.time()
-            values_oracle_bt, oracle_trunk_bt = (
-                self.oracle_critic.forward_sequences_full(oracle_seqs, device=device)
+            oracle_loss = self._privileged_value_loss(
+                self.oracle_critic, batch, kinds, minibatch.is_action_bt
             )
             acc.forward_time += time.time() - t_fwd
-            flat_idx = minibatch.is_action_bt.view(-1)
-            v_o = values_oracle_bt.reshape(-1)[flat_idx]
-            ret_o = returns_oracle_bt.reshape(-1)[flat_idx]
-            old_o = old_value_oracle_bt.reshape(-1)[flat_idx]
-            v_o_clipped = old_o + torch.clamp(
-                v_o - old_o, -self.value_clip_epsilon, self.value_clip_epsilon
-            )
-            oracle_elements = torch.max(
-                F.mse_loss(v_o, ret_o, reduction="none"),
-                F.mse_loss(v_o_clipped, ret_o, reduction="none"),
-            )
-            oracle_loss = oracle_elements.mean()
-            if self.oracle_critic.has_aux_heads:
-                # Distinct names: reusing ``points_loss`` here would shadow the
-                # limited critic's aux loss before total_loss is assembled,
-                # silently freezing the limited points head.
-                oracle_membership_loss, oracle_points_loss = (
-                    self.oracle_critic.aux_losses(
-                        oracle_trunk_bt, oracle_seqs, minibatch.is_action_bt
-                    )
-                )
-                oracle_loss = oracle_loss + (
-                    self.oracle_membership_coeff * oracle_membership_loss
-                    + self.oracle_points_coeff * oracle_points_loss
-                )
             acc.oracle_loss_sum += oracle_loss.detach().item()
             acc.oracle_loss_count += 1
 
@@ -2030,54 +2072,32 @@ class PPOAgent:
                 batch = [segments[i] for i in batch_idxs]
                 if not batch:
                     continue
-                (
-                    oracle_seqs,
-                    returns_oracle_bt,
-                    old_value_oracle_bt,
-                ) = self._build_oracle_minibatch(batch, kinds)
                 lengths = [t_end - s + 1 for (s, t_end) in batch]
-                t_max = returns_oracle_bt.size(1)
                 is_action_bt = torch.zeros(
-                    (len(batch), t_max),
-                    dtype=torch.bool,
-                    device=returns_oracle_bt.device,
+                    (len(batch), max(lengths)), dtype=torch.bool, device=device
                 )
                 for b, (s, t_end) in enumerate(batch):
                     for t in range(lengths[b]):
                         if kinds[s + t] == "action":
                             is_action_bt[b, t] = True
-                values_oracle_bt, oracle_trunk_bt = (
-                    self.oracle_critic.forward_sequences_full(
-                        oracle_seqs, device=device
+                critics = [
+                    (
+                        self.oracle_critic,
+                        self.oracle_optimizer,
+                        "return_oracle",
+                        "value_oracle",
                     )
-                )
-                flat_idx = is_action_bt.view(-1)
-                v_o = values_oracle_bt.reshape(-1)[flat_idx]
-                ret_o = returns_oracle_bt.reshape(-1)[flat_idx]
-                old_o = old_value_oracle_bt.reshape(-1)[flat_idx]
-                v_o_clipped = old_o + torch.clamp(
-                    v_o - old_o,
-                    -self.value_clip_epsilon,
-                    self.value_clip_epsilon,
-                )
-                oracle_loss = torch.max(
-                    F.mse_loss(v_o, ret_o, reduction="none"),
-                    F.mse_loss(v_o_clipped, ret_o, reduction="none"),
-                ).mean()
-                if self.oracle_critic.has_aux_heads:
-                    membership_loss, points_loss = self.oracle_critic.aux_losses(
-                        oracle_trunk_bt, oracle_seqs, is_action_bt
+                ]
+                for network, optimizer, return_key, value_key in critics:
+                    loss = self._privileged_value_loss(
+                        network, batch, kinds, is_action_bt, return_key, value_key
                     )
-                    oracle_loss = oracle_loss + (
-                        self.oracle_membership_coeff * membership_loss
-                        + self.oracle_points_coeff * points_loss
+                    optimizer.zero_grad()
+                    loss.backward()
+                    torch.nn.utils.clip_grad_norm_(
+                        network.parameters(), self.max_grad_norm
                     )
-                self.oracle_optimizer.zero_grad()
-                oracle_loss.backward()
-                torch.nn.utils.clip_grad_norm_(
-                    self.oracle_critic.parameters(), self.max_grad_norm
-                )
-                self.oracle_optimizer.step()
+                    optimizer.step()
 
     def _collect_update_stats(self, t_update_start, targets, acc) -> dict:
         """Stage (c) of update(): assemble the returned stats dict from the
@@ -2334,11 +2354,9 @@ class PPOAgent:
         # gamma, so worker-side ISMCTS teachers stay calibrated — oracle
         # leaves and search discounting match the main process).
         if self.oracle_critic is not None and "oracle_state_dict" in checkpoint:
-            # strict=False mirrors PPOAgent.load's oracle path: aux heads may
-            # be present on one side only (headed<->headless tolerance).
-            self.oracle_critic.load_state_dict(
-                checkpoint["oracle_state_dict"], strict=False
-            )
+            # Aux heads may be present on one side only; any other mismatch
+            # raises (load_oracle_state).
+            load_oracle_state(self.oracle_critic, checkpoint["oracle_state_dict"])
         if "gamma" in checkpoint:
             self.gamma = float(checkpoint["gamma"])
         self._player_memories = {}
@@ -2391,19 +2409,12 @@ class PPOAgent:
         if self.oracle_critic is not None:
             if "oracle_state_dict" in checkpoint:
                 self.oracle_loaded_from_checkpoint = True
-                missing, unexpected = self.oracle_critic.load_state_dict(
-                    checkpoint["oracle_state_dict"], strict=False
-                )
                 # A headed oracle may warm-start from a pre-head checkpoint
                 # (fresh-init heads) and a headless one may consume a headed
-                # checkpoint (heads dropped); anything else is a real error.
-                bad_missing = [k for k in missing if not k.startswith("team_")]
-                bad_unexpected = [k for k in unexpected if not k.startswith("team_")]
-                if bad_missing or bad_unexpected:
-                    raise RuntimeError(
-                        f"oracle checkpoint mismatch: missing={bad_missing} "
-                        f"unexpected={bad_unexpected}"
-                    )
+                # checkpoint (heads dropped); anything else raises.
+                missing, unexpected = load_oracle_state(
+                    self.oracle_critic, checkpoint["oracle_state_dict"]
+                )
                 if missing:
                     print(
                         "Note: oracle checkpoint has no aux heads; heads start fresh."

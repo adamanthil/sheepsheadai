@@ -23,8 +23,9 @@ nothing and receives ``get_state_dict`` as it stands:
   ``perceiver-recall-v2``; those keep seeing 0, in the oracle's
   full-information observation as well.
 
-``observation_for(player, agent)`` and ``oracle_observation_for(player,
-agent)`` are the one place these meet, so the game loops, the evaluation
+``observation_for(player, agent)``, ``oracle_observation_for(player,
+agent)`` and ``last_trick_oracle_observation_for(player, agent)`` are the
+one place these meet, so the game loops, the evaluation
 instruments that seat several kinds of agent at one table, and the app need
 no knowledge of them. Legacy encoders fail loudly when the picker-memory
 keys are missing, which catches any call site that bypasses the helper; a
@@ -138,6 +139,19 @@ def oracle_observation_for(player, agent) -> dict:
     if legacy is None or not legacy.oracle_hides_pre_play_leader:
         return obs
     return hide_pre_play_leader(obs)
+
+
+def last_trick_oracle_observation_for(player, agent) -> dict | None:
+    """The post-trick frame ``agent``'s oracle critic advances on at
+    ``player``'s seat (``Player.get_last_trick_oracle_state_dict``), or None
+    for an oracle that reads only the decision rows
+    (``PPOAgent.oracle_uses_event_frames``): the history layout finds the
+    completed tricks in every later decision's card-location table. The
+    event is still emitted with the None, so a seat's decisions keep their
+    positions in its stream."""
+    if not getattr(agent, "oracle_uses_event_frames", True):
+        return None
+    return player.get_last_trick_oracle_state_dict()
 
 
 def last_trick_observation_for(player, agent) -> dict:

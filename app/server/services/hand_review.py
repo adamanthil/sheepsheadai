@@ -51,6 +51,7 @@ from server.services.review_bands import Standing, standing
 from sheepshead.agent import ppo
 from sheepshead.agent.observation import (
     last_trick_observation_for,
+    last_trick_oracle_observation_for,
     observation_for,
     oracle_observation_for,
 )
@@ -492,7 +493,7 @@ def review_hand(
         if game.was_trick_just_completed and not game.is_done():
             for watcher, events in oracle_events.items():
                 events.append(
-                    game.players[watcher - 1].get_last_trick_oracle_state_dict()
+                    last_trick_oracle_observation_for(game.players[watcher - 1], agent)
                 )
         reviewer.observe_trick_end(game)
 

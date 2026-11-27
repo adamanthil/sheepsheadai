@@ -22,8 +22,14 @@ Literature this design follows:
     value U(h, s) (Baisero & Amato 2022, arXiv:2105.11674; see also Lyu et
     al. 2023, JAIR 76, on centralized-critic bias/variance trade-offs).
     Hence the oracle input is a strict superset of the actor's observation
-    (`Player.get_oracle_state_dict`) and the encoder is RECURRENT over the
-    same event stream the actor sees — it estimates U(h, s), not V(s).
+    (`Player.get_oracle_state_dict`) and carries the history h — it
+    estimates U(h, s), not V(s). Two layouts do that:
+    `OracleValueNetwork` is RECURRENT over the same event stream the actor
+    sees and has to learn to recall who played what;
+    `HistoryOracleValueNetwork` is feed-forward over one token per card
+    with its location, which states the history outright
+    (Oracle_History_Probe_202610, Sheepshead_2.0_Plan_202611 section 2).
+    An architecture names its layout through `ArchitectureSpec.build_oracle`.
   * The baseline itself: GAE (Schulman et al. 2016, arXiv:1506.02438) with
     the oracle's values in place of the limited critic's.
 
@@ -35,7 +41,7 @@ train exactly as they do without the oracle (bit-comparable baseline arm).
 
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any, ClassVar, Dict, List
 
 import numpy as np
 import torch
@@ -45,6 +51,7 @@ from sheepshead.agent.encoder import (
     PAD_CARD_ID,
     CardEmbeddingConfig,
     CardReasoningEncoder,
+    TransformerCardReasoning,
 )
 from sheepshead.agent.token_layout import (
     BLIND_TYPE_ID,
@@ -57,7 +64,69 @@ from sheepshead.agent.token_layout import (
     ORACLE_TYPE_COUNT,
     TRICK_TYPE_ID,
 )
-from sheepshead.game import CARD_POINTS, DECK_IDS
+from sheepshead.game import CARD_LOCATION_COUNT, CARD_POINTS, DECK_IDS, LOC_NONE
+
+ORACLE_HEADER_FIELDS = (
+    "partner_mode",
+    "is_leaster",
+    "play_started",
+    "current_trick",
+    "alone_called",
+    "called_under",
+    "picker_rel",
+    "partner_rel",
+    "leader_rel",
+    "picker_position",
+)
+_ORACLE_HEADER_NORM = (1.0, 1.0, 1.0, 6.0, 1.0, 1.0, 5.0, 5.0, 5.0, 5.0)
+# Card embedding width + the privileged scalars: 5 points_taken_rel (/120)
+# and secret_partner_rel (/5), next to the called and under card embeddings.
+ORACLE_CONTEXT_SCALARS = len(ORACLE_HEADER_FIELDS) + 5 + 1
+
+
+def oracle_context_inputs(
+    batch: List[Dict[str, Any]],
+    card: nn.Embedding,
+    device: torch.device | None,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """The oracle context token's MLP input, (B, ORACLE_CONTEXT_SCALARS +
+    2 * d_card), and the secret partner's relative seat, (B,) long: the
+    header scalars, points taken per relative seat, the secret partner's
+    seat, and the called and under card embeddings. Both oracle layouts
+    read the same context."""
+
+    def to_device(x: torch.Tensor) -> torch.Tensor:
+        return x.to(device) if device is not None else x
+
+    B = len(batch)
+    header_cols = [
+        CardReasoningEncoder._stack_scalar(batch, k) for k in ORACLE_HEADER_FIELDS
+    ]
+    header_scalar = to_device(torch.cat(header_cols, dim=1))
+    norm = torch.tensor(
+        _ORACLE_HEADER_NORM, dtype=header_scalar.dtype, device=header_scalar.device
+    )
+    header_scalar = header_scalar / norm
+
+    points_rel = to_device(
+        CardReasoningEncoder._stack_uint8(batch, "points_taken_rel", 5).float() / 120.0
+    )
+    secret_rel_raw = to_device(
+        torch.as_tensor([int(s["secret_partner_rel"]) for s in batch], dtype=torch.long)
+    )
+    secret_scalar = secret_rel_raw.float().view(B, 1) / 5.0
+
+    called_ids = to_device(
+        torch.as_tensor([int(s["called_card_id"]) for s in batch], dtype=torch.long)
+    )
+    under_ids = to_device(
+        torch.as_tensor([int(s["under_card_id"]) for s in batch], dtype=torch.long)
+    )
+    context_in = torch.cat(
+        [header_scalar, points_rel, secret_scalar, card(called_ids), card(under_ids)],
+        dim=1,
+    )
+    return context_in, secret_rel_raw
 
 
 class OracleCriticEncoder(CardReasoningEncoder):
@@ -118,7 +187,7 @@ class OracleCriticEncoder(CardReasoningEncoder):
         # Context gains: 5 points_taken_rel (/120), secret_partner_rel (/5),
         # and the under-card embedding alongside the called-card embedding.
         self.context_mlp = nn.Sequential(
-            nn.Linear(10 + 5 + 1 + 2 * d_card, d_token),
+            nn.Linear(ORACLE_CONTEXT_SCALARS + 2 * d_card, d_token),
             nn.SiLU(),
         )
         # +1 token type for opponent-hand cards.
@@ -187,55 +256,8 @@ class OracleCriticEncoder(CardReasoningEncoder):
             memory_in = to_device(memory_in)
 
         # 1. Context token: base header + privileged scalars + card embs.
-        header_fields = [
-            "partner_mode",
-            "is_leaster",
-            "play_started",
-            "current_trick",
-            "alone_called",
-            "called_under",
-            "picker_rel",
-            "partner_rel",
-            "leader_rel",
-            "picker_position",
-        ]
-        header_cols = [self._stack_scalar(batch, k) for k in header_fields]
-        header_scalar = to_device(torch.cat(header_cols, dim=1))
-        norm = torch.tensor(
-            [1.0, 1.0, 1.0, 6.0, 1.0, 1.0, 5.0, 5.0, 5.0, 5.0],
-            dtype=header_scalar.dtype,
-            device=header_scalar.device,
-        )
-        header_scalar = header_scalar / norm
-
-        points_rel = to_device(
-            self._stack_uint8(batch, "points_taken_rel", 5).float() / 120.0
-        )
-        secret_rel_raw = to_device(
-            torch.as_tensor(
-                [int(s["secret_partner_rel"]) for s in batch], dtype=torch.long
-            )
-        )
-        secret_scalar = secret_rel_raw.float().view(B, 1) / 5.0
-
-        called_ids = to_device(
-            torch.as_tensor([int(s["called_card_id"]) for s in batch], dtype=torch.long)
-        )
-        under_ids = to_device(
-            torch.as_tensor([int(s["under_card_id"]) for s in batch], dtype=torch.long)
-        )
-        context_tok = self.context_mlp(
-            torch.cat(
-                [
-                    header_scalar,
-                    points_rel,
-                    secret_scalar,
-                    self.card(called_ids),
-                    self.card(under_ids),
-                ],
-                dim=1,
-            )
-        )
+        context_in, secret_rel_raw = oracle_context_inputs(batch, self.card, device)
+        context_tok = self.context_mlp(context_in)
 
         # 2. Memory token.
         memory_tok = self.memory_in_proj(memory_in)
@@ -324,6 +346,113 @@ class OracleCriticEncoder(CardReasoningEncoder):
         }
 
 
+class HistoryOracleEncoder(nn.Module):
+    """Feed-forward full-information encoder: the context token plus one
+    token per deck card, 33 in all (Sheepshead_2.0_Plan_202611 section 2).
+
+    Each card token is ``MLP(card, location, seat, role, trick, order,
+    under)`` read off ``card_locations`` (``Player.get_card_locations``):
+    where the card is, who holds or played it, that seat's picker and
+    secret-partner bits, and for a played card its trick and its position
+    from the leader. Every card appears exactly once, so the hidden state
+    and the whole public history are in the tokens and nothing has to be
+    recalled: there is no memory token and no recurrence. The context token
+    is the recurrent oracle's (``oracle_context_inputs``), and so is the
+    transformer.
+    """
+
+    N_CARDS = len(DECK_IDS)
+    TOKEN_COUNT = 1 + N_CARDS
+
+    def __init__(
+        self,
+        d_card: int = 16,
+        d_token: int = 64,
+        card_config: CardEmbeddingConfig | None = None,
+        n_reasoning_heads: int = 4,
+        n_reasoning_layers: int = 4,
+    ):
+        super().__init__()
+        if card_config is not None:
+            d_card = card_config.d_card
+        self.d_card_dim = int(d_card)
+        self.d_token_dim = int(d_token)
+
+        self.card = nn.Embedding(34, d_card, padding_idx=PAD_CARD_ID)
+        if card_config and card_config.use_informed_init:
+            with torch.no_grad():
+                self.card.weight.data.copy_(
+                    CardReasoningEncoder._build_informed_card_init(
+                        d_card=d_card, max_points=card_config.max_points
+                    )
+                )
+        self.seat = nn.Embedding(6, 4)  # 0 = no seat (blind), 1-5 relative
+        self.role = nn.Embedding(4, 4)  # 0=none, 1=picker, 2=partner, 3=both
+        self.loc_emb = nn.Embedding(CARD_LOCATION_COUNT, 8)
+        self.trick_emb = nn.Embedding(7, 4)  # 0 = not played, 1-6 = trick
+        self.order_emb = nn.Embedding(6, 4)  # 0 = not played, 1-5 = led..last
+        self.under_emb = nn.Embedding(2, 4)
+        self.context_mlp = nn.Sequential(
+            nn.Linear(ORACLE_CONTEXT_SCALARS + 2 * d_card, d_token),
+            nn.SiLU(),
+        )
+        self.token_mlp_card = nn.Sequential(
+            nn.Linear(d_card + 8 + 4 + 4 + 4 + 4 + 4, d_token),
+            nn.SiLU(),
+        )
+        self.card_reasoner = TransformerCardReasoning(
+            d_token=d_token, n_heads=n_reasoning_heads, n_layers=n_reasoning_layers
+        )
+
+    def encode_rows(
+        self, rows: List[Dict[str, Any]], device: torch.device | None = None
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """(tokens (R, 33, d_token), mask (R, 33)) after reasoning, one row
+        per oracle observation."""
+        table = torch.as_tensor(
+            np.stack([row["card_locations"] for row in rows]), dtype=torch.long
+        )
+        if device is not None:
+            table = table.to(device)
+        dev = table.device
+        R = table.size(0)
+        loc, seat, trick, order, under = table.unbind(-1)
+
+        context_in, secret_rel = oracle_context_inputs(rows, self.card, device)
+        picker_rel = torch.as_tensor(
+            [int(row["picker_rel"]) for row in rows], dtype=torch.long, device=dev
+        )
+        seated = seat.ne(0)
+        role = (seated & seat.eq(picker_rel.view(R, 1))).long() + (
+            seated & seat.eq(secret_rel.view(R, 1))
+        ).long() * 2
+        card_ids = (
+            torch.arange(1, self.N_CARDS + 1, device=dev)
+            .view(1, self.N_CARDS)
+            .expand(R, -1)
+        )
+        card_tok = self.token_mlp_card(
+            torch.cat(
+                [
+                    self.card(card_ids),
+                    self.loc_emb(loc),
+                    self.seat(seat),
+                    self.role(role),
+                    self.trick_emb(trick),
+                    self.order_emb(order),
+                    self.under_emb(under),
+                ],
+                dim=-1,
+            )
+        )
+        tokens = torch.cat([self.context_mlp(context_in).unsqueeze(1), card_tok], dim=1)
+        mask = torch.cat(
+            [torch.ones((R, 1), dtype=torch.bool, device=dev), loc.ne(LOC_NONE)],
+            dim=1,
+        )
+        return self.card_reasoner(tokens, mask), mask
+
+
 # Card id -> point value (id 0 = pad -> 0), for bury points in aux labels.
 _ID_POINTS = np.zeros(max(DECK_IDS.values()) + 1)
 for _card, _cid in DECK_IDS.items():
@@ -331,7 +460,7 @@ for _card, _cid in DECK_IDS.items():
 
 
 def team_aux_labels(
-    sequences: List[List[Dict[str, Any]]],
+    sequences: OracleSequences,
     B: int,
     T: int,
     device: torch.device,
@@ -344,13 +473,16 @@ def team_aux_labels(
     points-so-far in /120 units, the picker team including the bury as it
     stands at the timestamp. team_mask is False on leaster and pre-pick
     rows, where no team partition exists (leaster "teams" are singletons
-    whose points equal the explicit points_taken_rel input).
+    whose points equal the explicit points_taken_rel input), and on empty
+    (``None``) rows.
     """
     member = torch.zeros((B, T, 5), device=device)
     team = torch.zeros((B, T, 2), device=device)
     team_mask = torch.zeros((B, T), dtype=torch.bool, device=device)
     for b, seq in enumerate(sequences):
         for t, ob in enumerate(seq):
+            if ob is None:  # an observation event of a frameless oracle
+                continue
             sp = int(ob["secret_partner_rel"])
             pk = int(ob["picker_rel"])
             if pk > 0 and not bool(ob["is_leaster"]):
@@ -368,32 +500,72 @@ def team_aux_labels(
     return member, team, team_mask
 
 
-class OracleValueNetwork(nn.Module):
-    """Recurrent U(h, s) value network over full-information observations.
+AUX_HEAD_PREFIXES = ("team_membership.", "team_points.")
+# B event streams of oracle observations; an entry is an observation dict,
+# or None where a frameless layout was given nothing to read.
+OracleSequences = List[List[Any]]
 
-    Own encoder, own trunk, no parameter sharing with the policy stack.
-    Trained only at update time on lambda-returns; used only to supply
-    the GAE baseline (see module docstring).
 
-    Reads the encoder's post-reasoning token set through its own
-    cross-attention readout (M learned queries over all 51 tokens — the
-    32 opponent-hand tokens reach the value trunk unsqueezed), mirroring
-    PerceiverCriticNetwork in ppo.py.
+def load_oracle_state(network: nn.Module, state_dict: Dict[str, Any]) -> tuple:
+    """Load an oracle ``state_dict`` into ``network``; returns (missing,
+    unexpected) key lists, both confined to the aux heads.
+
+    A headed network may warm-start from a headless checkpoint (its heads
+    stay at their fresh init) and a headless one may read a headed
+    checkpoint (the heads are dropped). Any other difference means the
+    checkpoint holds another layout — a recurrent oracle's weights for a
+    history network, say — and a non-strict load would leave most of the
+    network at random init without a word, so it raises before anything is
+    copied."""
+    own = set(network.state_dict())
+    given = set(state_dict)
+    missing = sorted(own - given)
+    unexpected = sorted(given - own)
+    bad_missing = [k for k in missing if not k.startswith(AUX_HEAD_PREFIXES)]
+    bad_unexpected = [k for k in unexpected if not k.startswith(AUX_HEAD_PREFIXES)]
+    if bad_missing or bad_unexpected:
+        raise RuntimeError(
+            f"oracle checkpoint does not fit {type(network).__name__}: "
+            f"missing={bad_missing[:8]} unexpected={bad_unexpected[:8]} "
+            f"({len(bad_missing)} missing, {len(bad_unexpected)} unexpected "
+            "outside the aux heads)"
+        )
+    network.load_state_dict(state_dict, strict=False)
+    return missing, unexpected
+
+
+class OracleValueBase(nn.Module):
+    """The value network over an oracle encoder's post-reasoning tokens:
+    cross-attention readout (M learned queries over every token, mirroring
+    PerceiverCriticNetwork), value trunk, value head and the two optional
+    deterministic aux heads. Own encoder, own trunk, no parameter sharing
+    with the policy stack. Trained only at update time on lambda-returns;
+    used only to supply the GAE baseline (see module docstring).
+
+    Subclasses supply the encoder and ``forward_sequences_full``.
+    ``uses_event_frames`` says whether the network reads the post-trick
+    observation frames between a seat's decisions (the recurrent layout
+    advances its memory on them) or only the decision rows; collection
+    stores ``None`` for frames nothing reads.
     """
+
+    uses_event_frames: ClassVar[bool]
+    # Each layout's encoder has its own surface; subclasses narrow this.
+    encoder: Any
 
     def __init__(
         self,
+        encoder: nn.Module,
+        d_token: int,
         d_model: int = 256,
         n_readout_queries: int = 4,
         n_readout_heads: int = 4,
         use_aux_heads: bool = False,
     ):
         super().__init__()
-        self.encoder = OracleCriticEncoder(
-            card_config=CardEmbeddingConfig(), d_model=d_model
-        )
-        d_token = self.encoder.d_token_dim
+        self.encoder = encoder
         self._d_token = d_token
+        self._d_model = int(d_model)
         self.readout_n_queries = int(n_readout_queries)
         self.readout_query = nn.Parameter(torch.randn(self.readout_n_queries, d_token))
         self.readout_mha = nn.MultiheadAttention(
@@ -452,33 +624,26 @@ class OracleValueNetwork(nn.Module):
 
     def forward_sequences(
         self,
-        sequences: List[List[Dict[str, Any]]],
+        sequences: OracleSequences,
         device: torch.device | None = None,
     ) -> torch.Tensor:
-        """Encode B sequences of oracle observations (fresh zero memory per
-        sequence, the same protocol as the limited critic's training
-        forward) and return values of shape (B, T)."""
+        """Values of shape (B, T) for B sequences of oracle observations,
+        each one seat's event stream of one deal."""
         return self.forward_sequences_full(sequences, device=device)[0]
 
     def forward_sequences_full(
         self,
-        sequences: List[List[Dict[str, Any]]],
+        sequences: OracleSequences,
         device: torch.device | None = None,
     ) -> tuple:
         """forward_sequences plus the trunk-output features (B, T, d_model)
         the auxiliary heads read."""
-        out = self.encoder.encode_sequences(sequences, memory_in=None, device=device)
-        at = out["all_tokens"]  # (B, T, 51, d_token)
-        am = out["all_mask"]  # (B, T, 51)
-        B, T, N, d = at.shape
-        r = self._readout(at.reshape(B * T, N, d), am.reshape(B * T, N))
-        trunk = self.value_trunk(r)
-        return self.value_head(trunk).view(B, T), trunk.view(B, T, -1)
+        raise NotImplementedError
 
     def aux_losses(
         self,
         trunk_bt: torch.Tensor,
-        sequences: List[List[Dict[str, Any]]],
+        sequences: OracleSequences,
         row_mask_bt: torch.Tensor,
     ) -> tuple:
         """(membership BCE, team-points smooth-L1) on ``row_mask_bt`` rows
@@ -512,3 +677,110 @@ class OracleValueNetwork(nn.Module):
             {"params": card_params, "lr": base_lr * card_lr_scale},
             {"params": rest, "lr": base_lr},
         ]
+
+
+class OracleValueNetwork(OracleValueBase):
+    """Recurrent U(h, s): the 51-token ``OracleCriticEncoder`` over each
+    seat's event stream, fresh zero memory per sequence (the same protocol
+    as the limited critic's training forward). The 32 opponent-hand tokens
+    reach the value trunk unsqueezed through the readout."""
+
+    uses_event_frames = True
+    encoder: OracleCriticEncoder
+
+    def __init__(
+        self,
+        d_model: int = 256,
+        n_readout_queries: int = 4,
+        n_readout_heads: int = 4,
+        use_aux_heads: bool = False,
+    ):
+        encoder = OracleCriticEncoder(
+            card_config=CardEmbeddingConfig(), d_model=d_model
+        )
+        super().__init__(
+            encoder,
+            encoder.d_token_dim,
+            d_model=d_model,
+            n_readout_queries=n_readout_queries,
+            n_readout_heads=n_readout_heads,
+            use_aux_heads=use_aux_heads,
+        )
+
+    def forward_sequences_full(
+        self,
+        sequences: OracleSequences,
+        device: torch.device | None = None,
+    ) -> tuple:
+        out = self.encoder.encode_sequences(sequences, memory_in=None, device=device)
+        at = out["all_tokens"]  # (B, T, 51, d_token)
+        am = out["all_mask"]  # (B, T, 51)
+        B, T, N, d = at.shape
+        r = self._readout(at.reshape(B * T, N, d), am.reshape(B * T, N))
+        trunk = self.value_trunk(r)
+        return self.value_head(trunk).view(B, T), trunk.view(B, T, -1)
+
+
+class HistoryOracleValueNetwork(OracleValueBase):
+    """Feed-forward U(h, s): ``HistoryOracleEncoder`` on each decision row
+    alone. The card-location tokens carry the public history, so the value
+    of a row does not depend on the rows before it and the post-trick
+    frames are not read (``None`` entries are skipped; their outputs are
+    zero)."""
+
+    uses_event_frames = False
+    encoder: HistoryOracleEncoder
+
+    def __init__(
+        self,
+        d_model: int = 256,
+        n_readout_queries: int = 4,
+        n_readout_heads: int = 4,
+        use_aux_heads: bool = False,
+    ):
+        encoder = HistoryOracleEncoder(card_config=CardEmbeddingConfig())
+        super().__init__(
+            encoder,
+            encoder.d_token_dim,
+            d_model=d_model,
+            n_readout_queries=n_readout_queries,
+            n_readout_heads=n_readout_heads,
+            use_aux_heads=use_aux_heads,
+        )
+
+    def forward_sequences_full(
+        self,
+        sequences: OracleSequences,
+        device: torch.device | None = None,
+    ) -> tuple:
+        rows, seq_idx, step_idx = [], [], []
+        for b, seq in enumerate(sequences):
+            for t, ob in enumerate(seq):
+                if ob is not None:
+                    rows.append(ob)
+                    seq_idx.append(b)
+                    step_idx.append(t)
+        B = len(sequences)
+        T = max((len(seq) for seq in sequences), default=0)
+        param = self.value_head.weight
+        values = param.new_zeros((B, T))
+        trunk = param.new_zeros((B, T, self._d_model))
+        if not rows:
+            return values, trunk
+        tokens, mask = self.encoder.encode_rows(rows, device=device)
+        row_trunk = self.value_trunk(self._readout(tokens, mask))
+        where = (
+            torch.as_tensor(seq_idx, device=row_trunk.device),
+            torch.as_tensor(step_idx, device=row_trunk.device),
+        )
+        values = values.to(row_trunk.device).index_put(
+            where, self.value_head(row_trunk).view(-1)
+        )
+        trunk = trunk.to(row_trunk.device).index_put(where, row_trunk)
+        return values, trunk
+
+
+# What ``ArchitectureSpec.build_oracle`` holds: an oracle network class,
+# called with ``use_aux_heads`` and read for ``uses_event_frames`` without
+# building it.
+OracleClass = type[OracleValueNetwork] | type[HistoryOracleValueNetwork]

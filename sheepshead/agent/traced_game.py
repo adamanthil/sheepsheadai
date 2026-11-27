@@ -19,6 +19,7 @@ import torch
 
 from sheepshead.agent.observation import (
     last_trick_observation_for,
+    last_trick_oracle_observation_for,
     observation_for,
     oracle_observation_for,
 )
@@ -319,7 +320,7 @@ class TracedGame:
     # Oracle-critic event streams per seat (chronological), collected the
     # same way the trainer does with collect_oracle=True, and each
     # decision's (seat, position) in them. Empty without an oracle critic.
-    oracle_events: Dict[int, List[Dict[str, Any]]] = field(default_factory=dict)
+    oracle_events: Dict[int, List[Dict[str, Any] | None]] = field(default_factory=dict)
     oracle_decision_pos: List[tuple[int, int]] = field(default_factory=list)
 
     @property
@@ -438,7 +439,7 @@ def play_traced_game(
                 # Trainer protocol: no observation event after the final trick.
                 if has_oracle and not game.is_done():
                     traced.oracle_events.setdefault(seat.position, []).append(
-                        seat.get_last_trick_oracle_state_dict()
+                        last_trick_oracle_observation_for(seat, agent)
                     )
             tricks_observed += 1
 
