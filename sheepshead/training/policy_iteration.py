@@ -1248,7 +1248,9 @@ def stage_cert(args) -> dict:
         raise SystemExit("no candidate checkpoint (distill_best.json names none)")
     probe_keys = (
         "called_suit_lead_rate",
+        "t0_called_suit_lead_rate",
         "t0_trump_lead_rate",
+        "t0_trump_lead_rate_jd",
         "partner_trump_lead_rate",
         "pick_rate",
         "leaster_rate",

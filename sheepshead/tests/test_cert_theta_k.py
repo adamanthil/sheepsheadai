@@ -14,7 +14,9 @@ def _fake_probe(spreads):
     def probe(agent, n_games, seed):
         return {
             "called_suit_lead_rate": 95.0,
+            "t0_called_suit_lead_rate": 99.0,
             "t0_trump_lead_rate": 1.0,
+            "t0_trump_lead_rate_jd": 2.0,
             "partner_trump_lead_rate": 99.0,
             "pick_rate": 30.0,
             "leaster_rate": 8.0,

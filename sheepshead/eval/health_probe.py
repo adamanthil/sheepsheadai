@@ -53,10 +53,12 @@ def greedy_health_probe(agent, n_games: int = 200, seed: int = 0) -> Dict:
     leasters = 0
     t0_def_leads = 0  # trick-0 defender leads holding both trump and fail
     t0_def_trump = 0  # ...that led trump (greedy)
+    t0_def_leads_jd = t0_def_trump_jd = 0  # the same, JD-partner games only
     ptn_leads = 0  # secret-partner leads, tricks 0-2, both classes legal
     ptn_trump = 0  # ...that led trump (the partner convention)
     cs_leads = 0  # defender leads, called-ace mode, called suit not yet led
     cs_adherent = 0  # ...that led a called-suit fail (convention C2)
+    cs_t0_leads = cs_t0_adherent = 0  # the same at trick 0 only
     play_spreads = []  # legal-play logit spread (max-min) at multi-legal nodes
     # Early-trick defender leads (t0-t2): the search-teacher target nodes
     # (Search_Teacher_Design §12.7 relaunch monitoring spec). Composition of
@@ -176,6 +178,7 @@ def greedy_health_probe(agent, n_games: int = 200, seed: int = 0) -> Dict:
                         )
                         jd_is_lead = game.cards_played == 0
                         jd_trick = min(int(game.current_trick), 5)
+                        cs_trick = int(game.current_trick)
                         state = observation_for(player, agent)
                         is_play = game.play_started and all(
                             ACTIONS[x - 1].startswith("PLAY ") for x in valid
@@ -303,9 +306,12 @@ def greedy_health_probe(agent, n_games: int = 200, seed: int = 0) -> Dict:
                                     jd_t0_lead += 1
                                     jd_t0_lead_jd += int(played_jd)
                         if is_t0_def_lead:
+                            led_trump = name.startswith("PLAY ") and name[5:] in TRUMP
                             t0_def_leads += 1
-                            if name.startswith("PLAY ") and name[5:] in TRUMP:
-                                t0_def_trump += 1
+                            t0_def_trump += int(led_trump)
+                            if game.partner_mode_flag == PARTNER_BY_JD:
+                                t0_def_leads_jd += 1
+                                t0_def_trump_jd += int(led_trump)
                         if is_partner_lead:
                             ptn_leads += 1
                             if name.startswith("PLAY ") and name[5:] in TRUMP:
@@ -313,13 +319,16 @@ def greedy_health_probe(agent, n_games: int = 200, seed: int = 0) -> Dict:
                         if is_called_suit_lead:
                             cs_leads += 1
                             card = name[5:] if name.startswith("PLAY ") else ""
-                            if (
+                            adherent = bool(
                                 card
                                 and called
                                 and card not in TRUMP
                                 and card[-1] == called[-1]
-                            ):
-                                cs_adherent += 1
+                            )
+                            cs_adherent += int(adherent)
+                            if cs_trick == 0:
+                                cs_t0_leads += 1
+                                cs_t0_adherent += int(adherent)
                         player.act(a)
                         valid = player.get_valid_action_ids()
                         if game.was_trick_just_completed:
@@ -348,6 +357,14 @@ def greedy_health_probe(agent, n_games: int = 200, seed: int = 0) -> Dict:
         # led (called-ace mode). Convention says 100% at eligible nodes.
         "called_suit_lead_rate": 100.0 * cs_adherent / max(cs_leads, 1),
         "called_leads": cs_leads,
+        # The two reads at the first trick alone, where they are cleanest:
+        # a later called-suit non-lead can be correct (a defender out of
+        # trump), and the JD-mode trump lead is the read a policy-sampled
+        # corpus is watched on (Acting_Mode_Twin_202611).
+        "t0_called_suit_lead_rate": 100.0 * cs_t0_adherent / max(cs_t0_leads, 1),
+        "t0_called_leads": cs_t0_leads,
+        "t0_trump_lead_rate_jd": 100.0 * t0_def_trump_jd / max(t0_def_leads_jd, 1),
+        "t0_def_leads_jd": t0_def_leads_jd,
         # Median legal-play logit spread (max-min). A healthy play head is well
         # separated (baseline ~6.5); a collapsed/uniform head reads ~0. This is
         # the cheap canary for the terminal-only play-head collapse.
