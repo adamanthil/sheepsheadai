@@ -53,6 +53,7 @@ import argparse
 import copy
 import csv
 import glob
+import json
 import os
 import random
 import time
@@ -63,7 +64,7 @@ from multiprocessing import get_context
 import numpy as np
 import torch
 
-from sheepshead.agent.architectures.registry import available_architectures
+from sheepshead.agent.architectures.registry import available_architectures, get_spec
 from sheepshead.agent.ppo import DETERMINISTIC_AUX_SCALE, PPOAgent, load_agent
 from sheepshead.eval.health_probe import greedy_health_probe
 from sheepshead.game import ACTIONS
@@ -92,6 +93,13 @@ from sheepshead.training.league_streams import (
     sequential_stream,
 )
 from sheepshead.training.league_worker import league_worker_init, publish_weights
+from sheepshead.training.oracle_gate import (
+    ONLINE_EV_MARGIN,
+    ONLINE_SIGMA_MARGIN,
+    SHADOW_CSV_HEADER,
+    online_verdict,
+    shadow_csv_row,
+)
 
 PHASES = ("bootstrap", "league", "bidding", "pick_seat")
 
@@ -134,6 +142,16 @@ PROGRESS_CSV_HEADER = [
     "aux_loss_win",
     "aux_loss_return",
 ]
+
+# Exit code of a league invocation whose online oracle gate failed: the
+# checkpoint at the gate (shadow critic included) and shadow_gate.json are
+# written, and the orchestrator halts for review.
+SHADOW_GATE_FAILED_RC = 3
+
+
+class ShadowGateFailed(Exception):
+    """The online oracle gate failed at its end episode."""
+
 
 GREEDY_CSV_HEADER = [
     "episode",
@@ -420,6 +438,7 @@ class _PhaseState:
     pool: object | None
     progress_csv: str
     greedy_csv: str
+    shadow_csv: str
     picker_scores: deque
     pick_window: deque
     leaster_window: deque
@@ -681,6 +700,53 @@ def _ppo_update(state: _PhaseState, episode: int) -> None:
         publish_weights(state.context)
     if stats:
         _emit_progress(state, episode, stats)
+        shadow = (stats.get("oracle") or {}).get("shadow")
+        if shadow:
+            write_header = not os.path.exists(state.shadow_csv)
+            with open(state.shadow_csv, "a", newline="") as f:
+                writer = csv.writer(f)
+                if write_header:
+                    writer.writerow(SHADOW_CSV_HEADER)
+                writer.writerow(shadow_csv_row(episode, shadow))
+
+
+def _close_shadow_gate(state: _PhaseState, episode: int) -> None:
+    """The shadow critic's end episode: read the online oracle gate off
+    shadow_gate.csv, record it next to the checkpoints, and drop the shadow
+    so the rest of the run pays for one oracle. On a fail the checkpoint at
+    this episode is written first, shadow included (a run that continues
+    on the control oracle starts from it: oracle_gate adopt-control), and
+    the phase stops."""
+    args = state.context.args
+    agent = state.context.training_agent
+    result = online_verdict(
+        state.shadow_csv,
+        until=episode,
+        window=args.shadow_window,
+        ev_margin=args.shadow_ev_margin,
+        sigma_margin=args.shadow_sigma_margin,
+    )
+    result["episode"] = episode
+    with open(os.path.join(state.checkpoint_dir, "shadow_gate.json"), "w") as f:
+        json.dump(result, f, indent=2)
+    heads = "  ".join(
+        f"{head} adv SD {cell['adv_sd_oracle']:.4f} vs {cell['adv_sd_shadow']:.4f}"
+        for head, cell in result["heads"].items()
+    )
+    print(
+        f"🔮 Online oracle gate at ep {episode:,} ({result['rows']:,} rows, last "
+        f"{args.shadow_window:,} eps): EV {result['ev_oracle']:.4f} vs shadow "
+        f"{result['ev_shadow']:.4f}  {heads} -> "
+        + ("PASS" if result["passed"] else "FAIL: " + "; ".join(result["failures"])),
+        flush=True,
+    )
+    if not result["passed"]:
+        agent.save(checkpoint_path(state.checkpoint_dir, episode))
+        state.context.league.save()
+    agent.drop_shadow_critic()
+    state.context.oracle_event_frames = False
+    if not result["passed"]:
+        raise ShadowGateFailed("; ".join(result["failures"]))
 
 
 def _run_interval_probes(state: _PhaseState, episode: int) -> None:
@@ -784,6 +850,11 @@ def run_phase(
         seat_rotation=spec.seat_rotation,
     )
     progress_csv, greedy_csv = _setup_telemetry_csvs(checkpoint_dir, start_episode)
+    shadow_csv = os.path.join(checkpoint_dir, "shadow_gate.csv")
+    shadow_until = int(getattr(args, "shadow_until", 0) or 0)
+    if training_agent.shadow_critic is not None:
+        truncate_csv_rows_past_episode(shadow_csv, start_episode)
+        context.oracle_event_frames = training_agent.shadow_critic.uses_event_frames
     entropy_controller, entropy_controller_path = _setup_entropy_controller(
         args, checkpoint_dir, context
     )
@@ -805,6 +876,7 @@ def run_phase(
         pool=pool,
         progress_csv=progress_csv,
         greedy_csv=greedy_csv,
+        shadow_csv=shadow_csv,
         picker_scores=deque(maxlen=3000),
         pick_window=deque(maxlen=3000),
         leaster_window=deque(maxlen=3000),
@@ -836,6 +908,8 @@ def run_phase(
             if context.tx_counter.count >= args.update_interval:
                 _ppo_update(state, episode)
             _run_interval_probes(state, episode)
+            if training_agent.shadow_critic is not None and episode >= shadow_until:
+                _close_shadow_gate(state, episode)
     finally:
         if pool is not None:
             pool.close()
@@ -884,6 +958,48 @@ def warn_if_oracle_overwrite(agent: PPOAgent, oracle_init: str, resume: str) -> 
         )
 
 
+def attach_shadow(agent: PPOAgent, args, start_episode: int) -> None:
+    """Attach the online oracle gate's shadow critic (``--shadow-arch``'s
+    oracle layout) when this invocation starts before ``--shadow-until``.
+    Its weights come from the resumed checkpoint when that carries a shadow
+    (a restart inside the gate window), else from ``--shadow-init``. Built
+    under a forked RNG so the run's own random stream is the one a run
+    without a shadow would have."""
+    shadow_arch = getattr(args, "shadow_arch", None)
+    shadow_until = int(getattr(args, "shadow_until", 0) or 0)
+    if not shadow_arch or agent.oracle_critic is None or start_episode >= shadow_until:
+        return
+    spec = get_spec(shadow_arch)
+    if spec.build_oracle is type(agent.oracle_critic):
+        print(
+            f"🔮 No shadow critic: {agent.arch_name} already trains "
+            f"{shadow_arch}'s oracle layout"
+        )
+        return
+    with torch.random.fork_rng(devices=[]):
+        shadow = spec.build_oracle(use_aux_heads=agent.oracle_critic.has_aux_heads)
+    agent.attach_shadow_critic(shadow)
+    restored = False
+    if args.resume:
+        restored = agent.restore_shadow_critic(
+            torch.load(args.resume, map_location="cpu", weights_only=False)
+        )
+    if not restored and getattr(args, "shadow_init", None):
+        agent.shadow_critic.load_state_dict(
+            torch.load(args.shadow_init, map_location="cpu", weights_only=True),
+            strict=True,
+        )
+    source = (
+        f"resumed from {args.resume}"
+        if restored
+        else (f"from {args.shadow_init}" if args.shadow_init else "fresh init")
+    )
+    print(
+        f"🔮 Shadow critic attached: {type(shadow).__name__} ({shadow_arch}), "
+        f"{source}; online oracle gate at episode {shadow_until:,}"
+    )
+
+
 def build_training_agent(args) -> tuple[PPOAgent, int]:
     """Construct (or resume) the training agent for ``args.phase``; returns
     (agent, start episode)."""
@@ -926,6 +1042,7 @@ def build_training_agent(args) -> tuple[PPOAgent, int]:
         state_dict = torch.load(args.oracle_init, map_location="cpu", weights_only=True)
         agent.oracle_critic.load_state_dict(state_dict, strict=True)
         print(f"🔮⚡ Oracle warm-started from {args.oracle_init}")
+    attach_shadow(agent, args, start_episode)
     print(
         f"🏁 Phase {args.phase}: reward {spec.reward_mode}, critic {spec.critic_mode}, "
         f"heads {spec.trainable_heads}, gamma {spec.gamma}, "
@@ -968,6 +1085,33 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="build the oracle critic with the team membership / team points "
         "aux heads (Learning_System_Redesign §4.3)",
     )
+    p.add_argument(
+        "--shadow-arch",
+        default=None,
+        help="architecture whose oracle layout trains beside the oracle as a "
+        "shadow critic until --shadow-until (the online oracle gate, "
+        "sheepshead.training.oracle_gate); its values never reach the policy",
+    )
+    p.add_argument(
+        "--shadow-init",
+        default=None,
+        help="pretrained state_dict the shadow critic starts from",
+    )
+    p.add_argument(
+        "--shadow-until",
+        type=int,
+        default=0,
+        help="ABSOLUTE episode at which the gate is read and the shadow "
+        f"dropped; a failed gate exits {SHADOW_GATE_FAILED_RC}",
+    )
+    p.add_argument(
+        "--shadow-window",
+        type=int,
+        default=100_000,
+        help="episodes before --shadow-until the gate pools",
+    )
+    p.add_argument("--shadow-ev-margin", type=float, default=ONLINE_EV_MARGIN)
+    p.add_argument("--shadow-sigma-margin", type=float, default=ONLINE_SIGMA_MARGIN)
     p.add_argument(
         "--update-interval",
         type=int,
@@ -1060,9 +1204,13 @@ def main(argv=None) -> int:
         return 0
     ratings = {mode: league.rating_model.rating() for mode in (0, 1)}
     print(f"🎮 Training {start_episode:,} -> {args.until:,} ({args.phase})")
-    episode = run_phase(
-        agent, league, ratings, args, start_episode, args.until, checkpoint_dir
-    )
+    try:
+        episode = run_phase(
+            agent, league, ratings, args, start_episode, args.until, checkpoint_dir
+        )
+    except ShadowGateFailed as exc:
+        print(f"✖ Online oracle gate FAILED: {exc}", flush=True)
+        return SHADOW_GATE_FAILED_RC
     final_ckpt = checkpoint_path(checkpoint_dir, episode)
     if not os.path.exists(final_ckpt):
         agent.save(final_ckpt)

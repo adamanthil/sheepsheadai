@@ -68,6 +68,9 @@ class MainPhaseContext:
     # Deal-paired collection: groups of 5 consecutive episodes share one
     # sampled (mode, table, deal) with the hero rotating through the seats.
     seat_rotation: bool = False
+    # Store the oracle's post-trick frames even when the training agent's
+    # own oracle does not read them (a recurrent shadow critic is attached).
+    oracle_event_frames: bool = False
     # Seat-rotation group state carried across parallel_stream's dispatch
     # windows (a window boundary can cut through a 5-episode group).
     rot_state: dict | None = None
@@ -139,6 +142,7 @@ def sequential_stream(context: MainPhaseContext):
             reward_mode=context.reward_mode,
             collect_oracle=context.collect_oracle,
             game_seed=game_seed,
+            oracle_event_frames=context.oracle_event_frames,
         )
         yield (
             episode,
@@ -180,6 +184,7 @@ def parallel_stream(context: MainPhaseContext, pool, num_workers):
                     weight_version=context.weight_sync["version"],
                     collect_oracle=context.collect_oracle,
                     game_seed=game_seed,
+                    oracle_event_frames=context.oracle_event_frames,
                 )
             )
         for result in pool.imap(league_worker_play, jobs):

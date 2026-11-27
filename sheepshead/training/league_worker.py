@@ -42,6 +42,8 @@ class WorkerJob:
     weight_version: int
     collect_oracle: bool = False  # attach oracle_state to events (critic_mode=oracle)
     game_seed: int | None = None  # fixed deal for seat-rotated collection
+    # Store post-trick oracle frames whatever the agent's oracle reads.
+    oracle_event_frames: bool = False
 
 
 # ----------------------------------------------------------------------------
@@ -167,6 +169,7 @@ def league_worker_play(job: WorkerJob) -> dict:
             reward_mode=worker.get("reward_mode", "terminal"),
             collect_oracle=job.collect_oracle,
             game_seed=job.game_seed,
+            oracle_event_frames=job.oracle_event_frames,
         )
     )
     return {

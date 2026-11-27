@@ -19,14 +19,22 @@ early-stopping rule as ``pretrain_oracle pretrain``:
              (fresh zero memory per stream) — today's design.
   stateless  the same network on each decision row ALONE (T=1, zero memory):
              an estimate of V(s), no history at all.
-  history    the candidate production layout: feed-forward, no recurrence,
-             one token per deck card (32) plus the context token. Each card
-             token carries its LOCATION — in seat X's hand, blind, bury
-             (picker's), in the current trick, or played in an earlier
-             trick — with the holding/playing seat, that seat's role, the
-             trick index, order-in-trick, and an under flag. Every card
-             appears exactly once, so the full public history and the full
-             hidden state fit in 33 tokens (vs the production 51).
+  history    the layout this probe proposed, now production
+             (``agent.oracle.HistoryOracleValueNetwork``): feed-forward, no
+             recurrence, one token per deck card (32) plus the context
+             token. Each card token carries its LOCATION — in seat X's
+             hand, blind, bury (picker's), in the current trick, or played
+             in an earlier trick — with the holding/playing seat, that
+             seat's role, the trick index, order-in-trick, and an under
+             flag. Every card appears exactly once, so the full public
+             history and the full hidden state fit in 33 tokens (vs the
+             recurrent layout's 51).
+
+Datasets written since the history oracle carry each row's
+``card_locations`` (``Player.get_card_locations``); for older ones
+``build_card_locations`` rebuilds the table from the hero's event stream.
+The gate a training run applies to the two layouts is
+``sheepshead.training.oracle_gate``, which shares this probe's read-out.
 
 Read-out: the target G is the realized return, unbiased for U(h, s) under
 the data policy, so for any arm  MSE = E[(v - U)^2] + E[Var(G | h, s)] and
@@ -61,20 +69,36 @@ import json
 import random
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List
+from typing import Callable
 
 import numpy as np
 import torch
-import torch.nn as nn
 
-from sheepshead.agent.encoder import PAD_CARD_ID, CardEmbeddingConfig
-from sheepshead.agent.oracle import OracleCriticEncoder, OracleValueNetwork
-from sheepshead.game import UNDER_CARD_ID
+from sheepshead.agent.encoder import PAD_CARD_ID
+from sheepshead.agent.oracle import (
+    HistoryOracleValueNetwork,
+    OracleValueBase,
+    OracleValueNetwork,
+)
+from sheepshead.game import (
+    CARD_LOCATION_COLUMNS,
+    COL_LOCATION,
+    COL_UNDER,
+    DECK,
+    LOC_BLIND,
+    LOC_BURY,
+    LOC_HAND,
+    LOC_NONE,
+    LOC_PLAYED,
+    LOC_TRICK,
+    LOC_UNDER,
+    UNDER_CARD_ID,
+)
+from sheepshead.training.oracle_gate import arm_report, paired_dmse
 from sheepshead.training.pretrain_oracle import (
     STRATA_ORDER,
     batch_indices,
     masked_mse,
-    stratum_report,
 )
 
 ARMS = ("recurrent", "stateless", "history")
@@ -88,10 +112,7 @@ PAIRS = (
 )
 TOKENS = {"recurrent": 51, "stateless": 51, "history": 33}
 
-# Card-location table: one row per deck card (id - 1), columns below.
-N_CARDS = 32
-LOC_NONE, LOC_HAND, LOC_BLIND, LOC_BURY, LOC_UNDER, LOC_TRICK, LOC_PLAYED = range(7)
-COL_LOC, COL_SEAT, COL_TRICK, COL_ORDER, COL_UNDER = range(5)
+N_CARDS = len(DECK)
 
 
 # --------------------------------------------------------------------------- #
@@ -138,7 +159,7 @@ def build_card_locations(ep: dict) -> list[np.ndarray | None]:
                 f"history rebuild: {len(played)} cards before trick {k} "
                 "(expected 5 per completed trick)"
             )
-        table = np.zeros((N_CARDS, 5), dtype=np.uint8)
+        table = np.zeros((N_CARDS, CARD_LOCATION_COLUMNS), dtype=np.uint8)
 
         def put(cid: int, loc: int, seat: int, trick: int = 0, order: int = 0):
             if cid != PAD_CARD_ID:
@@ -162,146 +183,17 @@ def build_card_locations(ep: dict) -> list[np.ndarray | None]:
                 put(cid, LOC_TRICK, seat, trick, order)
         for cid, seat, trick, order in played:
             put(cid, LOC_PLAYED, seat, trick, order)
-        missing = int((table[:, COL_LOC] == LOC_NONE).sum())
+        missing = int((table[:, COL_LOCATION] == LOC_NONE).sum())
         if missing:
             raise ValueError(f"card-location rebuild: {missing} cards unlocated")
         out.append(table)
     return out
 
 
-class CardLocationEncoder(OracleCriticEncoder):
-    """Feed-forward full-information encoder: [context] + 32 card tokens.
-
-    Reuses the production oracle's card embedding (informed init), seat and
-    role embeddings, context MLP (header + points + secret partner + called
-    and under cards), and transformer; drops every recurrent / per-bag
-    module. Each card token = MLP(card, location, seat, role, trick, order,
-    under). Role is that seat's picker / secret-partner bits, as on the
-    production opponent-hand tokens."""
-
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-        d_card, d_token = self.d_card_dim, self.d_token_dim
-        for name in (
-            "card_type",
-            "memory_in_proj",
-            "memory_gru",
-            "token_mlp_hand",
-            "token_mlp_trick",
-            "token_mlp_simple",
-            "token_mlp_opp",
-        ):
-            delattr(self, name)
-        self.loc_emb = nn.Embedding(7, 8)
-        self.trick_emb = nn.Embedding(7, 4)  # 0 = none, 1..6 = trick
-        self.order_emb = nn.Embedding(6, 4)  # 0 = none, 1..5 = lead..last
-        self.under_emb = nn.Embedding(2, 4)
-        self.token_mlp_card = nn.Sequential(
-            nn.Linear(d_card + 8 + 4 + 4 + 4 + 4 + 4, d_token), nn.SiLU()
-        )
-
-    def _context_token(self, batch: List[Dict[str, Any]], dev) -> torch.Tensor:
-        """OracleCriticEncoder.encode_batch's context token, verbatim."""
-        fields = [
-            "partner_mode",
-            "is_leaster",
-            "play_started",
-            "current_trick",
-            "alone_called",
-            "called_under",
-            "picker_rel",
-            "partner_rel",
-            "leader_rel",
-            "picker_position",
-        ]
-        header = torch.cat([self._stack_scalar(batch, k) for k in fields], dim=1).to(
-            dev
-        )
-        norm = torch.tensor(
-            [1.0, 1.0, 1.0, 6.0, 1.0, 1.0, 5.0, 5.0, 5.0, 5.0], device=dev
-        )
-        points = self._stack_uint8(batch, "points_taken_rel", 5).float().to(dev) / 120.0
-        secret = torch.as_tensor(
-            [float(s["secret_partner_rel"]) / 5.0 for s in batch], device=dev
-        ).view(-1, 1)
-        called = torch.as_tensor(
-            [int(s["called_card_id"]) for s in batch], dtype=torch.long, device=dev
-        )
-        under = torch.as_tensor(
-            [int(s["under_card_id"]) for s in batch], dtype=torch.long, device=dev
-        )
-        return self.context_mlp(
-            torch.cat(
-                [header / norm, points, secret, self.card(called), self.card(under)],
-                dim=1,
-            )
-        )
-
-    def encode_rows(
-        self, batch: List[Dict[str, Any]], device: torch.device | None = None
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        """(all_tokens (B, 33, d_token), all_mask (B, 33)) after reasoning."""
-        table = torch.as_tensor(
-            np.stack([s["cardloc"] for s in batch]), dtype=torch.long
-        )
-        if device is not None:
-            table = table.to(device)
-        dev = table.device
-        B = table.size(0)
-        loc, seat, trick, order, under = table.unbind(-1)
-        picker = torch.as_tensor(
-            [int(s["picker_rel"]) for s in batch], device=dev
-        ).view(B, 1)
-        secret = torch.as_tensor(
-            [int(s["secret_partner_rel"]) for s in batch], device=dev
-        ).view(B, 1)
-        seated = seat.ne(0)
-        role = (seated & seat.eq(picker)).long() + (seated & seat.eq(secret)).long() * 2
-        ids = torch.arange(1, N_CARDS + 1, device=dev).view(1, N_CARDS).expand(B, -1)
-        card_tok = self.token_mlp_card(
-            torch.cat(
-                [
-                    self.card(ids),
-                    self.loc_emb(loc),
-                    self.seat(seat),
-                    self.role(role),
-                    self.trick_emb(trick),
-                    self.order_emb(order),
-                    self.under_emb(under),
-                ],
-                dim=-1,
-            )
-        )
-        tokens = torch.cat([self._context_token(batch, dev).unsqueeze(1), card_tok], 1)
-        mask = torch.cat(
-            [torch.ones((B, 1), dtype=torch.bool, device=dev), loc.ne(LOC_NONE)], 1
-        )
-        return self.card_reasoner(tokens, mask), mask
-
-
-class CardLocationOracleValueNetwork(OracleValueNetwork):
-    """OracleValueNetwork's readout / trunk / heads over CardLocationEncoder."""
-
-    def __init__(self, d_model: int = 256, **kwargs):
-        super().__init__(d_model=d_model, **kwargs)
-        self.encoder = CardLocationEncoder(
-            card_config=CardEmbeddingConfig(), d_model=d_model
-        )
-
-    def forward_rows(
-        self, rows: List[Dict[str, Any]], device: torch.device | None = None
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Values (B, 1) and trunk features (B, 1, d_model), one per row."""
-        assert isinstance(self.encoder, CardLocationEncoder)
-        tokens, mask = self.encoder.encode_rows(rows, device=device)
-        trunk = self.value_trunk(self._readout(tokens, mask))
-        return self.value_head(trunk).view(-1, 1), trunk.unsqueeze(1)
-
-
 # --------------------------------------------------------------------------- #
 # Arm plumbing: every arm maps a list of episodes to (B, T) values/targets
 # --------------------------------------------------------------------------- #
-Forward = Callable[[OracleValueNetwork, list, torch.device], tuple]
+Forward = Callable[[OracleValueBase, list, torch.device], tuple]
 
 
 def _recurrent_forward(net, eps, dev):
@@ -318,39 +210,45 @@ def _recurrent_forward(net, eps, dev):
     return seqs, vals, trunk, target, mask
 
 
-def _flat_forward(card_locations: bool):
-    def fwd(net, eps, dev):
-        rows, gs = [], []
-        for ep in eps:
-            for t, is_a in enumerate(ep["is_action"]):
-                if is_a:
-                    o = ep["obs"][t]
-                    rows.append(
-                        {**o, "cardloc": ep["cardloc"][t]} if card_locations else o
-                    )
-                    gs.append(ep["g"][t])
-        seqs = [[r] for r in rows]
-        if card_locations:
-            vals, trunk = net.forward_rows(rows, device=dev)
-        else:
-            vals, trunk = net.forward_sequences_full(seqs, device=dev)
-        target = torch.as_tensor(gs, dtype=torch.float32, device=vals.device).view(
-            -1, 1
-        )
-        mask = torch.ones_like(target, dtype=torch.bool)
-        return seqs, vals, trunk, target, mask
-
-    return fwd
+def _flat_forward(net, eps, dev):
+    """Each decision row alone (T = 1): no history but what the row holds."""
+    rows, gs = [], []
+    for ep in eps:
+        for t, is_a in enumerate(ep["is_action"]):
+            if is_a:
+                rows.append(ep["obs"][t])
+                gs.append(ep["g"][t])
+    seqs = [[r] for r in rows]
+    vals, trunk = net.forward_sequences_full(seqs, device=dev)
+    target = torch.as_tensor(gs, dtype=torch.float32, device=vals.device).view(-1, 1)
+    mask = torch.ones_like(target, dtype=torch.bool)
+    return seqs, vals, trunk, target, mask
 
 
-def make_arm(name: str) -> tuple[OracleValueNetwork, Forward]:
+def make_arm(name: str) -> tuple[OracleValueBase, Forward]:
     if name == "recurrent":
         return OracleValueNetwork(use_aux_heads=True), _recurrent_forward
     if name == "stateless":
-        return OracleValueNetwork(use_aux_heads=True), _flat_forward(False)
+        return OracleValueNetwork(use_aux_heads=True), _flat_forward
     if name == "history":
-        return CardLocationOracleValueNetwork(use_aux_heads=True), _flat_forward(True)
+        return HistoryOracleValueNetwork(use_aux_heads=True), _flat_forward
     raise ValueError(name)
+
+
+def with_card_locations(ep: dict) -> None:
+    """Give every decision row of an episode from a dataset that predates
+    the field its ``card_locations``, rebuilt from the event stream."""
+    if all(
+        "card_locations" in ob
+        for ob, is_action in zip(ep["obs"], ep["is_action"])
+        if is_action
+    ):
+        return
+    tables = build_card_locations(ep)
+    ep["obs"] = [
+        ob if table is None else {**ob, "card_locations": table}
+        for ob, table in zip(ep["obs"], tables)
+    ]
 
 
 def _sync(dev: torch.device) -> None:
@@ -441,26 +339,6 @@ def train_arm(name, seed, train, val, args, dev) -> tuple:
 # --------------------------------------------------------------------------- #
 # Read-out
 # --------------------------------------------------------------------------- #
-def paired_dmse(va, vb, g, ep_ids) -> dict:
-    """Mean of per-row (va-g)^2 - (vb-g)^2 with an episode-clustered SE."""
-    d = (va - g) ** 2 - (vb - g) ** 2
-    n = len(d)
-    mean = float(d.mean())
-    resid = d - mean
-    cluster = np.bincount(ep_ids, weights=resid)
-    se = float(np.sqrt((cluster**2).sum()) / n)
-    return {"n": n, "dmse": mean, "se": se, "z": mean / se if se > 0 else 0.0}
-
-
-def arm_report(v, g, strata) -> dict:
-    rows = [{"g": gi, "v": vi, "strata": s} for gi, vi, s in zip(g, v, strata)]
-    rep = stratum_report(rows)
-    for s, cell in rep.items():
-        idx = [i for i, ss in enumerate(strata) if s in ss]
-        cell["mse"] = float(np.mean((v[idx] - g[idx]) ** 2))
-    return rep
-
-
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--dataset", required=True)
@@ -503,7 +381,7 @@ def main() -> int:
     if args.max_episodes is not None:
         episodes = episodes[: args.max_episodes]
     for ep in episodes:
-        ep["cardloc"] = build_card_locations(ep)
+        with_card_locations(ep)
     # pretrain_oracle's split, so the reference oracle's test set is ours.
     test = [ep for i, ep in enumerate(episodes) if i % 10 == 0]
     val = [ep for i, ep in enumerate(episodes) if i % 10 == 1]

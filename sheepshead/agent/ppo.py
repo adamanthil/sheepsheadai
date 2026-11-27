@@ -301,6 +301,11 @@ class PPOAgent:
             raise ValueError(
                 f"critic_mode must be 'limited' or 'oracle': {critic_mode}"
             )
+        # Shadow critic (attach_shadow_critic): a second privileged network
+        # trained beside the oracle for a paired comparison. Its values
+        # never reach the advantages.
+        self.shadow_critic = None
+        self.shadow_optimizer = None
 
         # Track LR ratios for actor optimizer param groups (relative to group 0)
         # Used to maintain correct relative scaling when updating learning rates
@@ -523,12 +528,14 @@ class PPOAgent:
         if critic_lr is not None:
             critic_lr = float(critic_lr)
             self.critic_optimizer.param_groups[0]["lr"] = critic_lr
-            # The oracle critic rides the same LR schedule as the limited one.
-            if self.oracle_optimizer is not None:
-                for group, ratio in zip(
-                    self.oracle_optimizer.param_groups, self._oracle_lr_ratios
-                ):
-                    group["lr"] = critic_lr * ratio
+            # The oracle critic rides the same LR schedule as the limited
+            # one, and the shadow critic rides the oracle's.
+            for optimizer in (self.oracle_optimizer, self.shadow_optimizer):
+                if optimizer is not None:
+                    for group, ratio in zip(
+                        optimizer.param_groups, self._oracle_lr_ratios
+                    ):
+                        group["lr"] = critic_lr * ratio
 
     # Actor parameters that belong to the PLAY decision: the shared adapter
     # every head reads, the hand-slot pointer (additive + bilinear) and the
@@ -580,7 +587,48 @@ class PPOAgent:
         construct — inference never uses it."""
         self.oracle_critic = None
         self.oracle_optimizer = None
+        self.shadow_critic = None
+        self.shadow_optimizer = None
         self.critic_mode = "limited"
+
+    def attach_shadow_critic(self, network) -> None:
+        """Train ``network`` (an ``OracleValueBase`` of another layout)
+        beside the oracle critic: the same minibatches, loss, epochs and
+        learning-rate schedule, its own optimizer, regressing to its own
+        lambda-returns. The policy's advantages keep coming from the oracle
+        alone, so the shadow changes nothing the agent learns; each update
+        reports both critics' squared error against the realized return
+        and the advantages each would have produced, on the same rows
+        (``stats["oracle"]["shadow"]``). The paired comparison behind the
+        online oracle gate (Sheepshead_2.0_Plan_202611 section 5).
+
+        Collection must store whatever ``network`` reads: a shadow that
+        reads the post-trick frames needs ``oracle_event_frames=True``."""
+        if self.oracle_critic is None:
+            raise ValueError("a shadow critic needs an oracle critic to shadow")
+        self.shadow_critic = network.to(device)
+        self.shadow_optimizer = optim.Adam(
+            self.shadow_critic.param_groups(
+                base_lr=self.oracle_optimizer.param_groups[1]["lr"],
+                card_lr_scale=self._oracle_lr_ratios[0],
+            )
+        )
+
+    def drop_shadow_critic(self) -> None:
+        """Remove the shadow critic and its optimizer; later updates run
+        exactly as if none had been attached."""
+        self.shadow_critic = None
+        self.shadow_optimizer = None
+
+    def restore_shadow_critic(self, checkpoint) -> bool:
+        """Load the attached shadow critic and its optimizer from a
+        checkpoint ``save`` wrote while a shadow was attached. Returns False
+        (and leaves the shadow as it is) when the checkpoint holds none."""
+        if self.shadow_critic is None or "shadow_state_dict" not in checkpoint:
+            return False
+        load_oracle_state(self.shadow_critic, checkpoint["shadow_state_dict"])
+        self.shadow_optimizer.load_state_dict(checkpoint["shadow_optimizer"])
+        return True
 
     def reset_storage(self):
         # Ordered list of events: each is a dict with keys:
@@ -937,8 +985,9 @@ class PPOAgent:
     def _fill_oracle_values(
         self, chunk_size: int = 64, network=None, value_key: str = "value_oracle"
     ):
-        """Batch-compute ``network``'s values (default: the oracle critic's)
-        for every stored action event.
+        """Batch-compute oracle values for every stored action event
+        (``network`` / ``value_key`` point the same pass at the shadow
+        critic).
 
         Runs the oracle critic (no grad) over each episode's full event
         stream and writes ``value_oracle`` into action events. For the
@@ -1242,7 +1291,7 @@ class PPOAgent:
         """Oracle-mode companion to _build_minibatch_tensors: per-segment
         oracle observation sequences plus (B, T) targets. Kept separate so
         the limited-mode tensor path stays byte-identical. ``network`` and
-        the two keys default to the oracle critic's."""
+        the two keys select the shadow critic's sequences and targets."""
         network = network if network is not None else self.oracle_critic
         oracle_seqs = []
         ret_list = []
@@ -1293,7 +1342,8 @@ class PPOAgent:
     ):
         """A privileged critic's loss on one minibatch of segments: a
         with-grad forward, clipped MSE against its own lambda-returns (the
-        limited critic's loss form), plus its aux-head losses."""
+        limited critic's loss form), plus its aux-head losses. Serves the
+        oracle and, through the keys, the shadow critic."""
         seqs, returns_bt, old_value_bt = self._build_oracle_minibatch(
             batch, kinds, network, return_key, value_key
         )
@@ -1318,6 +1368,43 @@ class PPOAgent:
                 + self.oracle_points_coeff * team_points_loss
             )
         return loss
+
+    def _shadow_stats(self, g_emp, v_oracle, raw_advantages) -> dict:
+        """Fill the shadow critic's values and lambda-returns, and return
+        the update's paired sums against the oracle on the same action rows:
+        squared error of each against the realized return, the per-row
+        difference of the two (and its square, for a standard error), and
+        the advantages each baseline gives the pick and play heads."""
+        self._fill_oracle_values(network=self.shadow_critic, value_key="value_shadow")
+        acts = [e for e in self.events if e["kind"] == "action"]
+        rewards = np.array([e["reward"] for e in acts])
+        dones = np.array([e["done"] for e in acts] + [False])
+        v_shadow = np.array([e["value_shadow"] for e in acts])
+        adv_shadow, ret_shadow = self._gae_1d(
+            rewards, np.append(v_shadow, 0.0), dones, self.gamma, self.gae_lambda
+        )
+        for e, ret in zip(acts, ret_shadow):
+            e["return_shadow"] = float(ret)
+        se_oracle = (g_emp - v_oracle) ** 2
+        se_shadow = (g_emp - v_shadow) ** 2
+        diff = se_oracle - se_shadow
+        out: dict[str, Any] = {
+            "rows": int(len(acts)),
+            "g_sum": float(g_emp.sum()),
+            "g_sumsq": float((g_emp**2).sum()),
+            "se_oracle": float(se_oracle.sum()),
+            "se_shadow": float(se_shadow.sum()),
+            "diff_sum": float(diff.sum()),
+            "diff_sumsq": float((diff**2).sum()),
+        }
+        actions = np.array([e["action"] for e in acts])
+        for head in ("pick", "play"):
+            rows = np.isin(actions, self.action_groups[head])
+            out[f"{head}_rows"] = int(rows.sum())
+            for name, adv in (("oracle", raw_advantages), ("shadow", adv_shadow)):
+                out[f"{head}_adv_sum_{name}"] = float(adv[rows].sum())
+                out[f"{head}_adv_sumsq_{name}"] = float((adv[rows] ** 2).sum())
+        return out
 
     def _forward_vectorized(self, states_input, masks_bt):
         """Vectorized forward pass for training with recurrent memory.
@@ -1653,6 +1740,10 @@ class PPOAgent:
                     "ev_oracle": float(1.0 - np.var(g_emp - v_ora) / var_g),
                     "ev_limited": float(1.0 - np.var(g_emp - v_lim) / var_g),
                 }
+                if self.shadow_critic is not None:
+                    oracle_stats["shadow"] = self._shadow_stats(
+                        g_emp, v_ora, advantages
+                    )
         else:
             advantages, returns = self.compute_gae()
 
@@ -1892,6 +1983,7 @@ class PPOAgent:
         # total_loss.backward() cannot leak privileged gradients into
         # the policy trunk.
         oracle_loss = None
+        shadow_loss = None
         if oracle_active:
             t_fwd = time.time()
             oracle_loss = self._privileged_value_loss(
@@ -1900,6 +1992,17 @@ class PPOAgent:
             acc.forward_time += time.time() - t_fwd
             acc.oracle_loss_sum += oracle_loss.detach().item()
             acc.oracle_loss_count += 1
+            if self.shadow_critic is not None:
+                # Its own graph and its own backward: nothing the shadow
+                # computes can reach another network's gradients.
+                shadow_loss = self._privileged_value_loss(
+                    self.shadow_critic,
+                    batch,
+                    kinds,
+                    minibatch.is_action_bt,
+                    "return_shadow",
+                    "value_shadow",
+                )
 
         # Backward + step per minibatch
         t_bwd = time.time()
@@ -1918,6 +2021,8 @@ class PPOAgent:
             total_loss = total_loss + self.oracle_value_loss_coeff * oracle_loss
         if defer_step:
             (total_loss * loss_scale).backward()
+            if shadow_loss is not None:
+                (shadow_loss * loss_scale).backward()
             acc.backward_time += time.time() - t_bwd
             return
         self.actor_optimizer.zero_grad()
@@ -1925,6 +2030,9 @@ class PPOAgent:
         if oracle_active:
             self.oracle_optimizer.zero_grad()
         total_loss.backward()
+        if shadow_loss is not None:
+            self.shadow_optimizer.zero_grad()
+            shadow_loss.backward()
         acc.backward_time += time.time() - t_bwd
 
         t_step = time.time()
@@ -1944,6 +2052,11 @@ class PPOAgent:
                 self.oracle_critic.parameters(), self.max_grad_norm
             )
             self.oracle_optimizer.step()
+            if self.shadow_critic is not None:
+                torch.nn.utils.clip_grad_norm_(
+                    self.shadow_critic.parameters(), self.max_grad_norm
+                )
+                self.shadow_optimizer.step()
 
     def _run_update_epochs(
         self, epochs, batch_size, oracle_active, grad_accum=False
@@ -1988,6 +2101,8 @@ class PPOAgent:
                 self.critic_optimizer.zero_grad()
                 if oracle_active:
                     self.oracle_optimizer.zero_grad()
+                    if self.shadow_optimizer is not None:
+                        self.shadow_optimizer.zero_grad()
             stepped_any = False
             for mb_start in range(0, len(segments), batch_size):
                 batch_idxs = perm[mb_start : mb_start + batch_size].tolist()
@@ -2088,6 +2203,15 @@ class PPOAgent:
                         "value_oracle",
                     )
                 ]
+                if self.shadow_critic is not None:
+                    critics.append(
+                        (
+                            self.shadow_critic,
+                            self.shadow_optimizer,
+                            "return_shadow",
+                            "value_shadow",
+                        )
+                    )
                 for network, optimizer, return_key, value_key in critics:
                     loss = self._privileged_value_loss(
                         network, batch, kinds, is_action_bt, return_key, value_key
@@ -2280,6 +2404,9 @@ class PPOAgent:
             payload["oracle_state_dict"] = self.oracle_critic.state_dict()
             payload["oracle_optimizer"] = self.oracle_optimizer.state_dict()
             payload["oracle_aux_heads"] = self.oracle_critic.has_aux_heads
+        if self.shadow_critic is not None:
+            payload["shadow_state_dict"] = self.shadow_critic.state_dict()
+            payload["shadow_optimizer"] = self.shadow_optimizer.state_dict()
         torch.save(payload, filepath)
 
     def _apply_legacy_value_trunk_shim(self, critic_state_dict, missing) -> bool:
