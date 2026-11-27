@@ -40,10 +40,7 @@ import argparse
 import json
 import time
 
-from sheepshead.agent.observation import (
-    last_trick_observation_for,
-    observation_for,
-)
+from sheepshead.agent.observation import observation_for, observe_trick_end
 from sheepshead.eval.conventions import lead_options
 from sheepshead.game import (
     ACTION_LOOKUP,
@@ -51,8 +48,10 @@ from sheepshead.game import (
     PARTNER_BY_JD,
     TRUMP_SET,
     Game,
+    turns,
 )
 from sheepshead.scripted_agent import ScriptedAgent
+from sheepshead.situations import is_defender_lead
 
 PROBE_SEED = 20260702  # fixed CRN deal set: results comparable forever
 LEAK_COST_SCORE = 0.19  # −score per occurrence (investigation §5, belief-pool MC)
@@ -79,66 +78,44 @@ def probe_agent(hero, n_deals: int, partner_mode: int, seed: int = PROBE_SEED) -
             field.reset_recurrent_state()
             stats["hero_hands"] += 1
             # Only tricks 0-1 carry the diagnosis; abandon the game after.
-            while not game.is_done() and game.current_trick <= 1:
-                for player in game.players:
-                    valid = player.get_valid_action_ids()
-                    while valid:
-                        is_hero = player.position == hero_seat
-                        ag = hero if is_hero else field
-                        record = None
-                        if (
-                            is_hero
-                            and game.play_started
-                            and not game.is_leaster
-                            and game.current_trick <= 1
-                            and game.leader == player.position
-                            and game.cards_played == 0
-                            and not (
-                                player.is_picker
-                                or player.is_partner
-                                or game.partner == player.position
-                                or player.is_secret_partner
-                            )
-                        ):
-                            trumps, fails = lead_options(player)
-                            if trumps and fails:
-                                record = (
-                                    game.current_trick,
-                                    sum(1 for c in player.hand if c in TRUMP_SET),
-                                )
-                        a, _, _ = ag.act(
-                            observation_for(player, ag),
-                            valid,
-                            player.position,
-                            deterministic=True,
+            for player, valid in turns(game):
+                if game.current_trick > 1:
+                    break
+                is_hero = player.position == hero_seat
+                ag = hero if is_hero else field
+                record = None
+                if is_hero and is_defender_lead(game, player, max_trick=1):
+                    trumps, fails = lead_options(player)
+                    if trumps and fails:
+                        record = (
+                            game.current_trick,
+                            sum(1 for c in player.hand if c in TRUMP_SET),
                         )
-                        if record is not None:
-                            trick, n_trump = record
-                            name = ACTION_LOOKUP[a]
-                            led_trump = (
-                                name.startswith("PLAY ")
-                                and name.split(" ", 1)[1] in TRUMP_SET
-                            )
-                            stats["opportunities"] += 1
-                            stats["by_trick"][trick][0] += 1
-                            if n_trump >= 3:
-                                stats["opportunities_trump_rich"] += 1
-                            if led_trump:
-                                stats["trump_leads"] += 1
-                                stats["by_trick"][trick][1] += 1
-                                if n_trump >= 3:
-                                    stats["trump_leads_trump_rich"] += 1
-                        player.act(a)
-                        valid = player.get_valid_action_ids()
-                        if game.was_trick_just_completed:
-                            for p in game.players:
-                                ctrl = hero if p.position == hero_seat else field
-                                ctrl.observe(
-                                    last_trick_observation_for(p, ctrl),
-                                    player_id=p.position,
-                                )
-                    if game.is_done() or game.current_trick > 1:
-                        break
+                a, _, _ = ag.act(
+                    observation_for(player, ag),
+                    valid,
+                    player.position,
+                    deterministic=True,
+                )
+                if record is not None:
+                    trick, n_trump = record
+                    name = ACTION_LOOKUP[a]
+                    led_trump = (
+                        name.startswith("PLAY ") and name.split(" ", 1)[1] in TRUMP_SET
+                    )
+                    stats["opportunities"] += 1
+                    stats["by_trick"][trick][0] += 1
+                    if n_trump >= 3:
+                        stats["opportunities_trump_rich"] += 1
+                    if led_trump:
+                        stats["trump_leads"] += 1
+                        stats["by_trick"][trick][1] += 1
+                        if n_trump >= 3:
+                            stats["trump_leads_trump_rich"] += 1
+                player.act(a)
+                observe_trick_end(
+                    game, lambda seat: hero if seat == hero_seat else field
+                )
 
     opp = stats["opportunities"]
     leads = stats["trump_leads"]

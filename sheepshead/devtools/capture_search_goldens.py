@@ -39,7 +39,7 @@ import torch
 
 from sheepshead.agent import ppo
 from sheepshead.agent.ppo import PPOAgent
-from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, Game
+from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, Game, turns
 from sheepshead.rl.training_utils import set_all_seeds
 from sheepshead.search.ismcts import (
     ISMCTSConfig,
@@ -86,23 +86,19 @@ def _drive_to_head(game, rng, want_head):
     node is seat 1's first leaster play."""
     pass_id = ACTIONS.index("PASS") + 1
     forced_public = []
-    while not game.is_done():
-        for player in game.players:
-            valid = player.get_valid_action_ids()
-            while valid:
-                if want_head == "leaster":
-                    if game.is_leaster and player.position == 1:
-                        return player.position, forced_public
-                elif not game.is_leaster and infer_head(valid) == want_head:
-                    return player.position, forced_public
-                if want_head == "leaster" and pass_id in valid:
-                    action_id = pass_id
-                else:
-                    action_id = rng.choice(sorted(valid))
-                if not is_private_action(action_id):
-                    forced_public.append((player.position, action_id))
-                player.act(action_id)
-                valid = player.get_valid_action_ids()
+    for player, valid in turns(game):
+        if want_head == "leaster":
+            if game.is_leaster and player.position == 1:
+                return player.position, forced_public
+        elif not game.is_leaster and infer_head(valid) == want_head:
+            return player.position, forced_public
+        if want_head == "leaster" and pass_id in valid:
+            action_id = pass_id
+        else:
+            action_id = rng.choice(sorted(valid))
+        if not is_private_action(action_id):
+            forced_public.append((player.position, action_id))
+        player.act(action_id)
     return None
 
 

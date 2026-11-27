@@ -47,7 +47,7 @@ from sheepshead.agent import ppo
 from sheepshead.agent.architectures.registry import available_architectures
 from sheepshead.agent.observation import observation_for
 from sheepshead.agent.ppo import PPOAgent
-from sheepshead.game import ACTIONS, Game
+from sheepshead.game import ACTIONS, Game, turns
 from sheepshead.rl.training_utils import set_all_seeds
 
 SEED = 42
@@ -66,21 +66,12 @@ def _seed_all(s: int) -> None:
 
 def _advance_deterministically(game: Game, n_actions: int) -> None:
     """Advance a game by n_actions using a deterministic action rule
-    (median valid action id), mirroring Game.play_random's turn loop."""
-    done = 0
-    while not game.is_done() and done < n_actions:
-        progressed = False
-        for player in game.players:
-            acts = sorted(player.get_valid_action_ids())
-            while acts and done < n_actions:
-                player.act(acts[len(acts) // 2])
-                done += 1
-                progressed = True
-                acts = sorted(player.get_valid_action_ids())
-            if done >= n_actions:
-                return
-        if not progressed:
+    (median valid action id)."""
+    for done, (player, valid) in enumerate(turns(game)):
+        if done >= n_actions:
             return
+        acts = sorted(valid)
+        player.act(acts[len(acts) // 2])
 
 
 def collect_probe_states(agent) -> list:

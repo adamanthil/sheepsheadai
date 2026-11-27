@@ -37,11 +37,14 @@ import time
 
 import torch
 
-from sheepshead.agent.observation import (
-    last_trick_observation_for,
-    observation_for,
+from sheepshead.agent.observation import observation_for, observe_trick_end
+from sheepshead.game import (
+    ACTION_IDS,
+    ACTION_LOOKUP,
+    PARTNER_BY_CALLED_ACE,
+    Game,
+    turns,
 )
-from sheepshead.game import ACTION_IDS, ACTION_LOOKUP, PARTNER_BY_CALLED_ACE, Game
 
 # Production CE-teacher search settings (training/config.py CommitteeConfig).
 TEACHER_ITERS = 1024
@@ -58,36 +61,27 @@ def find_play_node(agent, max_seeds: int = 200):
         game = Game(partner_selection_mode=PARTNER_BY_CALLED_ACE, seed=seed)
         agent.reset_recurrent_state()
         forced = []
-        while not game.is_done():
-            for player in game.players:
-                valid = player.get_valid_action_ids()
-                while valid:
-                    ordered = sorted(valid)
-                    is_play = ACTION_LOOKUP.get(ordered[0], "").startswith("PLAY ")
-                    action, _, _ = agent.act(
-                        observation_for(player, agent),
-                        ordered,
-                        player_id=player.position,
-                        deterministic=True,
-                    )
-                    if (
-                        is_play
-                        and len(ordered) >= 2
-                        and game.current_trick in (1, 2)
-                        and not game.is_leaster
-                        and not game.alone_called
-                    ):
-                        return game, player.position, list(forced), seed
-                    if not is_private_action(action):
-                        forced.append((player.position, action))
-                    player.act(action)
-                    if game.was_trick_just_completed and not game.is_done():
-                        for seat in game.players:
-                            agent.observe(
-                                last_trick_observation_for(seat, agent),
-                                player_id=seat.position,
-                            )
-                    valid = player.get_valid_action_ids()
+        for player, valid in turns(game):
+            ordered = sorted(valid)
+            is_play = ACTION_LOOKUP.get(ordered[0], "").startswith("PLAY ")
+            action, _, _ = agent.act(
+                observation_for(player, agent),
+                ordered,
+                player_id=player.position,
+                deterministic=True,
+            )
+            if (
+                is_play
+                and len(ordered) >= 2
+                and game.current_trick in (1, 2)
+                and not game.is_leaster
+                and not game.alone_called
+            ):
+                return game, player.position, list(forced), seed
+            if not is_private_action(action):
+                forced.append((player.position, action))
+            player.act(action)
+            observe_trick_end(game, agent, after_last_trick=False)
     raise RuntimeError("no eligible play node found")
 
 
