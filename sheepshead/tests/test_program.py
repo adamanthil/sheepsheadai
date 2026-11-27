@@ -6,6 +6,7 @@ import csv
 import json
 import os
 import signal
+import sys
 import time
 
 import pytest
@@ -14,7 +15,7 @@ import sheepshead.training.run_training_program as rtp
 from sheepshead.training import program_stages as stages
 from sheepshead.training.program_config import ProgramConfig
 from sheepshead.training.program_reads import composite
-from sheepshead.training.program_run import NeedsReview, StopAfter
+from sheepshead.training.program_run import NeedsReview, RunPaths, StopAfter
 from sheepshead.training.run_training_program import Program
 
 
@@ -362,9 +363,11 @@ def test_stop_after_cli_validation():
 def test_recipe_ablation_knobs_pass_through_to_the_stages(tmp_path, monkeypatch):
     p = _program(tmp_path, monkeypatch)
     flags = stages.distill(p.cfg, "theta.pt", "corpus", "out")
-    # The pinned recipe's target temperature; smoke knobs only when set.
+    # The pinned recipe's target temperature; smoke knobs override the
+    # stage's own default only when set.
     assert flags[flags.index("--eta") + 1] == "0.014"
-    assert "--holdout-frac" not in flags and "--blend" not in flags
+    assert flags[flags.index("--holdout-frac") + 1] == "0.1"
+    assert "--blend" not in flags
     p.cfg.policy_iteration.holdout_frac = 0.02
     flags = stages.distill(p.cfg, "theta.pt", "corpus", "out")
     assert flags[flags.index("--holdout-frac") + 1] == "0.02"
@@ -838,3 +841,31 @@ def test_a_relaunch_reports_what_changed_in_the_config(tmp_path, monkeypatch):
     ]
     again._event("second launch")  # saves the new config
     assert Program(cfg).config_changes() == []  # saved now
+
+
+@pytest.mark.parametrize("smoke", [False, True])
+def test_every_stage_command_parses(smoke):
+    cfg = ProgramConfig.smoke_config("s") if smoke else ProgramConfig(run_name="t")
+    paths = RunPaths(cfg)
+    cmds = {
+        "train_ppo": [
+            stages.bootstrap_trainer(cfg, None),
+            stages.league_trainer(cfg, paths, 1, paths.bootstrap_final),
+            stages.bidding_trainer(cfg, paths, 1, "cand.pt"),
+        ],
+        "pretrain_oracle": [
+            stages.oracle_generate(cfg, paths),
+            stages.oracle_pretrain(cfg, paths),
+        ],
+        "oracle_gate": [stages.oracle_offline_gate(cfg, paths)],
+        "distill_corpus": [stages.corpus(cfg, 1, "theta.pt", "corpus")],
+        "policy_iteration": [
+            stages.distill(cfg, "theta.pt", "corpus", "out"),
+            stages.cert(cfg, "theta.pt", "out", routed=True),
+            stages.cert(cfg, "theta.pt", "out", candidate="cand.pt", routed=False),
+        ],
+        "exploitability_audit": [stages.exploit_audit(cfg, "release.pt")],
+    }
+    for module, built in cmds.items():
+        for cmd in built:
+            assert cmd[:3] == [sys.executable, "-m", f"sheepshead.training.{module}"]

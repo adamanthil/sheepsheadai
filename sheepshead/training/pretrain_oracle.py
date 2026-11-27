@@ -46,6 +46,7 @@ import json
 import random
 import sys
 import time
+from dataclasses import dataclass
 from multiprocessing import get_context
 from pathlib import Path
 from types import SimpleNamespace
@@ -54,6 +55,7 @@ import numpy as np
 import torch
 
 from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, PARTNER_BY_JD
+from sheepshead.training.stage_args import default_of
 
 STRATA_ORDER = [
     "all",
@@ -183,6 +185,36 @@ def _worker_episodes(task) -> list[dict]:
             )
         agent.events = []
     return episodes
+
+
+@dataclass
+class GenerateArgs:
+    """The ``generate`` subcommand's arguments."""
+
+    ckpt: str
+    out: str
+    cmd: str = "generate"
+    episodes: int = 40_000
+    workers: int = 8
+    seed: int = 20260725
+    gamma: float = 1.0
+
+
+@dataclass
+class PretrainArgs:
+    """The ``pretrain`` subcommand's arguments."""
+
+    dataset: str
+    out: str
+    cmd: str = "pretrain"
+    arch: str | None = None
+    lr: float = 3e-4
+    batch_size: int = 48
+    max_epochs: int = 25
+    patience: int = 3
+    seed: int = 20260725
+    aux_partner_coeff: float = 0.1
+    aux_points_coeff: float = 0.2
 
 
 def cmd_generate(args) -> int:
@@ -503,18 +535,18 @@ def cmd_pretrain(args) -> int:
     return 0
 
 
-def main(argv=None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     g = sub.add_parser("generate")
     g.add_argument("--ckpt", required=True)
-    g.add_argument("--episodes", type=int, default=40_000)
-    g.add_argument("--workers", type=int, default=8)
-    g.add_argument("--seed", type=int, default=20260725)
+    g.add_argument("--episodes", type=int, default=default_of(GenerateArgs, "episodes"))
+    g.add_argument("--workers", type=int, default=default_of(GenerateArgs, "workers"))
+    g.add_argument("--seed", type=int, default=default_of(GenerateArgs, "seed"))
     g.add_argument(
         "--gamma",
         type=float,
-        default=1.0,
+        default=default_of(GenerateArgs, "gamma"),
         help="return discount; must match the league phase (1.0)",
     )
     g.add_argument("--out", required=True)
@@ -522,20 +554,38 @@ def main(argv=None) -> int:
     p.add_argument("--dataset", required=True)
     p.add_argument(
         "--arch",
-        default=None,
+        default=default_of(PretrainArgs, "arch"),
         help="architecture whose oracle layout to fit (default: the dataset "
         "checkpoint's; perceiver-recall for datasets that predate the field)",
     )
-    p.add_argument("--lr", type=float, default=3e-4)
-    p.add_argument("--batch-size", type=int, default=48)
-    p.add_argument("--max-epochs", type=int, default=25)
-    p.add_argument("--patience", type=int, default=3)
-    p.add_argument("--seed", type=int, default=20260725)
-    p.add_argument("--aux-partner-coeff", type=float, default=0.1)
-    p.add_argument("--aux-points-coeff", type=float, default=0.2)
+    p.add_argument("--lr", type=float, default=default_of(PretrainArgs, "lr"))
+    p.add_argument(
+        "--batch-size", type=int, default=default_of(PretrainArgs, "batch_size")
+    )
+    p.add_argument(
+        "--max-epochs", type=int, default=default_of(PretrainArgs, "max_epochs")
+    )
+    p.add_argument("--patience", type=int, default=default_of(PretrainArgs, "patience"))
+    p.add_argument("--seed", type=int, default=default_of(PretrainArgs, "seed"))
+    p.add_argument(
+        "--aux-partner-coeff",
+        type=float,
+        default=default_of(PretrainArgs, "aux_partner_coeff"),
+    )
+    p.add_argument(
+        "--aux-points-coeff",
+        type=float,
+        default=default_of(PretrainArgs, "aux_points_coeff"),
+    )
     p.add_argument("--out", required=True)
-    args = ap.parse_args(argv)
-    return cmd_generate(args) if args.cmd == "generate" else cmd_pretrain(args)
+    return ap
+
+
+def main(argv=None) -> int:
+    namespace = build_parser().parse_args(argv)
+    if namespace.cmd == "generate":
+        return cmd_generate(GenerateArgs(**vars(namespace)))
+    return cmd_pretrain(PretrainArgs(**vars(namespace)))
 
 
 if __name__ == "__main__":

@@ -61,6 +61,7 @@ import math
 import random
 import shutil
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -73,6 +74,7 @@ from sheepshead.training.pretrain_oracle import (
     predict_rows,
     stratum_report,
 )
+from sheepshead.training.stage_args import default_of
 
 # Strata whose deficit can fail the offline gate; ``leaster`` is reported
 # and not gated (both layouts sit at the limited critic's level there and
@@ -443,10 +445,31 @@ def adopt_control(ckpt: str, control_arch: str, out: str | None = None) -> str:
     return target
 
 
+@dataclass
+class OfflineGateArgs:
+    """The ``offline`` subcommand's arguments, the one the orchestrator
+    launches."""
+
+    dataset: str
+    out_dir: str
+    arch: str
+    control_arch: str
+    cmd: str = "offline"
+    seeds: str = "42,43"
+    dev_max: float = OFFLINE_DEV_MAX
+    max_episodes: int | None = None
+    lr: float = 3e-4
+    batch_size: int = 48
+    max_epochs: int = 25
+    patience: int = 3
+    aux_partner_coeff: float = 0.1
+    aux_points_coeff: float = 0.2
+
+
 # --------------------------------------------------------------------------- #
 # CLI
 # --------------------------------------------------------------------------- #
-def main(argv=None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     off = sub.add_parser("offline")
@@ -454,15 +477,35 @@ def main(argv=None) -> int:
     off.add_argument("--out-dir", required=True)
     off.add_argument("--arch", required=True, help="the run's architecture")
     off.add_argument("--control-arch", required=True)
-    off.add_argument("--seeds", default="42,43")
-    off.add_argument("--dev-max", type=float, default=OFFLINE_DEV_MAX)
-    off.add_argument("--max-episodes", type=int, default=None)
-    off.add_argument("--lr", type=float, default=3e-4)
-    off.add_argument("--batch-size", type=int, default=48)
-    off.add_argument("--max-epochs", type=int, default=25)
-    off.add_argument("--patience", type=int, default=3)
-    off.add_argument("--aux-partner-coeff", type=float, default=0.1)
-    off.add_argument("--aux-points-coeff", type=float, default=0.2)
+    off.add_argument("--seeds", default=default_of(OfflineGateArgs, "seeds"))
+    off.add_argument(
+        "--dev-max", type=float, default=default_of(OfflineGateArgs, "dev_max")
+    )
+    off.add_argument(
+        "--max-episodes",
+        type=int,
+        default=default_of(OfflineGateArgs, "max_episodes"),
+    )
+    off.add_argument("--lr", type=float, default=default_of(OfflineGateArgs, "lr"))
+    off.add_argument(
+        "--batch-size", type=int, default=default_of(OfflineGateArgs, "batch_size")
+    )
+    off.add_argument(
+        "--max-epochs", type=int, default=default_of(OfflineGateArgs, "max_epochs")
+    )
+    off.add_argument(
+        "--patience", type=int, default=default_of(OfflineGateArgs, "patience")
+    )
+    off.add_argument(
+        "--aux-partner-coeff",
+        type=float,
+        default=default_of(OfflineGateArgs, "aux_partner_coeff"),
+    )
+    off.add_argument(
+        "--aux-points-coeff",
+        type=float,
+        default=default_of(OfflineGateArgs, "aux_points_coeff"),
+    )
     on = sub.add_parser("online")
     on.add_argument("--csv", required=True)
     on.add_argument("--until", type=int, required=True)
@@ -473,23 +516,28 @@ def main(argv=None) -> int:
     adopt.add_argument("--ckpt", required=True)
     adopt.add_argument("--control-arch", required=True)
     adopt.add_argument("--out", default=None)
-    args = ap.parse_args(argv)
+    return ap
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
 
     if args.cmd == "offline":
+        off = OfflineGateArgs(**vars(args))
         report = run_offline_gate(
-            args.dataset,
-            args.out_dir,
-            arch=args.arch,
-            control_arch=args.control_arch,
-            seeds=[int(s) for s in args.seeds.split(",") if s],
-            dev_max=args.dev_max,
-            max_episodes=args.max_episodes,
-            lr=args.lr,
-            batch_size=args.batch_size,
-            max_epochs=args.max_epochs,
-            patience=args.patience,
-            aux_partner_coeff=args.aux_partner_coeff,
-            aux_points_coeff=args.aux_points_coeff,
+            off.dataset,
+            off.out_dir,
+            arch=off.arch,
+            control_arch=off.control_arch,
+            seeds=[int(s) for s in off.seeds.split(",") if s],
+            dev_max=off.dev_max,
+            max_episodes=off.max_episodes,
+            lr=off.lr,
+            batch_size=off.batch_size,
+            max_epochs=off.max_epochs,
+            patience=off.patience,
+            aux_partner_coeff=off.aux_partner_coeff,
+            aux_points_coeff=off.aux_points_coeff,
         )
         # The verdict is in gate.json; the exit code says only that the
         # gate ran, so the orchestrator can tell a failed gate from a crash.

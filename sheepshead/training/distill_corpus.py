@@ -69,6 +69,7 @@ import subprocess
 import sys
 import time
 from collections import defaultdict
+from dataclasses import dataclass
 from multiprocessing import get_context
 
 import numpy as np
@@ -92,6 +93,38 @@ from sheepshead.situations import (
     is_called_suit_fail,
     on_picking_side,
 )
+from sheepshead.training.config import CommitteeConfig
+from sheepshead.training.stage_args import default_of, parse
+
+
+@dataclass
+class CorpusArgs:
+    """The corpus generator's arguments; ``build_parser`` documents each."""
+
+    ckpt: str
+    out_dir: str
+    games: int
+    workers: int = 8
+    torch_threads: int = 1
+    seed: int = 42
+    shard_games: int = 200
+    collect_oracle: bool = True
+    iters: int = CommitteeConfig.iters
+    iters_schedule: str | None = None
+    replicates: int = CommitteeConfig.replicates
+    d_rollout: int = CommitteeConfig.d_rollout
+    shrink_nu: float = CommitteeConfig.shrink_nu
+    shrink_s2_global: float = CommitteeConfig.shrink_s2_global
+    p_base: float = 0.10
+    boost_lead: float = 1.25
+    boost_cs: float = 1.5
+    p_min: float = 0.05
+    p_max: float = 0.25
+    search_leasters: bool = False
+    node_telemetry: str | None = None
+    resume: bool = False
+    routed_encoder: str | None = None
+
 
 _W: dict = {}  # per-worker state (agent, teacher, config)
 
@@ -608,50 +641,74 @@ def check_resumable(prior: dict, manifest: dict) -> None:
         )
 
 
-def main() -> int:
-    from sheepshead.training.config import CommitteeConfig
-
-    sc = CommitteeConfig()
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--ckpt", required=True, help="frozen theta_k checkpoint")
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--games", type=int, required=True)
-    ap.add_argument("--workers", type=int, default=8)
-    ap.add_argument("--torch-threads", type=int, default=1)
-    ap.add_argument("--seed", type=int, default=42)
-    ap.add_argument("--shard-games", type=int, default=200)
-    ap.add_argument("--no-oracle", dest="collect_oracle", action="store_false")
-    ap.add_argument("--iters", type=int, default=sc.iters)
+    ap.add_argument("--workers", type=int, default=default_of(CorpusArgs, "workers"))
+    ap.add_argument(
+        "--torch-threads", type=int, default=default_of(CorpusArgs, "torch_threads")
+    )
+    ap.add_argument("--seed", type=int, default=default_of(CorpusArgs, "seed"))
+    ap.add_argument(
+        "--shard-games", type=int, default=default_of(CorpusArgs, "shard_games")
+    )
+    ap.add_argument(
+        "--no-oracle",
+        dest="collect_oracle",
+        action="store_false",
+        default=default_of(CorpusArgs, "collect_oracle"),
+    )
+    ap.add_argument("--iters", type=int, default=default_of(CorpusArgs, "iters"))
     ap.add_argument(
         "--iters-schedule",
-        default=None,
+        default=default_of(CorpusArgs, "iters_schedule"),
         help="trick-indexed committee budget for LEAD/FOLLOW nodes, e.g. "
         "'t0-lead:1024,t1-lead:512' (§20.13 addendum 29 + amendment: 256 does "
         "not resolve the lead conventions; t0 leads want 1024, t1 leads 512; "
         "leads are ~5.5%% of searched nodes per trick, so this costs ~+22%%). "
         "Unlisted nodes run at --iters",
     )
-    ap.add_argument("--replicates", type=int, default=sc.replicates)
-    ap.add_argument("--d-rollout", type=int, default=sc.d_rollout)
-    ap.add_argument("--shrink-nu", type=float, default=sc.shrink_nu)
-    ap.add_argument("--shrink-s2-global", type=float, default=sc.shrink_s2_global)
+    ap.add_argument(
+        "--replicates", type=int, default=default_of(CorpusArgs, "replicates")
+    )
+    ap.add_argument(
+        "--d-rollout", type=int, default=default_of(CorpusArgs, "d_rollout")
+    )
+    ap.add_argument(
+        "--shrink-nu", type=float, default=default_of(CorpusArgs, "shrink_nu")
+    )
+    ap.add_argument(
+        "--shrink-s2-global",
+        type=float,
+        default=default_of(CorpusArgs, "shrink_s2_global"),
+    )
     # §17.2 schedule
-    ap.add_argument("--p-base", type=float, default=0.10)
-    ap.add_argument("--boost-lead", type=float, default=1.25)
-    ap.add_argument("--boost-cs", type=float, default=1.5)
-    ap.add_argument("--p-min", type=float, default=0.05)
-    ap.add_argument("--p-max", type=float, default=0.25)
+    ap.add_argument("--p-base", type=float, default=default_of(CorpusArgs, "p_base"))
+    ap.add_argument(
+        "--boost-lead", type=float, default=default_of(CorpusArgs, "boost_lead")
+    )
+    ap.add_argument(
+        "--boost-cs", type=float, default=default_of(CorpusArgs, "boost_cs")
+    )
+    ap.add_argument("--p-min", type=float, default=default_of(CorpusArgs, "p_min"))
+    ap.add_argument("--p-max", type=float, default=default_of(CorpusArgs, "p_max"))
     ap.add_argument(
         "--search-leasters",
         action="store_true",
+        default=default_of(CorpusArgs, "search_leasters"),
         help="search leaster play nodes too, with rollouts to the end of the "
         "hand; without it leaster play is a retention row (the recipe before "
         "Sheepshead_2.0_Plan_202611 section 4)",
     )
-    ap.add_argument("--node-telemetry", default=None)
+    ap.add_argument(
+        "--node-telemetry", default=default_of(CorpusArgs, "node_telemetry")
+    )
     ap.add_argument(
         "--resume",
         action="store_true",
+        default=default_of(CorpusArgs, "resume"),
         help="continue an interrupted run in the same out-dir: play exactly "
         "the game indices its flushed shards lack, continuing its manifest "
         "and shard numbering (game-index seeding makes each index's deal "
@@ -663,10 +720,14 @@ def main() -> int:
         "--routed-encoder",
         nargs="?",
         const="mps",
-        default=None,
+        default=default_of(CorpusArgs, "routed_encoder"),
         help="route >=16-row encodes to a compiled shadow (§16.6 throughput)",
     )
-    args = ap.parse_args()
+    return ap
+
+
+def main(argv=None) -> int:
+    args = parse(build_parser(), CorpusArgs, argv)
 
     os.makedirs(args.out_dir, exist_ok=True)
     init_args = {

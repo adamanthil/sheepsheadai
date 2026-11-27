@@ -6,7 +6,6 @@ loss masking and the retention anchor's zero-gradient-at-init property are
 tested on real generated corpora with the same agent that produced them.
 """
 
-import argparse
 import random
 
 import pytest
@@ -30,6 +29,7 @@ from sheepshead.training.distill_corpus import (
 )
 from sheepshead.training.policy_iteration import (
     SET_CODES,
+    PolicyIterationArgs,
     distill_losses,
     flat_channels,
     kd_kl,
@@ -159,7 +159,10 @@ def test_unsearched_play_is_no_loss_not_retention():
 # Trainer: channel alignment, loss masking, zero-gradient anchors
 # --------------------------------------------------------------------------- #
 def _trainer_args(**overrides):
-    args = argparse.Namespace(
+    args = PolicyIterationArgs(
+        stage="distill",
+        ckpt="theta.pt",
+        out_dir="out",
         lambda_ce=1.0,
         lambda_ret=1.0,
         train_oracle=False,

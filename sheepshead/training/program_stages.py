@@ -6,17 +6,22 @@ operator to run. One function per stage; nothing here runs anything.
 from __future__ import annotations
 
 import os
-import sys
 from typing import TypedDict
 
+from sheepshead.training.distill_corpus import CorpusArgs
+from sheepshead.training.distill_corpus import build_parser as corpus_parser
+from sheepshead.training.exploitability_audit import AuditArgs
+from sheepshead.training.exploitability_audit import build_parser as audit_parser
+from sheepshead.training.oracle_gate import OfflineGateArgs
+from sheepshead.training.oracle_gate import build_parser as gate_parser
+from sheepshead.training.policy_iteration import PolicyIterationArgs
+from sheepshead.training.policy_iteration import build_parser as iteration_parser
+from sheepshead.training.pretrain_oracle import GenerateArgs, PretrainArgs
+from sheepshead.training.pretrain_oracle import build_parser as oracle_parser
 from sheepshead.training.program_config import ProgramConfig
 from sheepshead.training.program_run import RunPaths
 from sheepshead.training.stage_args import command
 from sheepshead.training.train_ppo import TrainArgs, build_arg_parser, episode_of
-
-
-def py(module: str, *args: str) -> list[str]:
-    return [sys.executable, "-m", module, *args]
 
 
 class WorkerOptions(TypedDict):
@@ -64,41 +69,33 @@ def bootstrap_trainer(cfg: ProgramConfig, resume: str | None) -> list[str]:
 
 def oracle_generate(cfg: ProgramConfig, paths: RunPaths) -> list[str]:
     """Phase 1: the oracle's dataset, played by the bootstrap."""
-    return py(
+    return command(
         "sheepshead.training.pretrain_oracle",
-        "generate",
-        "--ckpt",
-        paths.bootstrap_final,
-        "--episodes",
-        str(cfg.oracle.episodes),
-        "--workers",
-        str(cfg.num_workers),
-        "--gamma",
-        str(cfg.oracle.gamma),
-        "--seed",
-        str(cfg.seed),
-        "--out",
-        paths.oracle_dataset,
+        oracle_parser(),
+        GenerateArgs(
+            ckpt=paths.bootstrap_final,
+            episodes=cfg.oracle.episodes,
+            workers=cfg.num_workers,
+            gamma=cfg.oracle.gamma,
+            seed=cfg.seed,
+            out=paths.oracle_dataset,
+        ),
     )
 
 
 def oracle_pretrain(cfg: ProgramConfig, paths: RunPaths) -> list[str]:
     """Phase 1 without a control architecture: one fit, no gate."""
-    return py(
+    return command(
         "sheepshead.training.pretrain_oracle",
-        "pretrain",
-        "--dataset",
-        paths.oracle_dataset,
-        "--arch",
-        cfg.arch,
-        "--max-epochs",
-        str(cfg.oracle.max_epochs),
-        "--patience",
-        str(cfg.oracle.patience),
-        "--seed",
-        str(cfg.seed),
-        "--out",
-        paths.oracle_init,
+        oracle_parser(),
+        PretrainArgs(
+            dataset=paths.oracle_dataset,
+            arch=cfg.arch,
+            max_epochs=cfg.oracle.max_epochs,
+            patience=cfg.oracle.patience,
+            seed=cfg.seed,
+            out=paths.oracle_init,
+        ),
     )
 
 
@@ -107,25 +104,19 @@ def oracle_offline_gate(cfg: ProgramConfig, paths: RunPaths) -> list[str]:
     seed, and the gate verdict."""
     ora = cfg.oracle
     assert ora.control_arch is not None
-    return py(
+    return command(
         "sheepshead.training.oracle_gate",
-        "offline",
-        "--dataset",
-        paths.oracle_dataset,
-        "--out-dir",
-        paths.oracle_gate_dir,
-        "--arch",
-        cfg.arch,
-        "--control-arch",
-        ora.control_arch,
-        "--seeds",
-        ",".join(str(s) for s in ora.gate_seeds),
-        "--dev-max",
-        str(ora.offline_dev_max),
-        "--max-epochs",
-        str(ora.max_epochs),
-        "--patience",
-        str(ora.patience),
+        gate_parser(),
+        OfflineGateArgs(
+            dataset=paths.oracle_dataset,
+            out_dir=paths.oracle_gate_dir,
+            arch=cfg.arch,
+            control_arch=ora.control_arch,
+            seeds=",".join(str(s) for s in ora.gate_seeds),
+            dev_max=ora.offline_dev_max,
+            max_epochs=ora.max_epochs,
+            patience=ora.patience,
+        ),
     )
 
 
@@ -178,43 +169,29 @@ def corpus(cfg: ProgramConfig, k: int, theta_k: str, corpus_dir: str) -> list[st
     --resume continues a partial corpus (an interrupted run) at the games
     its flushed shards lack, and starts fresh without one."""
     pi = cfg.policy_iteration
-    cmd = py(
+    return command(
         "sheepshead.training.distill_corpus",
-        "--resume",
-        "--ckpt",
-        theta_k,
-        "--out-dir",
-        corpus_dir,
-        "--games",
-        str(pi.games),
-        "--workers",
-        str(cfg.num_workers),
-        "--seed",
-        str(pi.corpus_seed_base + k),
-        "--p-base",
-        str(pi.p_base),
-        "--boost-lead",
-        str(pi.boost_lead),
-        "--boost-cs",
-        str(pi.boost_cs),
-        "--p-min",
-        str(pi.p_min),
-        "--p-max",
-        str(pi.p_max),
-        "--iters",
-        str(pi.iters),
-        "--replicates",
-        str(pi.replicates),
-        "--node-telemetry",
-        os.path.join(corpus_dir, "nodes.jsonl"),
+        corpus_parser(),
+        CorpusArgs(
+            resume=True,
+            ckpt=theta_k,
+            out_dir=corpus_dir,
+            games=pi.games,
+            workers=cfg.num_workers,
+            seed=pi.corpus_seed_base + k,
+            p_base=pi.p_base,
+            boost_lead=pi.boost_lead,
+            boost_cs=pi.boost_cs,
+            p_min=pi.p_min,
+            p_max=pi.p_max,
+            iters=pi.iters,
+            replicates=pi.replicates,
+            node_telemetry=os.path.join(corpus_dir, "nodes.jsonl"),
+            iters_schedule=pi.iters_schedule or None,
+            search_leasters=pi.search_leasters,
+            routed_encoder=pi.routed_encoder or None,
+        ),
     )
-    if pi.iters_schedule:
-        cmd += ["--iters-schedule", pi.iters_schedule]
-    if pi.search_leasters:
-        cmd.append("--search-leasters")
-    if pi.routed_encoder:
-        cmd += ["--routed-encoder", pi.routed_encoder]
-    return cmd
 
 
 def distill(
@@ -222,34 +199,28 @@ def distill(
 ) -> list[str]:
     """Phase 3: the targets from the corpus, then the distillation."""
     pi = cfg.policy_iteration
-    cmd = py(
-        "sheepshead.training.policy_iteration",
-        "all",
-        "--corpus-dir",
-        corpus_dir,
-        "--ckpt",
-        theta_k,
-        "--out-dir",
-        it_dir,
-        "--trunk-epochs",
-        str(pi.trunk_epochs),
-        "--lr",
-        str(pi.lr),
-        "--lambda-ret",
-        str(pi.lambda_ret),
-        "--head-epochs",
-        str(pi.head_epochs if pi.head_epochs is not None else pi.head_epochs_default),
+    args = PolicyIterationArgs(
+        stage="all",
+        corpus_dir=corpus_dir,
+        ckpt=theta_k,
+        out_dir=it_dir,
+        trunk_epochs=pi.trunk_epochs,
+        lr=pi.lr,
+        lambda_ret=pi.lambda_ret,
+        head_epochs=(
+            pi.head_epochs if pi.head_epochs is not None else pi.head_epochs_default
+        ),
+        eta=pi.eta,
     )
-    for name, val in (
-        ("--holdout-frac", pi.holdout_frac),
-        ("--buffer-episodes", pi.buffer_episodes),
-        ("--batch-segments", pi.batch_segments),
-        ("--probe-games", pi.probe_games),
-        ("--eta", pi.eta),
-    ):
-        if val is not None:
-            cmd += [name, str(val)]
-    return cmd
+    if pi.holdout_frac is not None:
+        args.holdout_frac = pi.holdout_frac
+    if pi.buffer_episodes is not None:
+        args.buffer_episodes = pi.buffer_episodes
+    if pi.batch_segments is not None:
+        args.batch_segments = pi.batch_segments
+    if pi.probe_games is not None:
+        args.probe_games = pi.probe_games
+    return command("sheepshead.training.policy_iteration", iteration_parser(), args)
 
 
 def cert(
@@ -264,29 +235,21 @@ def cert(
     when given (the bidding phase's result), against ``baseline``. The
     head-routed reads run only for a distill candidate."""
     pi = cfg.policy_iteration
-    cmd = py(
+    return command(
         "sheepshead.training.policy_iteration",
-        "cert",
-        "--ckpt",
-        baseline,
-        "--out-dir",
-        out_dir,
+        iteration_parser(),
+        PolicyIterationArgs(
+            stage="cert",
+            ckpt=baseline,
+            out_dir=out_dir,
+            candidate=candidate or None,
+            cert_games=pi.cert_games,
+            cert_seeds=pi.cert_seeds,
+            h2h_deals=pi.cert_h2h_deals,
+            routed_reads=routed and pi.routed_reads,
+            no_bars=cfg.smoke,
+        ),
     )
-    if candidate:
-        cmd += ["--candidate", candidate]
-    cmd += [
-        "--cert-games",
-        str(pi.cert_games),
-        "--cert-seeds",
-        str(pi.cert_seeds),
-        "--h2h-deals",
-        str(pi.cert_h2h_deals),
-    ]
-    if not (routed and pi.routed_reads):
-        cmd.append("--no-routed-reads")
-    if cfg.smoke:
-        cmd.append("--no-bars")
-    return cmd
 
 
 def bidding_trainer(
@@ -321,20 +284,17 @@ def bidding_trainer(
 
 def exploit_audit(cfg: ProgramConfig, release: str) -> list[str]:
     """Phase 4: the one-time exploitability audit of the release."""
-    return py(
+    return command(
         "sheepshead.training.exploitability_audit",
-        "--main-ckpt",
-        release,
-        "--run-name",
-        f"{cfg.run_name}/final/exploit",
-        "--episodes",
-        str(cfg.final.exploit_episodes),
-        "--gate-deals",
-        str(cfg.final.exploit_gate_deals),
-        "--num-workers",
-        str(cfg.num_workers),
-        "--seed",
-        str(cfg.seed),
+        audit_parser(),
+        AuditArgs(
+            main_ckpt=release,
+            run_name=f"{cfg.run_name}/final/exploit",
+            episodes=cfg.final.exploit_episodes,
+            gate_deals=cfg.final.exploit_gate_deals,
+            num_workers=cfg.num_workers,
+            seed=cfg.seed,
+        ),
     )
 
 

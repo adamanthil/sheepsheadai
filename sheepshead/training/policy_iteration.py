@@ -55,6 +55,7 @@ import os
 import random
 import sys
 import time
+from dataclasses import dataclass
 
 import numpy as np
 import torch
@@ -71,6 +72,7 @@ from sheepshead.rl.corpus_rows import (
     shard_paths,
     sorted_valid_to_dense,
 )
+from sheepshead.training.stage_args import default_of, parse
 
 # Rows per tilt batch in the target stage.
 TARGET_BATCH_ROWS = 2048
@@ -238,11 +240,13 @@ def searched_rows(shards: list[dict], action_size: int) -> dict:
     }
 
 
-def stage_target(args) -> dict:
+def stage_target(args: PolicyIterationArgs) -> dict:
     """Write the targeted corpus: on every searched play row, the tilt of
     theta_k's act-time policy by the row's own centered search Q."""
     log = _log_to(os.path.join(args.out_dir, "policy_iteration.log"))
-    shards, manifest = load_corpus(args.corpus_dir)
+    corpus_dir = args.corpus_dir
+    assert corpus_dir is not None  # main() requires it for this stage
+    shards, manifest = load_corpus(corpus_dir)
     if manifest.get("row_schema", 1) < 4:
         raise SystemExit(
             "corpus needs row schema 4 (searched rows labeled 'searched'); an "
@@ -318,7 +322,7 @@ def stage_target(args) -> dict:
         json.dump(
             {
                 **manifest,
-                "targeted_from": os.path.abspath(args.corpus_dir),
+                "targeted_from": os.path.abspath(corpus_dir),
                 "policy_iteration_target": report,
             },
             f,
@@ -518,7 +522,7 @@ def kd_kl(anchor_flat: torch.Tensor, logits_flat: torch.Tensor) -> torch.Tensor:
     return (p_ref * (log_p_ref - logp_cur)).sum(dim=-1)
 
 
-def distill_losses(agent, minibatch, forward, flat, dchan, args):
+def distill_losses(agent, minibatch, forward, flat, dchan, args: PolicyIterationArgs):
     """Total loss + telemetry for one minibatch: weighted CE on targeted
     rows, retention KL on retention rows, value / aux / oracle regression
     on every row."""
@@ -596,7 +600,7 @@ def oracle_loss_for_batch(agent, batch, kinds, minibatch):
     return loss
 
 
-def run_epoch(agent, episodes, args, train: bool):
+def run_epoch(agent, episodes, args: PolicyIterationArgs, train: bool):
     """One pass over ``episodes`` in buffer-sized chunks; returns the
     row-weighted mean telemetry and the step count."""
     totals: dict[str, float] = {}
@@ -728,7 +732,7 @@ def fmt_stats(stats: dict) -> str:
     return "  ".join(parts)
 
 
-def stage_distill(args) -> list[str]:
+def stage_distill(args: PolicyIterationArgs) -> list[str]:
     log = _log_to(os.path.join(args.out_dir, "policy_iteration.log"))
     targeted_dir = os.path.join(args.out_dir, TARGETED_SUBDIR)
     random.seed(args.seed)
@@ -836,7 +840,7 @@ def stage_distill(args) -> list[str]:
 # --------------------------------------------------------------------------- #
 # cert
 # --------------------------------------------------------------------------- #
-def stage_cert(args) -> dict:
+def stage_cert(args: PolicyIterationArgs) -> dict:
     """The adoption battery on ``--candidate`` (default: distill_best.json's
     epoch) against theta_k (``--ckpt``): greedy probes at n=CERT_GAMES on
     the fixed CERT_SEEDS, the duplicate h2h vs theta_k with its leaster-hand
@@ -908,7 +912,7 @@ def stage_cert(args) -> dict:
         f"(n={h2h['leaster']['n']})"
     )
     routed = {}
-    if getattr(args, "routed_reads", True):
+    if args.routed_reads:
         from sheepshead.eval.head_routed_h2h import routed_h2h
 
         # §20.14 step 5: the play-only route (bidding from theta_k) is the
@@ -952,7 +956,7 @@ def stage_cert(args) -> dict:
             f"{theta_means['play_logit_spread_med']:.2f}"
         )
     # --no-bars (validation runs only): record the battery, enforce nothing.
-    enforced = not getattr(args, "no_bars", False)
+    enforced = not args.no_bars
     result = {
         "candidate": candidate,
         "theta_k": args.ckpt,
@@ -988,59 +992,141 @@ def stage_cert(args) -> dict:
     return result
 
 
+@dataclass
+class PolicyIterationArgs:
+    """The iteration's arguments; ``build_parser`` documents each."""
+
+    stage: str
+    ckpt: str
+    out_dir: str
+    corpus_dir: str | None = None
+    seed: int = 0
+    holdout_frac: float = 0.10
+    buffer_episodes: int = 250
+    batch_segments: int = 32
+    eta: float = 0.014
+    tilt_max: float = 8.0
+    trunk_epochs: int = 6
+    head_epochs: int = 4
+    lr: float = 3e-5
+    head_lr: float = 1e-3
+    lambda_ce: float = 1.0
+    lambda_ret: float = 10.0
+    train_oracle: bool = True
+    probe_games: int = 500
+    candidate: str | None = None
+    cert_seeds: int = len(CERT_SEEDS)
+    cert_games: int = CERT_GAMES
+    h2h_deals: int = CERT_H2H_DEALS
+    routed_reads: bool = True
+    no_bars: bool = False
+
+
 # --------------------------------------------------------------------------- #
 # CLI
 # --------------------------------------------------------------------------- #
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("stage", choices=("target", "distill", "cert", "all"))
-    ap.add_argument("--corpus-dir", default=None, help="schema-4 corpus")
+    ap.add_argument(
+        "--corpus-dir",
+        default=default_of(PolicyIterationArgs, "corpus_dir"),
+        help="schema-4 corpus",
+    )
     ap.add_argument("--ckpt", required=True, help="theta_k, the corpus's generator")
     ap.add_argument("--out-dir", required=True)
-    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--seed", type=int, default=default_of(PolicyIterationArgs, "seed"))
     ap.add_argument(
         "--holdout-frac",
         type=float,
-        default=0.10,
+        default=default_of(PolicyIterationArgs, "holdout_frac"),
         help="game-level holdout of the distill; its target KL is a fidelity "
         "read and selects nothing",
     )
-    ap.add_argument("--buffer-episodes", type=int, default=250)
-    ap.add_argument("--batch-segments", type=int, default=32)
+    ap.add_argument(
+        "--buffer-episodes",
+        type=int,
+        default=default_of(PolicyIterationArgs, "buffer_episodes"),
+    )
+    ap.add_argument(
+        "--batch-segments",
+        type=int,
+        default=default_of(PolicyIterationArgs, "batch_segments"),
+    )
     tgt = ap.add_argument_group("target")
     tgt.add_argument(
         "--eta",
         type=float,
-        default=0.014,
+        default=default_of(PolicyIterationArgs, "eta"),
         help="tilt temperature in advantage units, one value for every row "
         "(0.014: the label-only step matched to the 1.0 recipe's target KL)",
     )
-    tgt.add_argument("--tilt-max", type=float, default=8.0, help="|z| clip (nats)")
+    tgt.add_argument(
+        "--tilt-max",
+        type=float,
+        default=default_of(PolicyIterationArgs, "tilt_max"),
+        help="|z| clip (nats)",
+    )
     dst = ap.add_argument_group("distill")
     # §20.14 step 4 (pinned 2026-09-12): six trunk epochs at 3e-5, then
     # bilinear-only head epochs at 1e-3; retention KL x10.
-    dst.add_argument("--trunk-epochs", type=int, default=6)
-    dst.add_argument("--head-epochs", type=int, default=4)
-    dst.add_argument("--lr", type=float, default=3e-5)
-    dst.add_argument("--head-lr", type=float, default=1e-3)
-    dst.add_argument("--lambda-ce", type=float, default=1.0)
-    dst.add_argument("--lambda-ret", type=float, default=10.0)
-    dst.add_argument("--no-oracle", dest="train_oracle", action="store_false")
-    dst.add_argument("--probe-games", type=int, default=500)
+    dst.add_argument(
+        "--trunk-epochs",
+        type=int,
+        default=default_of(PolicyIterationArgs, "trunk_epochs"),
+    )
+    dst.add_argument(
+        "--head-epochs",
+        type=int,
+        default=default_of(PolicyIterationArgs, "head_epochs"),
+    )
+    dst.add_argument("--lr", type=float, default=default_of(PolicyIterationArgs, "lr"))
+    dst.add_argument(
+        "--head-lr", type=float, default=default_of(PolicyIterationArgs, "head_lr")
+    )
+    dst.add_argument(
+        "--lambda-ce", type=float, default=default_of(PolicyIterationArgs, "lambda_ce")
+    )
+    dst.add_argument(
+        "--lambda-ret",
+        type=float,
+        default=default_of(PolicyIterationArgs, "lambda_ret"),
+    )
+    dst.add_argument(
+        "--no-oracle",
+        dest="train_oracle",
+        action="store_false",
+        default=default_of(PolicyIterationArgs, "train_oracle"),
+    )
+    dst.add_argument(
+        "--probe-games",
+        type=int,
+        default=default_of(PolicyIterationArgs, "probe_games"),
+    )
     crt = ap.add_argument_group("cert")
-    crt.add_argument("--candidate", default=None)
-    crt.add_argument("--cert-seeds", type=int, default=len(CERT_SEEDS))
-    crt.add_argument("--cert-games", type=int, default=CERT_GAMES)
-    crt.add_argument("--h2h-deals", type=int, default=CERT_H2H_DEALS)
+    crt.add_argument(
+        "--candidate", default=default_of(PolicyIterationArgs, "candidate")
+    )
+    crt.add_argument(
+        "--cert-seeds", type=int, default=default_of(PolicyIterationArgs, "cert_seeds")
+    )
+    crt.add_argument(
+        "--cert-games", type=int, default=default_of(PolicyIterationArgs, "cert_games")
+    )
+    crt.add_argument(
+        "--h2h-deals", type=int, default=default_of(PolicyIterationArgs, "h2h_deals")
+    )
     crt.add_argument(
         "--no-routed-reads",
         dest="routed_reads",
         action="store_false",
+        default=default_of(PolicyIterationArgs, "routed_reads"),
         help="skip the head-routed play-only / bidding-only h2h reads",
     )
     crt.add_argument(
         "--no-bars",
         action="store_true",
+        default=default_of(PolicyIterationArgs, "no_bars"),
         help="record the battery without enforcing the adoption bars "
         "(pipeline validation only — never for a real iteration)",
     )
@@ -1048,7 +1134,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> int:
-    args = build_parser().parse_args(argv)
+    args = parse(build_parser(), PolicyIterationArgs, argv)
     os.makedirs(args.out_dir, exist_ok=True)
     if args.stage in ("target", "distill", "all") and not args.corpus_dir:
         raise SystemExit(f"stage {args.stage} needs --corpus-dir")

@@ -7,6 +7,16 @@ from dataclasses import dataclass
 
 import pytest
 
+from sheepshead.training.distill_corpus import CorpusArgs
+from sheepshead.training.distill_corpus import build_parser as corpus_parser
+from sheepshead.training.exploitability_audit import AuditArgs
+from sheepshead.training.exploitability_audit import build_parser as audit_parser
+from sheepshead.training.oracle_gate import OfflineGateArgs
+from sheepshead.training.oracle_gate import build_parser as gate_parser
+from sheepshead.training.policy_iteration import PolicyIterationArgs
+from sheepshead.training.policy_iteration import build_parser as iteration_parser
+from sheepshead.training.pretrain_oracle import GenerateArgs, PretrainArgs
+from sheepshead.training.pretrain_oracle import build_parser as oracle_parser
 from sheepshead.training.stage_args import argv_of, command, default_of, parse
 from sheepshead.training.train_ppo import TrainArgs, build_arg_parser
 
@@ -58,3 +68,34 @@ def test_the_trainer_parser_and_dataclass_agree():
     cmd = command("sheepshead.training.train_ppo", build_arg_parser(), args)
     assert cmd[:3] == [sys.executable, "-m", "sheepshead.training.train_ppo"]
     assert parse(build_arg_parser(), TrainArgs, cmd[3:]) == args
+
+
+def _round_trip(build_parser, args):
+    argv = argv_of(build_parser(), args)
+    assert parse(build_parser(), type(args), argv) == args
+
+
+def test_the_corpus_parser_and_dataclass_agree():
+    _round_trip(corpus_parser, CorpusArgs(ckpt="c.pt", out_dir="o", games=3))
+
+
+def test_the_policy_iteration_parser_and_dataclass_agree():
+    _round_trip(
+        iteration_parser, PolicyIterationArgs(stage="cert", ckpt="c.pt", out_dir="o")
+    )
+
+
+def test_the_oracle_parser_and_dataclasses_agree():
+    _round_trip(oracle_parser, GenerateArgs(ckpt="c.pt", out="o"))
+    _round_trip(oracle_parser, PretrainArgs(dataset="d.pt", out="o"))
+
+
+def test_the_offline_gate_parser_and_dataclass_agree():
+    _round_trip(
+        gate_parser,
+        OfflineGateArgs(dataset="d.pt", out_dir="o", arch="a", control_arch="b"),
+    )
+
+
+def test_the_audit_parser_and_dataclass_agree():
+    _round_trip(audit_parser, AuditArgs(main_ckpt="m.pt"))
