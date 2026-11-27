@@ -31,9 +31,11 @@ iteration from a frozen theta_k corpus to a certified candidate.
              fidelity check and selects nothing (CE_Teacher_Design §20.13
              add. 31: the KL-best epoch left +0.003 of certified play on
              the table).
-    cert     The adoption battery: n=1000 greedy probes on 4 fixed seeds,
-             duplicate h2h vs theta_k (with the leaster-hand paired score),
-             the pre-registered bars; writes cert.json.
+    cert     The adoption battery: n=1000 greedy probes on 4 fixed seeds
+             (of the candidate, and of theta_k for the relative
+             play-logit-spread bar), duplicate h2h vs theta_k (with the
+             leaster-hand paired score), the pre-registered bars, and the
+             informational JD reveal reads; writes cert.json.
     all      fit -> target -> distill (cert is run on the chosen epoch).
 
 Literature (per stage): Fay & Herriot 1979 and Efron & Morris 1975 (the
@@ -69,7 +71,7 @@ import torch.nn.functional as F
 
 from sheepshead.agent import ppo as ppo_module
 from sheepshead.agent.ppo import load_agent
-from sheepshead.eval.health_probe import greedy_health_probe
+from sheepshead.eval.health_probe import greedy_health_probe, pooled_jd_reveal
 from sheepshead.game import ACTIONS, TRUMP
 from sheepshead.rewards import RETURN_SCALE
 from sheepshead.rl.corpus_rows import (
@@ -127,7 +129,13 @@ CERT_BARS = {
     # first distill read 1.7%, trending down. The bar guards against a
     # regression toward the seed's 7%, not for the finished-run value.
     "t0_trump_lead_max": 4.0,
-    "play_logit_spread_min": 3.6,
+    # Operator decision 2026-11-26 (Sheepshead_2.0_Plan_202611 section 5):
+    # the candidate's median play-logit spread may sit at most this far
+    # below theta_k's, read in the same cert on the same seeds. The bar
+    # was an absolute 3.6, one lineage's starting spread; label-only
+    # students read 3.1-3.3 at iteration 1 while gaining +0.015 to +0.022,
+    # and the collapse the bar guards against (3.56 -> 2.12) still fails.
+    "play_logit_spread_drop_max": 0.3,
     # bidding-only route (§20.14 step 6): flag the iteration if the bidding
     # heads drifted below this at 2 SE.
     "bidding_route_min": -0.003,
@@ -1238,39 +1246,49 @@ def stage_cert(args) -> dict:
             candidate = json.load(f)["checkpoint"]
     if not candidate:
         raise SystemExit("no candidate checkpoint (distill_best.json names none)")
-    agent = load_agent(candidate)
-    probes = []
-    for seed in CERT_SEEDS[: args.cert_seeds]:
-        t0 = time.time()
-        probe = greedy_health_probe(agent, n_games=args.cert_games, seed=seed)
-        probes.append(probe)
-        log(
-            f"[cert] probe seed {seed} ({(time.time() - t0) / 60:.0f} min): "
-            + "  ".join(
-                f"{k} {probe[k]:.1f}"
-                for k in (
-                    "called_suit_lead_rate",
-                    "t0_trump_lead_rate",
-                    "partner_trump_lead_rate",
-                    "pick_rate",
-                    "leaster_rate",
-                    "alone_rate",
-                    "play_logit_spread_med",
-                )
+    probe_keys = (
+        "called_suit_lead_rate",
+        "t0_trump_lead_rate",
+        "partner_trump_lead_rate",
+        "pick_rate",
+        "leaster_rate",
+        "alone_rate",
+        "play_logit_spread_med",
+    )
+
+    def probe_battery(ckpt: str, label: str) -> tuple[list, dict]:
+        agent = load_agent(ckpt)
+        probes = []
+        for seed in CERT_SEEDS[: args.cert_seeds]:
+            t0 = time.time()
+            probe = greedy_health_probe(agent, n_games=args.cert_games, seed=seed)
+            probes.append(probe)
+            log(
+                f"[cert] {label} probe seed {seed} ({(time.time() - t0) / 60:.0f} min): "
+                + "  ".join(f"{k} {probe[k]:.1f}" for k in probe_keys)
             )
-        )
-    means = {
-        k: float(np.mean([p[k] for p in probes]))
-        for k in (
-            "called_suit_lead_rate",
-            "t0_trump_lead_rate",
-            "partner_trump_lead_rate",
-            "pick_rate",
-            "leaster_rate",
-            "alone_rate",
-            "play_logit_spread_med",
-        )
+        return probes, {k: float(np.mean([p[k] for p in probes])) for k in probe_keys}
+
+    probes, means = probe_battery(candidate, "candidate")
+    # theta_k on the same seeds: the referent of the relative spread bar.
+    theta_probes, theta_means = probe_battery(args.ckpt, "theta_k")
+    spread_drop = theta_means["play_logit_spread_med"] - means["play_logit_spread_med"]
+    # Informational only (operator, 2026-11-26): when a non-picker JD holder
+    # gives the partner away. No bar, no rule reads these.
+    jd_reveal = {
+        "candidate": pooled_jd_reveal(probes),
+        "theta_k": pooled_jd_reveal(theta_probes),
     }
+    for label, jd in jd_reveal.items():
+        log(
+            f"[cert] JD reveal ({label}, informational): mean trick "
+            f"{jd['jd_reveal_trick_mean']:.2f} over {jd['jd_reveals']} reveals "
+            f"({jd['jd_reveal_forced_rate']:.1f}% forced), by trick "
+            + "/".join(f"{x:.0f}" for x in jd["jd_reveal_trick_share"])
+            + f"; trick-0 JD rate {jd['jd_t0_jd_rate']:.1f}% of "
+            f"{jd['jd_t0_choice_nodes']} choice nodes "
+            f"({jd['jd_t0_lead_jd_rate']:.1f}% of {jd['jd_t0_lead_nodes']} leads)"
+        )
     t0 = time.time()
     h2h = h2h_duplicate(candidate, args.ckpt, n_deals_per_mode=args.h2h_deals)
     log(
@@ -1318,8 +1336,12 @@ def stage_cert(args) -> dict:
         failures.append(f"partner trump lead {means['partner_trump_lead_rate']:.1f}")
     if means["t0_trump_lead_rate"] > CERT_BARS["t0_trump_lead_max"]:
         failures.append(f"t0 defender trump lead {means['t0_trump_lead_rate']:.1f}")
-    if means["play_logit_spread_med"] < CERT_BARS["play_logit_spread_min"]:
-        failures.append(f"play logit spread {means['play_logit_spread_med']:.2f}")
+    if spread_drop > CERT_BARS["play_logit_spread_drop_max"]:
+        failures.append(
+            f"play logit spread {means['play_logit_spread_med']:.2f} is "
+            f"{spread_drop:.2f} below theta_k's "
+            f"{theta_means['play_logit_spread_med']:.2f}"
+        )
     # --no-bars (validation runs only): record the battery, enforce nothing.
     enforced = not getattr(args, "no_bars", False)
     result = {
@@ -1330,6 +1352,10 @@ def stage_cert(args) -> dict:
         "failures": failures,
         "probes": probes,
         "probe_means": means,
+        "theta_k_probes": theta_probes,
+        "theta_k_probe_means": theta_means,
+        "play_logit_spread_drop": spread_drop,
+        "jd_reveal": jd_reveal,
         "h2h": h2h,
         "routed": routed,
         # The compounding statistic for stop_rules: play-only route when
