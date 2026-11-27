@@ -54,7 +54,22 @@ class WorkerJob:
 WORKER_STATE: dict = {}
 
 
-def _apply_inference_options(init_args: dict) -> None:
+@dataclass
+class WorkerInit:
+    """What the main process hands each worker at spawn (a worker cannot
+    read the parent's arguments)."""
+
+    arch: str
+    members_dir: str
+    weight_path_base: str
+    base_seed: int
+    reward_mode: str = "terminal"
+    worker_device: str | None = None
+    worker_compile: str | None = None
+    worker_compile_granularity: int = 32
+
+
+def _apply_inference_options(init: WorkerInit) -> None:
     """Apply the opt-in worker inference options, before anything builds a
     network or a teacher.
 
@@ -72,53 +87,36 @@ def _apply_inference_options(init_args: dict) -> None:
     Measured together (M1 Max, 8 workers, steady state): 1.36x on committee
     search. See notebooks/Distributed_Inference_202608.md §5.5-§5.6.
     """
-    device = init_args.get("worker_device")
+    device = init.worker_device
     if device:
         from sheepshead.agent import ppo as ppo_module
 
         ppo_module.device = torch.device(device)
 
-    routed = init_args.get("worker_routed_encoder")
-    compile_mode = init_args.get("worker_compile")
-    if routed:
-        # Routing keeps the process on CPU and ships only committee-scale
-        # encode batches to a compiled shadow on the device — the measured
-        # 1.50x (vs 1.09x for whole-agent MPS, §16.6). The shadow copies the
-        # live weights lazily on first routed batch; league_worker_play
-        # re-syncs it after every weight refresh.
-        from sheepshead.agent.compiled_encoder import enable_routed_encoder
-
-        enable_routed_encoder(
-            int(init_args.get("worker_compile_granularity", 32)),
-            compile_mode,
-            device=routed,
-        )
-    elif compile_mode:
+    if init.worker_compile:
         from sheepshead.agent.compiled_encoder import enable_compiled_encoder
 
-        enable_compiled_encoder(
-            int(init_args.get("worker_compile_granularity", 32)), compile_mode
-        )
+        enable_compiled_encoder(init.worker_compile_granularity, init.worker_compile)
 
 
-def league_worker_init(init_args: dict) -> None:
+def league_worker_init(init: WorkerInit) -> None:
     import torch as _torch
 
     _torch.set_num_threads(1)
-    _apply_inference_options(init_args)
+    _apply_inference_options(init)
     # Workers only act: a limited-critic agent whatever the main process
     # trains with (the oracle observation is captured from the game, not
     # from a network).
-    agent = PPOAgent(len(ACTIONS), arch=init_args.get("arch", "full"))
-    seed = init_args["base_seed"] ^ (os.getpid() & 0xFFFFFFFF)
+    agent = PPOAgent(len(ACTIONS), arch=init.arch)
+    seed = init.base_seed ^ (os.getpid() & 0xFFFFFFFF)
     random.seed(seed)
     WORKER_STATE.clear()
     WORKER_STATE.update(
         {
             "agent": agent,
-            "members_dir": init_args["members_dir"],
-            "weight_path_base": init_args["weight_path_base"],
-            "reward_mode": init_args.get("reward_mode", "terminal"),
+            "members_dir": init.members_dir,
+            "weight_path_base": init.weight_path_base,
+            "reward_mode": init.reward_mode,
             "version": 0,
             "cache": {},
         }

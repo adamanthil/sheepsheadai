@@ -82,15 +82,15 @@ def test_options_are_applied_before_the_agent_is_built(restore_globals, stub_com
     league_worker.PPOAgent = RecordingAgent
     try:
         league_worker.league_worker_init(
-            {
-                "arch": ARCH,
-                "members_dir": ".",
-                "weight_path_base": "unused",
-                "base_seed": 0,
-                "worker_device": "cpu",
-                "worker_compile": "default",
-                "worker_compile_granularity": 16,
-            }
+            league_worker.WorkerInit(
+                arch=ARCH,
+                members_dir=".",
+                weight_path_base="unused",
+                base_seed=0,
+                worker_device="cpu",
+                worker_compile="default",
+                worker_compile_granularity=16,
+            )
         )
     finally:
         league_worker.PPOAgent = original
@@ -104,12 +104,9 @@ def test_absent_options_change_nothing(restore_globals, stub_compiler):
     are opt-in because goldens cannot pass against them."""
     before = ppo_module.device
     league_worker.league_worker_init(
-        {
-            "arch": ARCH,
-            "members_dir": ".",
-            "weight_path_base": "unused",
-            "base_seed": 0,
-        }
+        league_worker.WorkerInit(
+            arch=ARCH, members_dir=".", weight_path_base="unused", base_seed=0
+        )
     )
     assert ppo_module.device is before
     assert stub_compiler == []
@@ -155,10 +152,10 @@ def test_the_flags_reach_the_pool_initargs():
     finally:
         trainer.get_context = original
 
-    init_args = captured["initargs"][0]
-    assert init_args["worker_device"] == "mps"
-    assert init_args["worker_compile"] == "reduce-overhead"
-    assert init_args["worker_compile_granularity"] == 64
+    init = captured["initargs"][0]
+    assert init.worker_device == "mps"
+    assert init.worker_compile == "reduce-overhead"
+    assert init.worker_compile_granularity == 64
 
 
 def test_a_bare_worker_compile_means_default_mode():

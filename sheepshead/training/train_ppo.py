@@ -92,7 +92,11 @@ from sheepshead.training.league_streams import (
     parallel_stream,
     sequential_stream,
 )
-from sheepshead.training.league_worker import league_worker_init, publish_weights
+from sheepshead.training.league_worker import (
+    WorkerInit,
+    league_worker_init,
+    publish_weights,
+)
 from sheepshead.training.oracle_gate import (
     ONLINE_EV_MARGIN,
     ONLINE_SIGMA_MARGIN,
@@ -558,18 +562,16 @@ def spawn_worker_pool(args: TrainArgs, league: League, context: MainPhaseContext
         processes=args.num_workers,
         initializer=league_worker_init,
         initargs=(
-            {
-                "arch": context.training_agent.arch_name,
-                "members_dir": str(league.members_dir),
-                "weight_path_base": context.weight_sync["base"],
-                "base_seed": args.seed,
-                "critic_mode": "limited",  # workers never train the oracle
-                "oracle_aux_heads": False,
-                "reward_mode": context.reward_mode,
-                "worker_device": args.worker_device,
-                "worker_compile": args.worker_compile,
-                "worker_compile_granularity": args.worker_compile_granularity,
-            },
+            WorkerInit(
+                arch=context.training_agent.arch_name,
+                members_dir=str(league.members_dir),
+                weight_path_base=context.weight_sync["base"],
+                base_seed=args.seed,
+                reward_mode=context.reward_mode,
+                worker_device=args.worker_device,
+                worker_compile=args.worker_compile,
+                worker_compile_granularity=args.worker_compile_granularity,
+            ),
         ),
     )
 
