@@ -97,6 +97,7 @@ from __future__ import annotations
 
 import copy
 import math
+import zlib
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from typing import Literal, NamedTuple, TypedDict, cast
@@ -1135,8 +1136,20 @@ class ISMCTSTeacher:
         return self._build_worlds_batched(real_game, deals, forced_public, observer)
 
     def _fresh_world(self, real_game, deal):
-        """Fresh Game with the determinized hands + blind installed (pre-replay)."""
-        world = Game(partner_selection_mode=real_game.partner_mode_flag)
+        """Fresh Game with the determinized hands + blind installed (pre-replay).
+
+        The world's own RNG is seeded from the deal it holds. A world draws
+        from it once at most, to break a tie for the leaster win, and an
+        unseeded ``Game`` takes OS entropy: two runs of one seeded search
+        then disagreed wherever a leaster playout ended tied. Seeding from
+        the deal keeps the tie-break random across worlds and leaves the
+        search's own random stream untouched."""
+        seed = zlib.crc32(
+            repr(
+                ([deal["initial_hands"][seat] for seat in range(1, 6)], deal["blind"])
+            ).encode()
+        )
+        world = Game(partner_selection_mode=real_game.partner_mode_flag, seed=seed)
         for seat in range(1, 6):
             hand = deal["initial_hands"][seat][:]
             world.players[seat - 1].hand = hand
