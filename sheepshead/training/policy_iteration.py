@@ -1256,6 +1256,9 @@ def stage_cert(args) -> dict:
         "leaster_rate",
         "alone_rate",
         "play_logit_spread_med",
+        "play_top_prob_med",
+        "play_top2_gap_med",
+        "play_band_multi_rate",
     )
 
     def probe_battery(ckpt: str, label: str) -> tuple[list, dict]:
@@ -1267,7 +1270,7 @@ def stage_cert(args) -> dict:
             probes.append(probe)
             log(
                 f"[cert] {label} probe seed {seed} ({(time.time() - t0) / 60:.0f} min): "
-                + "  ".join(f"{k} {probe[k]:.1f}" for k in probe_keys)
+                + "  ".join(f"{k} {probe[k]:.2f}" for k in probe_keys)
             )
         return probes, {k: float(np.mean([p[k] for p in probes])) for k in probe_keys}
 

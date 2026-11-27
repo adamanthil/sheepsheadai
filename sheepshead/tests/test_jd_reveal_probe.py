@@ -23,6 +23,11 @@ def test_the_probe_counts_jd_reveals_consistently():
         # Half the games are JD-partner; a seat reveals at most once a game.
         assert probe["jd_reveals"] <= probe["games"] // 2
         assert 0.0 <= probe["jd_reveal_trick_mean"] <= 5.0
+        # Sharpness at multi-legal play nodes.
+        assert probe["play_nodes"] > 0
+        assert 1.0 / 8 <= probe["play_top_prob_med"] <= 1.0
+        assert 0.0 <= probe["play_top2_gap_med"] <= probe["play_logit_spread_med"]
+        assert 0.0 <= probe["play_band_multi_rate"] <= 100.0
         # The trick-0 splits are subsets of the reads they split.
         assert probe["t0_called_leads"] <= probe["called_leads"]
         assert probe["t0_def_leads_jd"] <= probe["t0_def_leads"]

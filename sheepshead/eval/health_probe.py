@@ -28,6 +28,9 @@ from sheepshead.rewards import (
 )
 
 JD_PLAY_ID = ACTION_IDS["PLAY JD"]
+# The deployed sampler's logit band on play (models/manifest.json): cards
+# more than this many nats under the best are never drawn.
+DEPLOY_PLAY_BAND = 1.0
 
 
 def greedy_health_probe(agent, n_games: int = 200, seed: int = 0) -> Dict:
@@ -60,6 +63,13 @@ def greedy_health_probe(agent, n_games: int = 200, seed: int = 0) -> Dict:
     cs_adherent = 0  # ...that led a called-suit fail (convention C2)
     cs_t0_leads = cs_t0_adherent = 0  # the same at trick 0 only
     play_spreads = []  # legal-play logit spread (max-min) at multi-legal nodes
+    # Sharpness where a deployed sampler feels it (the spread is set by the
+    # worst legal card and can hold while the top cards close up): the top
+    # card's probability, the top-two logit gap, and whether a second card
+    # sits inside the deploy band, at the same multi-legal play nodes.
+    play_top_probs = []
+    play_top2_gaps = []
+    play_band_multi = 0
     # Early-trick defender leads (t0-t2): the search-teacher target nodes
     # (Search_Teacher_Design §12.7 relaunch monitoring spec). Composition of
     # the greedy FAIL lead by point class (policy bias = fat A/10; search
@@ -266,6 +276,11 @@ def greedy_health_probe(agent, n_games: int = 200, seed: int = 0) -> Dict:
                             if len(valid) >= 2:
                                 lv = logits_t[0][[x - 1 for x in valid]]
                                 play_spreads.append(float(lv.max() - lv.min()))
+                                top2 = torch.topk(lv, 2).values
+                                gap = float(top2[0] - top2[1])
+                                play_top2_gaps.append(gap)
+                                play_band_multi += int(gap <= DEPLOY_PLAY_BAND)
+                                play_top_probs.append(float(probs_t.max()))
                                 if is_deflead:
                                     deflead_top1min.append(float(lv.max() - lv.min()))
                                     gcard = ACTIONS[a - 1][5:]
@@ -382,6 +397,18 @@ def greedy_health_probe(agent, n_games: int = 200, seed: int = 0) -> Dict:
             float(np.median(play_spreads)) if play_spreads else 0.0
         ),
         "play_nodes": len(play_spreads),
+        # At the same nodes: median probability of the top card, median
+        # logit gap between the top two cards (nats), and the % of nodes
+        # where a second card is within the deploy band of the best, i.e.
+        # where the deployed sampler can play something other than the
+        # argmax. A head that distillation leaves softer shows here first.
+        "play_top_prob_med": (
+            float(np.median(play_top_probs)) if play_top_probs else 0.0
+        ),
+        "play_top2_gap_med": (
+            float(np.median(play_top2_gaps)) if play_top2_gaps else 0.0
+        ),
+        "play_band_multi_rate": 100.0 * play_band_multi / max(len(play_spreads), 1),
         # Seen-trump memory at the scored play nodes of every seat
         # (informational, §7.1). `acc`: % of the 14 seen/known bits the aux
         # head gets right. `recall`: % of the trumps the seat must remember
