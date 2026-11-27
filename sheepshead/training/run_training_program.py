@@ -1,23 +1,36 @@
 #!/usr/bin/env python3
-"""The release-candidate training program, end to end
-(Training_Program_Redesign_202609 §4-§6): one resumable orchestrator over
-the five phases, driven by a ``ProgramConfig`` that doubles as the
+"""The training program, end to end (Training_Program_Redesign_202609
+§4-§6; Sheepshead_2.0_Plan_202611 section 5): one resumable orchestrator
+over the five phases, driven by a ``ProgramConfig`` that doubles as the
 pre-registration artifact.
 
-  0  bootstrap        train_ppo --phase bootstrap (shaped self-play, 400k)
-  1  oracle           pretrain_oracle generate + pretrain on the bootstrap
+  0  bootstrap        train_ppo --phase bootstrap (shaped self-play, 400k),
+                      then the bootstrap-end panel tripwire.
+  1  oracle           pretrain_oracle generate on the bootstrap, then the
+                      offline oracle gate (oracle_gate offline): both
+                      layouts fit at every seed; the run starts from the
+                      first seed's fit of its own. Without a control
+                      architecture, one pretrain_oracle fit.
   2  league           train_ppo --phase league, one generation per
                       invocation, judged by the marginal-value handoff rule
                       (stop_rules.py): duplicate h2h vs the previous
                       generation, fresh-deal confirmation on a miss, one
                       play-target entropy step, then handoff from the last
                       SETTLED boundary. Panel endpoint, convention battery,
-                      B2 hard bounds and the review gates ride along.
+                      B2 hard bounds and the tripwires ride along.
+                      Generation 1 carries the control oracle as a shadow
+                      critic to the online oracle gate.
   3  policy iteration distill_corpus -> policy_iteration all -> cert ->
                       train_ppo --phase bidding -> cert, per iteration,
-                      until the certified gain is below 2 SE twice.
-  4  final            duplicate h2h vs the reference agents, the one-time
-                      exploitability audit, release.pt.
+                      until the certified gain is below 2 SE twice. The
+                      iteration-1 tripwire and the leaster-hand rule read
+                      each cert.
+  4  final            duplicate h2h vs the reference agents, the release
+                      reads, the one-time exploitability audit, release.pt.
+
+A failed gate or a tripped tripwire stops the run for operator review
+(exit 2). Relaunching is the override: a tripwire or gate already read is
+not read again.
 
 Everything is keyed to on-disk artifacts plus an atomic state.json under
 runs/<run-name>/program/, so re-invoking with the same config converges to
@@ -232,6 +245,8 @@ class Program:
             "league": {"generations": {}, "step_generation": None, "handoff": None},
             "policy_iteration": {"iterations": {}, "theta": None},
             "final": {},
+            "tripwires": {},
+            "oracle_gates": {},
             "events": [],
             "started": _now(),
             "phase_times": {},
@@ -342,6 +357,81 @@ class Program:
             flags += ["--worker-compile", compile_]
         return flags
 
+    def _tripwire(
+        self,
+        name: str,
+        value: float | None,
+        floor: float,
+        what: str,
+        why: str = "a full stage behind 1.0's curve",
+    ):
+        """Read a tripwire once: record it, and halt for review when
+        ``value`` is below ``floor``. One already read (an operator
+        relaunch after a trip, or a resume) is passed without re-reading;
+        ``value = None`` (the instrument did not run) is recorded as
+        unread and never trips."""
+        seen = self.state.setdefault("tripwires", {})
+        if name in seen:
+            if seen[name].get("tripped"):
+                self.log(
+                    f"↷ tripwire {name}: tripped at {seen[name]['value']:+.4f} "
+                    f"(floor {seen[name]['floor']:+.4f}); continuing on the "
+                    "operator's relaunch"
+                )
+            return
+        if value is None:
+            self.log(f"tripwire {name}: not read ({what} unavailable)")
+            return
+        tripped = bool(value < floor)
+        seen[name] = {
+            "value": float(value),
+            "floor": float(floor),
+            "tripped": tripped,
+            "time": _now(),
+        }
+        self._event(
+            f"tripwire {name}: {what} {value:+.4f} against floor {floor:+.4f} -> "
+            + ("TRIPPED" if tripped else "clear"),
+            decision=True,
+        )
+        if tripped:
+            raise NeedsReview(
+                f"tripwire {name}: {what} {value:+.4f} is below {floor:+.4f} "
+                f"({why}); relaunch to continue"
+            )
+
+    @staticmethod
+    def _composite(rec: dict) -> float | None:
+        """Per-deal PANEL-A and PANEL-B mean of a record holding both reads
+        (the two are read on the same deals, so it is their plain mean)."""
+        panel, panel_b = rec.get("panel"), rec.get("panel_b")
+        if not panel or not panel_b:
+            return None
+        return (panel["mean"] + panel_b["mean"]) / 2.0
+
+    def preflight(self) -> None:
+        """Refuse to start a run that would fail, or silently skip a read,
+        weeks in: every reference and panel file must exist now."""
+        cfg = self.cfg
+        needed = {
+            **{f"reference {k}": v for k, v in cfg.final.references.items()},
+            **{f"PANEL-A member {i}": v for i, v in enumerate(cfg.league.panel)},
+            **{f"PANEL-B member {i}": v for i, v in enumerate(cfg.league.panel_b)},
+        }
+        missing = [f"{k} ({v})" for k, v in needed.items() if not os.path.exists(v)]
+        if cfg.final.release_reference not in cfg.final.references and (
+            cfg.final.references
+        ):
+            missing.append(
+                f"release_reference {cfg.final.release_reference!r} is not a reference"
+            )
+        if missing:
+            raise SystemExit(
+                "missing before launch: "
+                + "; ".join(missing)
+                + " (uv run python -m sheepshead.eval.fetch_models)"
+            )
+
     # ------------------------------------------------------------------ #
     # Paths
     # ------------------------------------------------------------------ #
@@ -437,6 +527,42 @@ class Program:
                     )
         self._save_state()
 
+    def bootstrap_tripwire(self) -> None:
+        """Panel reads of the bootstrap's last three checkpoints, the
+        composite the league generations use, and the bootstrap-end
+        tripwire on them (Sheepshead_2.0_Plan_202611 section 5: where the
+        separate bury head would show). The files are named as
+        research/bootstrap_panel_reads names them."""
+        if "bootstrap_end" in self.state.get("tripwires", {}):
+            self._tripwire("bootstrap_end", None, 0.0, "")
+            return
+        cfg = self.cfg
+        rec = self.state.setdefault("bootstrap", {})
+        episodes, step = cfg.bootstrap.episodes, cfg.bootstrap.save_interval
+        ckpts = []
+        for back in (2, 1, 0):
+            path = os.path.join(
+                self.bootstrap_dir,
+                "checkpoints",
+                f"checkpoint_{episodes - back * step}.pt",
+            )
+            ckpts.append(path if os.path.exists(path) else self.bootstrap_final)
+        for key, members, label, stem in (
+            ("panel", cfg.league.panel, "panel", "panel"),
+            ("panel_b", cfg.league.panel_b, "panel-B", "panelB"),
+        ):
+            if key not in rec:
+                rec[key] = self._panel_read(
+                    ckpts, members, f"{label} bootstrap", f"{stem}_boot{episodes}.npz"
+                )
+        self._save_state()
+        self._tripwire(
+            "bootstrap_end",
+            self._composite(rec),
+            cfg.gates.bootstrap_composite_min,
+            "bootstrap-end composite",
+        )
+
     @property
     def seeds_glob(self) -> str:
         return os.path.join(self.seeds_dir, "*.pt")
@@ -482,24 +608,133 @@ class Program:
                 ),
                 "oracle.log",
             )
-        self._run(
-            "oracle pretrain",
-            self._py(
-                "sheepshead.training.pretrain_oracle",
-                "pretrain",
-                "--dataset",
-                dataset,
-                "--max-epochs",
-                str(cfg.oracle.max_epochs),
-                "--patience",
-                str(cfg.oracle.patience),
-                "--seed",
-                str(cfg.seed),
-                "--out",
-                self.oracle_init,
+        ora = cfg.oracle
+        if not ora.control_arch:
+            self._run(
+                "oracle pretrain",
+                self._py(
+                    "sheepshead.training.pretrain_oracle",
+                    "pretrain",
+                    "--dataset",
+                    dataset,
+                    "--arch",
+                    cfg.arch,
+                    "--max-epochs",
+                    str(ora.max_epochs),
+                    "--patience",
+                    str(ora.patience),
+                    "--seed",
+                    str(cfg.seed),
+                    "--out",
+                    self.oracle_init,
+                ),
+                "oracle.log",
+            )
+            return
+        # The offline oracle gate: both layouts at every seed. Its fits are
+        # reused on a relaunch, so an interrupted gate resumes.
+        gate_json = os.path.join(self.oracle_gate_dir, "gate.json")
+        if not os.path.exists(gate_json):
+            self._run(
+                "oracle offline gate",
+                self._py(
+                    "sheepshead.training.oracle_gate",
+                    "offline",
+                    "--dataset",
+                    dataset,
+                    "--out-dir",
+                    self.oracle_gate_dir,
+                    "--arch",
+                    cfg.arch,
+                    "--control-arch",
+                    ora.control_arch,
+                    "--seeds",
+                    ",".join(str(s) for s in ora.gate_seeds),
+                    "--dev-max",
+                    str(ora.offline_dev_max),
+                    "--max-epochs",
+                    str(ora.max_epochs),
+                    "--patience",
+                    str(ora.patience),
+                ),
+                "oracle.log",
+            )
+        with open(gate_json) as f:
+            gate = json.load(f)
+        self.state.setdefault("oracle_gates", {})["offline"] = {
+            "passed": gate["passed"],
+            "failed_strata": gate["failed_strata"],
+            "mean_dev": {s: c["mean_dev"] for s, c in gate["strata"].items()},
+        }
+        self._event(
+            "offline oracle gate: "
+            + ("PASS" if gate["passed"] else f"FAIL in {gate['failed_strata']}")
+            + "; dEV "
+            + "  ".join(
+                f"{s} {c['mean_dev']:+.4f}"
+                for s, c in gate["strata"].items()
+                if c["gated"] or s == "leaster"
             ),
-            "oracle.log",
+            decision=True,
         )
+        self._save_state()
+        if not gate["passed"]:
+            raise NeedsReview(
+                f"offline oracle gate FAILED in {gate['failed_strata']} "
+                f"({gate_json}). To continue on the control oracle: "
+                f"`python -m sheepshead.training.oracle_gate adopt-control --ckpt "
+                f"{self.bootstrap_final} --control-arch {ora.control_arch}` and "
+                f"copy {self._gate_fit('control')} to {self.oracle_init}. To keep "
+                f"the run's own oracle: copy {self._gate_fit('candidate')} to "
+                f"{self.oracle_init}. Then relaunch"
+            )
+        # The first seed's fit, not the better of the seeds (plan D9).
+        shutil.copyfile(self._gate_fit("candidate"), self.oracle_init)
+
+    @property
+    def oracle_gate_dir(self) -> str:
+        return os.path.join(self.run_dir, "oracle", "gate")
+
+    def _gate_fit(self, role: str) -> str:
+        """The offline gate's first-seed fit of ``role`` (candidate/control)."""
+        return os.path.join(
+            self.oracle_gate_dir, f"{role}_s{self.cfg.oracle.gate_seeds[0]}.pt"
+        )
+
+    def _online_gate(self) -> Optional[dict]:
+        path = os.path.join(self.league_ckpt_dir, "shadow_gate.json")
+        if not os.path.exists(path):
+            return None
+        with open(path) as f:
+            return json.load(f)
+
+    def _record_online_gate(self) -> None:
+        """Record the trainer's online oracle gate once it exists. A gate
+        that could not be evaluated is a review outside the smoke run."""
+        gates = self.state.setdefault("oracle_gates", {})
+        gate = self._online_gate()
+        if gate is None or "online" in gates:
+            return
+        gates["online"] = gate
+        if not gate.get("evaluated", True):
+            self._event(f"online oracle gate: NOT EVALUATED ({gate.get('why')})")
+            self._save_state()
+            if not self.cfg.smoke:
+                raise NeedsReview(
+                    f"online oracle gate could not be evaluated: {gate.get('why')}"
+                )
+            return
+        self._event(
+            f"online oracle gate at episode {gate['episode']:,}: "
+            + ("PASS" if gate["passed"] else "FAIL")
+            + f"; EV {gate['ev_oracle']:.4f} vs shadow {gate['ev_shadow']:.4f}; "
+            + "  ".join(
+                f"{head} adv SD ratio {cell['ratio']:.3f}"
+                for head, cell in gate["heads"].items()
+            ),
+            decision=True,
+        )
+        self._save_state()
 
     # ------------------------------------------------------------------ #
     # Phase 2: league
@@ -542,6 +777,25 @@ class Program:
                 self.oracle_init,
                 "--no-entropy-controller",
             ]
+            ora = cfg.oracle
+            if ora.control_arch and ora.shadow_until > 0:
+                # The online oracle gate: the control oracle as a shadow
+                # critic from the offline gate's fit, dropped at its end
+                # episode (a restart past it attaches none).
+                cmd += [
+                    "--shadow-arch",
+                    ora.control_arch,
+                    "--shadow-init",
+                    self._gate_fit("control"),
+                    "--shadow-until",
+                    str(ora.shadow_until),
+                    "--shadow-window",
+                    str(ora.shadow_window),
+                    "--shadow-ev-margin",
+                    str(ora.shadow_ev_margin),
+                    "--shadow-sigma-margin",
+                    str(ora.shadow_sigma_margin),
+                ]
         return cmd
 
     def _gen_record(self, g: int) -> dict:
@@ -561,10 +815,37 @@ class Program:
         if g == 1:
             self.ensure_seeds()
         t0 = time.time()
-        self._run(
-            f"league gen {g}", self.league_trainer_cmd(g, resume), f"league_gen{g}.log"
-        )
-        rec["train_hours"] = rec.get("train_hours", 0.0) + (time.time() - t0) / 3600.0
+        try:
+            self._run(
+                f"league gen {g}",
+                self.league_trainer_cmd(g, resume),
+                f"league_gen{g}.log",
+            )
+        except NeedsReview:
+            gate = self._online_gate()
+            if (
+                gate is not None
+                and gate.get("passed") is False
+                and "online" not in self.state.get("oracle_gates", {})
+            ):
+                self._record_online_gate()
+                ckpt = os.path.join(
+                    self.league_ckpt_dir, f"checkpoint_{gate['episode']}.pt"
+                )
+                raise NeedsReview(
+                    f"online oracle gate FAILED at episode {gate['episode']:,}: "
+                    + "; ".join(gate["failures"])
+                    + ". To continue on the control oracle: `python -m "
+                    f"sheepshead.training.oracle_gate adopt-control --ckpt {ckpt} "
+                    f"--control-arch {self.cfg.oracle.control_arch}`, then "
+                    "relaunch. To keep the run's own oracle: relaunch"
+                ) from None
+            raise
+        finally:
+            rec["train_hours"] = (
+                rec.get("train_hours", 0.0) + (time.time() - t0) / 3600.0
+            )
+        self._record_online_gate()
         if not os.path.exists(self.boundary_ckpt(g)):
             raise NeedsReview(
                 f"gen {g} trainer finished without its boundary checkpoint"
@@ -754,13 +1035,14 @@ class Program:
                 f"gen {g}: defender t0 trump lead {conv['t0_trump_lead_rate']:.1f}% "
                 f"above the B2 bound {cfg.defender_t0_trump_lead_max}"
             )
-        if g == 2 and rec["panel"] is not None:
-            if rec["panel"]["mean"] < self.cfg.gates.gen2_panel_min:
-                self._save_state()
-                raise NeedsReview(
-                    f"gen-2 review gate: panel {rec['panel']['mean']:+.4f} below "
-                    f"{self.cfg.gates.gen2_panel_min:+.3f}"
-                )
+        if g == 2:
+            self._save_state()
+            self._tripwire(
+                "generation_2",
+                self._composite(rec),
+                self.cfg.gates.gen2_composite_min,
+                "generation-2 composite",
+            )
         ready, failures = aux_readiness(conv, cfg.aux_bars)
         rec["aux_ready"] = ready
         rec["aux_failures"] = failures
@@ -918,6 +1200,12 @@ class Program:
                     decision=True,
                 )
                 self._save_state()
+                self._tripwire(
+                    "handoff",
+                    self._composite(self._gen_record(settled)),
+                    self.cfg.gates.handoff_composite_min,
+                    f"handoff (generation {settled}) composite",
+                )
                 return ckpt
             g += 1
 
@@ -948,6 +1236,8 @@ class Program:
             ("--cross-fit", pi.cross_fit),
             ("--distill-holdout-frac", pi.distill_holdout_frac),
             ("--model-variance", pi.model_variance),
+            ("--blend", pi.blend),
+            ("--eta", pi.eta),
         ):
             if val is not None:
                 flags += [name, str(val)]
@@ -1017,6 +1307,8 @@ class Program:
             )
             if pi.iters_schedule:
                 cmd += ["--iters-schedule", pi.iters_schedule]
+            if pi.search_leasters:
+                cmd.append("--search-leasters")
             if pi.routed_encoder:
                 cmd += ["--routed-encoder", pi.routed_encoder]
             self._run(f"iter {k} corpus", cmd, f"pi_iter{k}.log")
@@ -1086,6 +1378,26 @@ class Program:
                 "(WiSE-FT walk-back is an operator decision)"
             )
         self._save_state()
+        # The leaster rule (operator, 2026-11-22): leaster play must not
+        # fall behind theta_k; and at iteration 1, the play-only tripwire.
+        leaster = cert["h2h"].get("leaster") or {}
+        if leaster.get("n") and leaster.get("se"):
+            self._tripwire(
+                f"iter{k}_leaster",
+                leaster["edge"] / leaster["se"],
+                -self.cfg.gates.leaster_edge_se,
+                f"iteration-{k} leaster-hand edge {leaster['edge']:+.4f} +- "
+                f"{leaster['se']:.4f}, in SE",
+                why=f"more than {self.cfg.gates.leaster_edge_se:g} SE negative",
+            )
+        if k == 1:
+            play_only = cert.get("routed", {}).get("play_only")
+            self._tripwire(
+                "iter1_play_only",
+                play_only["edge"] if play_only else None,
+                self.cfg.gates.iter1_play_only_min,
+                "iteration-1 play-only gain",
+            )
         self._check_stop(k, "cert")
         candidate = cert["candidate"]
         theta_next = self.run_bidding_phase(k, candidate, it_dir, rec)
@@ -1225,6 +1537,11 @@ class Program:
         if self.cfg.stop_after and self.cfg.stop_after == f"iter{k}.{stage}":
             raise StopAfter(f"iter{k}.{stage}")
 
+    def _check_phase_stop(self, phase: str) -> None:
+        """Raise StopAfter when ``cfg.stop_after`` names this phase."""
+        if self.cfg.stop_after == phase:
+            raise StopAfter(phase)
+
     @staticmethod
     def _corpus_incomplete(corpus_dir: str, games: int) -> bool:
         with open(os.path.join(corpus_dir, "manifest.json")) as f:
@@ -1305,6 +1622,7 @@ class Program:
             )
         rec["conventions"] = self._conventions(release, "final")
         self._single_panels(release, "final", "final", rec)
+        rec["release_review"] = self._release_review(rec, release)
         gate_path = os.path.join(
             "runs", f"{cfg.run_name}/final/exploit", "gate_result.json"
         )
@@ -1343,6 +1661,67 @@ class Program:
             )
         self._save_state()
         self._write_report()
+
+    def _release_review(self, rec: dict, release: str) -> dict:
+        """The release criterion's reads (operator, 2026-11-22): strength
+        against the release reference (clean when not statistically worse:
+        edge above -2 SE) and the three convention probes against 1.0's
+        final reads (clean within the probe's noise). The third read, the
+        called-suit over-trump scan, is a research instrument the operator
+        runs on the release; its command is recorded here. All three clean
+        means release; anything else is the operator's call. Recorded, not
+        enforced."""
+        final = self.cfg.final
+        review: dict = {"reference": final.release_reference}
+        strength = rec.get(f"h2h_vs_{final.release_reference}")
+        if strength:
+            review["strength"] = {
+                **strength,
+                "clean": bool(strength["edge"] + 2.0 * strength["se"] >= 0.0),
+            }
+        conv = rec.get("conventions") or {}
+        conventions = {}
+        for key, ref in final.convention_references.items():
+            if key not in conv:
+                continue
+            # Lower is better only for the defender's trump lead.
+            worse_by = (
+                conv[key] - ref if key == "t0_trump_lead_rate" else ref - conv[key]
+            )
+            conventions[key] = {
+                "value": conv[key],
+                "reference": ref,
+                "clean": bool(worse_by <= final.convention_tolerance),
+            }
+        if conventions:
+            review["conventions"] = conventions
+        review["overtrump_scan"] = (
+            "uv run python -m sheepshead.research.scan_called_suit_overtrumps "
+            f"--model {release} --num-seeds 4000"
+        )
+        reads = [review["strength"]["clean"]] if "strength" in review else []
+        reads += [c["clean"] for c in conventions.values()]
+        review["automated_reads_clean"] = bool(reads) and all(reads)
+        if "strength" in review:
+            s = review["strength"]
+            self._event(
+                f"release read, strength vs {final.release_reference}: "
+                f"{s['edge']:+.4f}±{s['se']:.4f} -> "
+                + ("clean" if s["clean"] else "NOT clean (worse at 2 SE)"),
+                decision=True,
+            )
+        for key, c in conventions.items():
+            self._event(
+                f"release read, {key}: {c['value']:.2f} against 1.0's "
+                f"{c['reference']:.2f} -> " + ("clean" if c["clean"] else "NOT clean"),
+                decision=True,
+            )
+        self._event(
+            "release read, called-suit over-trump: run "
+            f"`{review['overtrump_scan']}` (hoped no higher than 21.9% overall, "
+            "9.5% at trick 0)"
+        )
+        return review
 
     def _write_report(self) -> None:
         s = self.state
@@ -1404,6 +1783,48 @@ class Program:
                 f"| {(f'{panel_b["mean"]:+.4f}') if (panel_b := rec.get('panel_b')) else '—'} "
                 f"| `{rec.get('theta_next', '')}` |"
             )
+        gates = s.get("oracle_gates") or {}
+        if gates:
+            lines += ["", "## Oracle gates", ""]
+            offline = gates.get("offline")
+            if offline:
+                lines.append(
+                    "- offline: "
+                    + (
+                        "PASS"
+                        if offline["passed"]
+                        else f"FAIL {offline['failed_strata']}"
+                    )
+                    + "; dEV "
+                    + ", ".join(f"{k} {v:+.4f}" for k, v in offline["mean_dev"].items())
+                )
+            online = gates.get("online")
+            if online and online.get("evaluated", True):
+                lines.append(
+                    f"- online (episode {online['episode']:,}): "
+                    + ("PASS" if online["passed"] else "FAIL")
+                    + f"; EV {online['ev_oracle']:.4f} vs shadow "
+                    f"{online['ev_shadow']:.4f}; "
+                    + ", ".join(
+                        f"{head} adv SD ratio {cell['ratio']:.3f}"
+                        for head, cell in online["heads"].items()
+                    )
+                )
+            elif online:
+                lines.append(f"- online: not evaluated ({online.get('why')})")
+        if s.get("tripwires"):
+            lines += [
+                "",
+                "## Tripwires",
+                "",
+                "| tripwire | value | floor | |",
+                "|---|---|---|---|",
+            ]
+            for name, t in s["tripwires"].items():
+                lines.append(
+                    f"| {name} | {t['value']:+.4f} | {t['floor']:+.4f} "
+                    f"| {'TRIPPED' if t['tripped'] else 'clear'} |"
+                )
         lines += ["", "## Phase times", "", "```"]
         lines += self.phase_time_lines()
         lines += ["```", "", "## Final", ""]
@@ -1425,6 +1846,23 @@ class Program:
                 f"t0 trump {conv.get('t0_trump_lead_rate', 0):.2f}, "
                 f"pick {conv.get('pick_rate', 0):.1f}, "
                 f"leaster {conv.get('leaster_rate', 0):.1f}"
+            )
+        review = s["final"].get("release_review")
+        if review:
+            strength = review.get("strength")
+            if strength:
+                lines.append(
+                    f"- release read, strength vs {review['reference']}: "
+                    f"{strength['edge']:+.4f}±{strength['se']:.4f} "
+                    f"({'clean' if strength['clean'] else 'NOT clean'})"
+                )
+            for key, c in (review.get("conventions") or {}).items():
+                lines.append(
+                    f"- release read, {key}: {c['value']:.2f} vs 1.0's "
+                    f"{c['reference']:.2f} ({'clean' if c['clean'] else 'NOT clean'})"
+                )
+            lines.append(
+                f"- release read, over-trump scan (operator): `{review['overtrump_scan']}`"
             )
         if s["final"].get("release"):
             lines.append(f"- release: `{s['final']['release']}`")
@@ -1486,12 +1924,23 @@ class Program:
                     f"{cfg.bootstrap.episodes:,} episodes -> {self.bootstrap_final}",
                 )
                 self.ensure_bootstrap()
+                self.bootstrap_tripwire()
                 self.end_phase("bootstrap")
+                self._check_phase_stop("bootstrap")
                 self.begin_phase(
-                    "oracle", f"{cfg.oracle.episodes:,} episodes -> {self.oracle_init}"
+                    "oracle",
+                    f"{cfg.oracle.episodes:,} episodes -> {self.oracle_init}",
+                    (
+                        f"offline gate against {cfg.oracle.control_arch}, seeds "
+                        f"{cfg.oracle.gate_seeds}; online gate (shadow critic) at "
+                        f"league episode {cfg.oracle.shadow_until:,}"
+                        if cfg.oracle.control_arch
+                        else "one fit, no oracle gates"
+                    ),
                 )
                 self.ensure_oracle()
                 self.end_phase("oracle")
+                self._check_phase_stop("oracle")
                 self.begin_phase(
                     "league",
                     f"{cfg.league.generation_episodes:,} episodes/generation, "
@@ -1505,7 +1954,14 @@ class Program:
             self.begin_phase(
                 "policy_iteration",
                 f"theta_0 = {theta_0}",
-                f"{pi.games:,} committee-acted games/iteration at {pi.iters} iters"
+                f"{pi.games:,} games/iteration ("
+                + (
+                    "policy-sampled"
+                    if pi.committee_act_frac == 0.0
+                    else f"committee-acted share {pi.committee_act_frac:g}"
+                )
+                + (", leasters searched" if pi.search_leasters else "")
+                + f", blend {pi.blend}, eta {pi.eta:g}) at {pi.iters} iters"
                 + (f" ({pi.iters_schedule})" if pi.iters_schedule else "")
                 + f", {pi.trunk_epochs} trunk epochs @ {pi.lr:g}, lambda_ret {pi.lambda_ret:g}",
                 f"stop: play-only gain < {pi.stop_se_multiple:g} SE for "
@@ -1528,7 +1984,7 @@ class Program:
         except StopAfter as exc:
             self.state["status"] = "paused"
             self._event(
-                f"PAUSED after {exc} (stop_after): operator work on the iterate; "
+                f"PAUSED after {exc} (stop_after): operator work; "
                 "re-run the same command without --stop-after to resume",
                 decision=True,
             )
@@ -1563,23 +2019,26 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument(
         "--stop-after",
         default=None,
-        metavar="iter<k>.<stage>",
-        help="pause after a phase-3 boundary (corpus, distill, cert, bidding) "
-        "for operator work; re-run without it to resume",
+        metavar="bootstrap|oracle|iter<k>.<stage>",
+        help="pause after the bootstrap, after oracle pretraining and its "
+        "offline gate, or after a phase-3 boundary (corpus, distill, cert, "
+        "bidding) for operator work; re-run without it to resume",
     )
     return p.parse_args(argv)
 
 
 STOP_STAGES = ("corpus", "distill", "cert", "bidding")
+STOP_PHASES = ("bootstrap", "oracle")
 
 
 def _validate_stop_after(value: str | None) -> str | None:
-    if value is None:
-        return None
+    if value is None or value in STOP_PHASES:
+        return value
     head, _, stage = value.partition(".")
     if not (head.startswith("iter") and head[4:].isdigit() and stage in STOP_STAGES):
         raise SystemExit(
-            f"--stop-after must be iter<k>.<{'|'.join(STOP_STAGES)}>, got {value!r}"
+            f"--stop-after must be {'|'.join(STOP_PHASES)} or "
+            f"iter<k>.<{'|'.join(STOP_STAGES)}>, got {value!r}"
         )
     return value
 
@@ -1622,6 +2081,7 @@ def main(argv=None) -> int:
                 f"{cfg.policy_iteration.bidding_first}"
             )
         return 0
+    program.preflight()
     return program.run()
 
 

@@ -1,10 +1,17 @@
 #!/usr/bin/env python3
-"""The release-candidate program's configuration (Training_Program_Redesign
-§6): one dataclass tree that is both what the orchestrator runs and the
-pre-registration artifact it writes next to its state.
+"""The training program's configuration (Training_Program_Redesign §6;
+Sheepshead_2.0_Plan_202611): one dataclass tree that is both what the
+orchestrator runs and the pre-registration artifact it writes next to its
+state.
 
-Every number here is a decision recorded in the notebook; the defaults ARE
-the pre-registered run. ``ProgramConfig.smoke()`` scales everything to a
+Every number here is a decision recorded in the notebooks; the defaults ARE
+the pre-registered run, which since 2026-11 is the 2.0 retrain on
+``perceiver-recall-v2``. The 1.0 run's own configuration is the
+``config.json`` beside its state (``runs/202609_recall_rc/program``); a
+config file written before a field existed takes the field's default here,
+so replaying 1.0 means pinning the fields section 5 of the 2.0 plan changed
+(architecture, oracle gates, leaster search, acting mode, blend, eta,
+tripwires). ``ProgramConfig.smoke_config()`` scales everything to a
 minutes-long end-to-end check of the same code paths.
 """
 
@@ -33,12 +40,34 @@ class BootstrapConfig:
 
 @dataclass
 class OracleConfig:
-    """Phase 1: supervised oracle pretraining (§4.2)."""
+    """Phase 1: supervised oracle pretraining (§4.2), and the two gates on
+    the run architecture's oracle layout against the control's
+    (Sheepshead_2.0_Plan_202611 section 5; training/oracle_gate.py).
+
+    With ``control_arch`` set, pretraining IS the offline gate: both layouts
+    are fit at every ``gate_seeds`` seed on the bootstrap dataset, the run
+    starts from the first seed's fit of its own layout, and the league
+    trains the control's first-seed fit beside it as a shadow critic until
+    ``shadow_until``, where the online gate is read. A failed gate halts
+    for review. ``control_arch = None`` runs neither gate: one fit of the
+    architecture's oracle, as 1.0 did.
+    """
 
     episodes: int = 40_000
     gamma: float = 1.0
     max_epochs: int = 25
     patience: int = 3
+    control_arch: str | None = "perceiver-recall-v2-gru-oracle"
+    gate_seeds: list[int] = field(default_factory=lambda: [42, 43])
+    # Offline: fail only if a gated stratum's seed-mean deficit exceeds this
+    # dEV and the candidate is worse in all seed pairings.
+    offline_dev_max: float = 0.005
+    # Online: the shadow's end episode (0 = no shadow), the trailing window
+    # the verdict pools, and the two margins (pre-registered 2026-11-09).
+    shadow_until: int = 200_000
+    shadow_window: int = 100_000
+    shadow_ev_margin: float = 0.01
+    shadow_sigma_margin: float = 0.02
 
 
 @dataclass
@@ -88,7 +117,10 @@ class LeagueConfig:
 @dataclass
 class PolicyIterationConfig:
     """Phase 3: search-Q policy iteration to convergence (§4.4; the
-    compounding recipe of CE_Teacher_Design §20.14, pinned 2026-09-12)."""
+    compounding recipe of CE_Teacher_Design §20.14, pinned 2026-09-12, as
+    amended for 2.0 in Sheepshead_2.0_Plan_202611 section 5: leasters
+    searched, the policy sampled at every corpus node, targets from the
+    search labels alone)."""
 
     games: int = 8_000
     p_base: float = 1.0
@@ -96,7 +128,14 @@ class PolicyIterationConfig:
     boost_cs: float = 1.5
     p_min: float = 0.05
     p_max: float = 1.0
-    committee_act_frac: float = 1.0
+    # Share of corpus games that play the committee's argmax at resolved
+    # nodes. 0.0 since 2026-11-25: the corpus samples the policy at every
+    # node (Acting_Mode_Twin_202611: +0.0006 +- 0.0011 for sampling, one
+    # step from theta_0). 1.0 was the 1.0 recipe.
+    committee_act_frac: float = 0.0
+    # Search leaster play with terminal rollouts (section 4); retention is
+    # then the bidding heads only. False was the 1.0 recipe.
+    search_leasters: bool = True
     iters: int = 256
     # Trick-indexed lead budget (§20.13 add. 29b): t0 leads 1024, t1 leads
     # 512, everything else at ``iters`` (~+22% search time over all-256).
@@ -137,47 +176,61 @@ class PolicyIterationConfig:
     buffer_episodes: int | None = None
     batch_segments: int | None = None
     probe_games: int | None = None
-    # Recipe knobs (CE_Teacher_Design §22.5-22.6; None = the module default).
-    # Cross-fitting is part of the pinned recipe since the 2026-10-10 arm V
-    # (cross-fit 5 + class-pooled noise + value-unit tilt + uniform CE
-    # weights matched the §20.9 recipe paired, +0.0007 +- 0.0029, from an
-    # honest posterior); the distill holdout stays the fit's (arm B: 2%
-    # bought nothing).
-    cross_fit: int | None = 5
+    # The advantage the tilt reads (policy_iteration --blend). "search"
+    # since 2026-11-26: the node's own centered search Q, no advantage
+    # model (Pooling_Ablation_202611: label-only minus blend -0.0009 +-
+    # 0.0016 at iteration 1, -0.0001 +- 0.0007 at iteration 4, at a matched
+    # step). "fay-herriot" was the 1.0 recipe.
+    blend: str = "search"
+    # Global tilt temperature in advantage units (--eta), fixed for every
+    # iteration. 0.014 matches the label-only step to the blend's at 1.0's
+    # 0.0097: the raw labels are noisier than the blend, so the same eta
+    # gave a 60% larger step. The operator may replace it with an eta tuned
+    # per iteration before launch.
+    eta: float = 0.014
+    # The advantage model's knobs (CE_Teacher_Design §22.5-22.6,
+    # Arm_D_Review §9.7-9.8); they do nothing under blend "search" and
+    # None leaves the stage's default. 1.0 ran cross_fit 5 with
+    # model_variance "one-sided-head", which needs the cross-fit.
+    cross_fit: int | None = None
     distill_holdout_frac: float | None = None
-    # Blend model-error variance (policy_iteration --model-variance; None =
-    # the module default, class). one-sided-head since 2026-10-16
-    # (Arm_D_Review §9.7-9.8): each row's sigma_u2 is the larger of its
-    # class's pooled value and the cross-fit's out-of-fold head estimate.
-    # The class value is an average over heterogeneous nodes, so it
-    # understates model error wherever the advantage model is
-    # predictably worse than its class (the called-suit over-trump cell:
-    # 5.7x), and there the blend over-trusts the prior. Taking the max
-    # raises gamma only on evidence of larger error and never lowers it
-    # below the class value, which leaves the rest of the recipe as it was
-    # (§8 read neutral). Ablation on iteration 3: over-trump probability
-    # down 0.0063 on the paired frozen read, h2h vs the class arm
-    # equivalent within +-0.0075. Needs cross_fit.
-    model_variance: str | None = "one-sided-head"
+    model_variance: str | None = None
 
 
 @dataclass
 class FinalConfig:
     """Phase 4: final certification and audit (§4.5)."""
 
-    # Objective 2 (§1): beat the current best and the production 30M on the
-    # deployment instrument. theta_3 = the last artifact of the
-    # perceiver-shared-v2 lineage (its bidding phase's release, CE_Teacher
-    # §21.4). Missing files are skipped with a log line.
+    # The agents the release is read against on the deployment instrument:
+    # 1.1 is the deployed model and the release bar, 1.0 its parent and the
+    # reference for the leaster goal, the v2 release the best agent of the
+    # earlier pipeline, 30M the long-running anchor. The orchestrator
+    # refuses to start while one is missing (a missing file used to be
+    # skipped with a log line, six weeks in).
     references: dict[str, str] = field(
         default_factory=lambda: {
-            "v2_release": "runs/rc_validate_v2/final/release.pt",
-            "iter11_p1": "runs/policy_iteration_202609/iter11/distill_epoch7.pt",
+            "v1_1": "models/sheepsheadai-1.1-202611.pt",
+            "v1_0": "models/sheepsheadai-1.0-202610.pt",
+            "v2_release": "models/v2-release.pt",
             "prod_30m": "models/pfsp-swish-30m.pt",
         }
     )
-    # 8000 deals/mode (SE ~0.0025): the final bars (30M positive at 2 SE,
-    # iter11 excluding -0.02) are underpowered at 2000.
+    # The release bar (operator, 2026-11-22): the reference the strength
+    # read is taken against, clean when the edge is above -2 SE.
+    release_reference: str = "v1_1"
+    # 1.0's final convention reads (defender trump lead at trick 0, partner
+    # trump lead, called-suit lead, %), and the greedy probe's noise on
+    # identical weights. A read is clean when it is no more than the
+    # tolerance on the wrong side of its reference.
+    convention_references: dict[str, float] = field(
+        default_factory=lambda: {
+            "t0_trump_lead_rate": 0.84,
+            "partner_trump_lead_rate": 96.9,
+            "called_suit_lead_rate": 93.6,
+        }
+    )
+    convention_tolerance: float = 1.0
+    # 8000 deals/mode (SE about 0.006 against 1.1), as in 1.0's final.
     h2h_deals: int = 8000
     exploit_episodes: int = 50_000
     exploit_gate_deals: int = 3000
@@ -185,21 +238,43 @@ class FinalConfig:
 
 @dataclass
 class GateConfig:
-    """Review gates (§5.3): operator review, never an automatic kill.
+    """Tripwires against 1.0's trajectory (operator, 2026-11-22;
+    Sheepshead_2.0_Plan_202611 section 5). Each trips when the run is a
+    full stage behind 1.0's curve at that point; a trip halts for operator
+    review and is never an automatic kill. Relaunching resumes past a
+    tripwire that has already been read.
 
-    The phase 2 -> 3 handoff has no gate of its own (the h2h against the
-    previous lineage's 8M checkpoint was removed 2026-10-02): it is decided
-    by the stall rule and the aux readiness gate, and the panels already
-    place every boundary checkpoint against the earlier lineages.
+    ``composite`` is the per-deal mean of the PANEL-A and PANEL-B reads of
+    the same three-checkpoint composite (SE about 0.010-0.015 on 3,996
+    deals). The floors are 1.0's levels RE-READ on today's panel files on
+    2026-11-27 (runs/202609_recall_rc/panel_rereads_202611): the reads
+    recorded during 1.0's run named other member paths, which changes the
+    seat draws, and read 0.003-0.019 lower on the composite. Recorded
+    values, for reference: -0.31, +0.041, +0.075.
     """
 
-    gen2_panel_min: float = 0.06
+    # Bootstrap end: 1.0's 300k composite (1.0's own bootstrap end re-reads
+    # -0.230). Where the separate bury head would show.
+    bootstrap_composite_min: float = -0.294
+    # Generation 2 boundary: 1.0's generation-1 composite (its generation 2
+    # re-reads +0.097). The first read with the history oracle as baseline.
+    gen2_composite_min: float = 0.056
+    # Handoff, before about 19 days of policy iteration: the operator's
+    # +0.075 against 1.0's recorded +0.116, moved by the same +0.019 the
+    # re-read moved 1.0's handoff (to +0.135).
+    handoff_composite_min: float = 0.094
+    # Iteration 1 cert: the play-only route (1.0 read +0.0198 +- 0.0029).
+    iter1_play_only_min: float = 0.010
+    # Every iteration's cert: halt when the leaster-hand edge against
+    # theta_k is more than this many SE negative (the goal is leaster play
+    # no worse than 1.0's).
+    leaster_edge_se: float = 2.0
 
 
 @dataclass
 class ProgramConfig:
-    run_name: str = "rc_202609"
-    arch: str = "perceiver-recall"
+    run_name: str = "v2_202611"
+    arch: str = "perceiver-recall-v2"
     seed: int = 42
     num_workers: int = 8
     worker_device: str | None = None
@@ -217,12 +292,14 @@ class ProgramConfig:
     # ``policy_iteration.theta_0`` (validation of the final phases on an
     # existing lineage).
     start_phase: str = "bootstrap"
-    # Pause the program after a phase-3 stage boundary — "iter<k>.corpus",
-    # "iter<k>.distill", "iter<k>.cert" or "iter<k>.bidding" — for operator
-    # work on the iterate (an ablation on the iteration's corpus, a recipe
-    # change). The state is saved as "paused"; relaunching without the
-    # knob resumes at the next stage through the ordinary skips. Not
-    # persisted across launches: build_config rebuilds the config.
+    # Pause the program after a boundary — "bootstrap", "oracle" (after
+    # pretraining and the offline gate), or a phase-3 stage "iter<k>.corpus",
+    # "iter<k>.distill", "iter<k>.cert", "iter<k>.bidding" — for operator
+    # work on what the run has produced (a look at the gate's fits, an
+    # ablation on an iteration's corpus, a recipe change). The state is
+    # saved as "paused"; relaunching without the knob resumes at the next
+    # stage through the ordinary skips. Not persisted across launches:
+    # build_config rebuilds the config.
     stop_after: str | None = None
 
     def to_json(self) -> str:
@@ -255,7 +332,13 @@ class ProgramConfig:
             greedy_eval_games=4,
             max_final_leaster_rate=101.0,  # a 40-episode run never escapes
         )
-        cfg.oracle = OracleConfig(episodes=16, max_epochs=2, patience=1)
+        # Both gates run: the offline one on a 16-episode dataset, the
+        # shadow through generation 1. No PPO update fires in the smoke's
+        # league, so the online verdict has nothing to read and is recorded
+        # as not evaluated; its arithmetic is covered by test_oracle_gate.
+        cfg.oracle = OracleConfig(
+            episodes=16, max_epochs=2, patience=1, shadow_until=10, shadow_window=10
+        )
         cfg.league = LeagueConfig(
             generation_episodes=20,
             min_generations=2,
@@ -316,7 +399,13 @@ class ProgramConfig:
         cfg.final = FinalConfig(
             references={}, h2h_deals=3, exploit_episodes=20, exploit_gate_deals=4
         )
-        cfg.gates = GateConfig(gen2_panel_min=-10.0)
+        cfg.gates = GateConfig(
+            bootstrap_composite_min=-10.0,
+            gen2_composite_min=-10.0,
+            handoff_composite_min=-10.0,
+            iter1_play_only_min=-10.0,
+            leaster_edge_se=1e9,
+        )
         return cfg
 
 

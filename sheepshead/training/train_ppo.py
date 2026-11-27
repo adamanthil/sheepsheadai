@@ -719,15 +719,36 @@ def _close_shadow_gate(state: _PhaseState, episode: int) -> None:
     the phase stops."""
     args = state.context.args
     agent = state.context.training_agent
-    result = online_verdict(
-        state.shadow_csv,
-        until=episode,
-        window=args.shadow_window,
-        ev_margin=args.shadow_ev_margin,
-        sigma_margin=args.shadow_sigma_margin,
-    )
+    gate_path = os.path.join(state.checkpoint_dir, "shadow_gate.json")
+    try:
+        result = online_verdict(
+            state.shadow_csv,
+            until=episode,
+            window=args.shadow_window,
+            ev_margin=args.shadow_ev_margin,
+            sigma_margin=args.shadow_sigma_margin,
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        # No PPO update inside the window: nothing was compared. Recorded
+        # as such for the orchestrator to judge; never read as a pass.
+        with open(gate_path, "w") as f:
+            json.dump(
+                {
+                    "episode": episode,
+                    "evaluated": False,
+                    "passed": None,
+                    "why": str(exc),
+                },
+                f,
+                indent=2,
+            )
+        print(f"⚠️  Online oracle gate at ep {episode:,} NOT EVALUATED: {exc}")
+        agent.drop_shadow_critic()
+        state.context.oracle_event_frames = False
+        return
     result["episode"] = episode
-    with open(os.path.join(state.checkpoint_dir, "shadow_gate.json"), "w") as f:
+    result["evaluated"] = True
+    with open(gate_path, "w") as f:
         json.dump(result, f, indent=2)
     heads = "  ".join(
         f"{head} adv SD {cell['adv_sd_oracle']:.4f} vs {cell['adv_sd_shadow']:.4f}"
