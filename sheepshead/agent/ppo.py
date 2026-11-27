@@ -539,8 +539,10 @@ class PPOAgent:
 
     # Actor parameters that belong to the PLAY decision: the shared adapter
     # every head reads, the hand-slot pointer (additive + bilinear) and the
-    # play-under scalar. Everything else in the actor is a bidding head
-    # (pick, partner basic, two-tower call).
+    # play-under scalar. Everything else in the actor is a bidding head:
+    # pick, partner basic, two-tower call, and the bury pointer
+    # (``bury_pointer.*``) on architectures that have one. Without one the
+    # play pointer scores BURY and UNDER too, and they are frozen with it.
     PLAY_HEAD_PREFIXES = ("actor_adapter", "pointer_", "play_under_head")
 
     def set_trainable_heads(self, mode: str) -> None:
@@ -549,7 +551,8 @@ class PPOAgent:
         ``"all"``   every encoder and actor parameter (the default).
         ``"bidding"`` the bidding-only PG phase of Training_Program_Redesign
                     §4.4: encoder, actor adapter and play head FROZEN; the
-                    pick / partner / call heads train on terminal reward
+                    pick / partner / call heads, and the bury pointer where
+                    the architecture has one, train on terminal reward
                     while the critics keep training. The frozen play head
                     is what makes the phase composable with search-driven
                     policy iteration — the two improvement operators never

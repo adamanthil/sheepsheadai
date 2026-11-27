@@ -108,6 +108,21 @@ def _bilinear_pointer_actor(action_size, action_groups, encoder, mappings):
     )
 
 
+def _bury_pointer_actor(action_size, action_groups, encoder, mappings):
+    """The bilinear pointer actor with a second pointer for BURY and UNDER
+    (Sheepshead_2.0_Plan_202611 section 3)."""
+    return MultiHeadRecurrentActorNetwork(
+        action_size,
+        action_groups,
+        d_card=encoder.d_card_dim,
+        d_token=encoder.d_token_dim,
+        d_model=encoder.d_model,
+        bilinear_pointer=True,
+        bury_pointer=True,
+        **mappings,
+    )
+
+
 def _pick_seat_actor(action_size, action_groups, encoder, mappings):
     return MultiHeadRecurrentActorNetwork(
         action_size,
@@ -798,12 +813,13 @@ register(
         description=(
             "perceiver-recall under the current observation: leader_rel "
             "carries the seat relative to the dealer from the deal on, to "
-            "the trunk and the oracle alike. The oracle is the feed-forward "
-            "history layout. For training from scratch "
+            "the trunk and the oracle alike. BURY and UNDER have a pointer of "
+            "their own, which the bidding phase trains. The oracle is the "
+            "feed-forward history layout. For training from scratch "
             "(Sheepshead_2.0_Plan_202611)."
         ),
         build_encoder=lambda: RecallEncoder(card_config=CardEmbeddingConfig()),
-        build_actor=_bilinear_pointer_actor,
+        build_actor=_bury_pointer_actor,
         build_critic=_aux_critic,
         has_aux_heads=True,
         build_oracle=HistoryOracleValueNetwork,
@@ -821,7 +837,7 @@ register(
             "perceiver-recall-v2's, tensor for tensor."
         ),
         build_encoder=lambda: RecallEncoder(card_config=CardEmbeddingConfig()),
-        build_actor=_bilinear_pointer_actor,
+        build_actor=_bury_pointer_actor,
         build_critic=_aux_critic,
         has_aux_heads=True,
     )

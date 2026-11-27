@@ -10,6 +10,57 @@ from sheepshead.agent.architectures.pick_seat import PickSeatResidual
 from sheepshead.game import ACTION_IDS
 
 
+def pointer_scores(
+    feat: torch.Tensor,
+    tokens: torch.Tensor,
+    w_g: nn.Linear,
+    w_t: nn.Linear,
+    v: nn.Linear,
+    bilinear: tuple[nn.Linear, nn.Linear] | None = None,
+) -> torch.Tensor:
+    """Score each hand slot against the situation: the additive (Bahdanau)
+    pointer ``v . tanh(W_g feat + W_t token)``, plus the bilinear state x
+    card term ``(U feat) . (V token) / sqrt(hidden)`` when ``bilinear`` =
+    (U, V) is given.
+
+    feat: (B, d_model); tokens: (B, N, d_token). Returns (B, N)."""
+    B, N = tokens.size(0), tokens.size(1)
+    g = w_g(feat).unsqueeze(1).expand(B, N, -1)  # (B, N, h)
+    t = w_t(tokens)  # (B, N, h)
+    e = torch.tanh(g + t)  # (B, N, h)
+    s = v(e).squeeze(-1)  # (B, N)
+    if bilinear is not None:
+        u_layer, v_layer = bilinear
+        u = u_layer(feat).unsqueeze(1)  # (B, 1, h)
+        vt = v_layer(tokens)  # (B, N, h)
+        s = s + (u * vt).sum(-1) / (u_layer.out_features**0.5)
+    return s
+
+
+class HandPointer(nn.Module):
+    """A pointer over the hand tokens with its bilinear term: the scorer
+    the play decision uses (``pointer_scores``), as a module of its own so
+    another decision family can have one that shares no parameter with
+    play's. U starts at zero like the play pointer's, so the head begins
+    as the plain additive pointer; the additive layers keep torch's
+    default init, as the play pointer's do."""
+
+    def __init__(self, d_model: int, d_token: int, hidden: int = 64):
+        super().__init__()
+        self.Wg = nn.Linear(d_model, hidden)
+        self.Wt = nn.Linear(d_token, hidden)
+        self.v = nn.Linear(hidden, 1, bias=False)
+        self.U = nn.Linear(d_model, hidden, bias=False)
+        self.V = nn.Linear(d_token, hidden, bias=False)
+        nn.init.zeros_(self.U.weight)
+        nn.init.orthogonal_(self.V.weight, gain=1.0)
+
+    def forward(self, feat: torch.Tensor, hand_tokens: torch.Tensor) -> torch.Tensor:
+        return pointer_scores(
+            feat, hand_tokens, self.Wg, self.Wt, self.v, (self.U, self.V)
+        )
+
+
 class MultiHeadRecurrentActorNetwork(nn.Module):
     """Actor network consuming encoder features, with separate heads for
     pick / partner-selection / bury / play phases. The four heads' logits are
@@ -42,6 +93,7 @@ class MultiHeadRecurrentActorNetwork(nn.Module):
         play_under_action_index: int,
         bilinear_pointer: bool = False,
         pick_seat_residual: bool = False,
+        bury_pointer: bool = False,
     ):
         super(MultiHeadRecurrentActorNetwork, self).__init__()
         self.action_size = action_size
@@ -96,6 +148,18 @@ class MultiHeadRecurrentActorNetwork(nn.Module):
             nn.init.orthogonal_(self.pointer_V.weight, gain=1.0)
         self.pick_seat_residual = (
             PickSeatResidual(d_model) if pick_seat_residual else None
+        )
+        # A pointer of its own for BURY and UNDER (Sheepshead_2.0_Plan_202611
+        # section 3). Without it the play pointer scores all three families,
+        # and the bidding-only phase, which freezes the play pointer to stay
+        # disjoint from what search installs, cannot improve the bury. With
+        # it the two improvement operators still touch disjoint parameters
+        # and the bury trains with pick and partner. Same inputs as play:
+        # the adapted features and the post-reasoning hand tokens.
+        self.bury_pointer = (
+            HandPointer(d_model, self._d_token, self.pointer_hidden)
+            if bury_pointer
+            else None
         )
         self._pick_slot = action_groups["pick"].index(ACTION_IDS["PICK"] - 1)
         # Two-tower (card CALL scoring)
@@ -165,17 +229,14 @@ class MultiHeadRecurrentActorNetwork(nn.Module):
         feat: (B, 256); hand_tokens: (B, N, d_token)
         Returns: s_slots (B, N)
         """
-        tok = hand_tokens
-        B, N = tok.size(0), tok.size(1)
-        g = self.pointer_Wg(feat).unsqueeze(1).expand(B, N, -1)  # (B, N, h)
-        t = self.pointer_Wt(tok)  # (B, N, h)
-        e = torch.tanh(g + t)  # (B, N, h)
-        s = self.pointer_v(e).squeeze(-1)  # (B, N)
-        if self.bilinear_pointer:
-            u = self.pointer_U(feat).unsqueeze(1)  # (B, 1, h)
-            v = self.pointer_V(tok)  # (B, N, h)
-            s = s + (u * v).sum(-1) / (self.pointer_hidden**0.5)
-        return s
+        return pointer_scores(
+            feat,
+            hand_tokens,
+            self.pointer_Wg,
+            self.pointer_Wt,
+            self.pointer_v,
+            (self.pointer_U, self.pointer_V) if self.bilinear_pointer else None,
+        )
 
     def _adapt_features(
         self,
@@ -246,11 +307,17 @@ class MultiHeadRecurrentActorNetwork(nn.Module):
         call_scores = card_scores[:, self._call_card_ids]
         logits[:, self._call_action_global_indices] = call_scores
 
-        # Pointer scores over hand tokens (compute once, reuse for bury/under/play)
+        # Pointer scores over hand tokens: play's, reused for bury/under
+        # unless the architecture gives those their own pointer.
         slot_scores = self._score_hand_pointer(
             feat,
             hand_tokens,
         )  # (K, N)
+        bury_scores = (
+            slot_scores
+            if self.bury_pointer is None
+            else self.bury_pointer(feat, hand_tokens)
+        )
         cids = hand_ids.long()
 
         # PLAY UNDER scalar. Written before the card scatters below rather than
@@ -282,16 +349,16 @@ class MultiHeadRecurrentActorNetwork(nn.Module):
         # gradient is zero.
         sink = torch.full((K, 1), -1e8, device=device)
         wide = torch.cat([logits, sink], dim=1)  # (K, action_size + 1)
-        for cid_to_action in (
-            self._map_cid_to_bury_action_index,
-            self._map_cid_to_under_action_index,
-            self._map_cid_to_play_action_index,
+        for cid_to_action, scores in (
+            (self._map_cid_to_bury_action_index, bury_scores),
+            (self._map_cid_to_under_action_index, bury_scores),
+            (self._map_cid_to_play_action_index, slot_scores),
         ):
             dest = cid_to_action[cids]  # (K, N), -1 on padded slots
             dest = torch.where(
                 dest.ge(0), dest, torch.full_like(dest, self.action_size)
             )
-            wide = wide.scatter(1, dest, slot_scores)
+            wide = wide.scatter(1, dest, scores)
         logits = wide[:, : self.action_size]
 
         # Apply action mask if provided
