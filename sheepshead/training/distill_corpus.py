@@ -14,10 +14,11 @@ projection reads (``policy_iteration.py``):
              evidence, same Stage-2 treatment (Stage 2 relabels both
              "targeted"; where the pooled advantage is ~0 the target IS
              the prior). The split never reads theta_k's policy.
-  retention  search cannot speak there: bidding heads (pick/partner/bury,
-             ALONE declaration included) and leaster play — anchored to
-             theta_k's act-time policy. Alone-game PLAY is searched
-             (the 1v4 determinization has no hidden-partner uncertainty).
+  retention  search does not speak there: the bidding heads
+             (pick/partner/bury, ALONE declaration included), and leaster
+             play unless ``--search-leasters`` — anchored to theta_k's
+             act-time policy. Alone-game PLAY is searched (the 1v4
+             determinization has no hidden-partner uncertainty).
   none       eligible-but-unsearched play (the p-schedule passed it
              over), forced nodes, committee failures: no policy loss,
              still in the value-regression stream.
@@ -41,6 +42,15 @@ row with two or more legal actions. Every SEARCHED row stores the pooled
 committee evidence (``search_q`` / ``search_q_var`` / ``search_n`` /
 ``search_prior`` / ``search_noise_var`` / ``search_spread``; see
 ``pfsp_runtime.CommitteeSummary``) — row schema 3.
+
+Leaster search (``--search-leasters``; Sheepshead_2.0_Plan_202611 section
+4): leaster play nodes are searched like any other, under the same
+schedule and budget, with rollouts played to the end of the hand
+(``LEASTER_D_ROLLOUT``) instead of stopping at an oracle leaf. In leasters
+the oracle is no more accurate than the limited critic and a playout is
+cheaper than evaluating it, so leaster labels do not depend on the oracle.
+Without the flag a leaster row is held to theta_k and nothing rewards
+improving it.
 
 The search schedule (§20.10): leads at ``p_base * boost_lead`` (clipped
 to ``p_max``), follows at ``p_base``; a nonzero floor keeps every eligible
@@ -87,6 +97,11 @@ _W: dict = {}  # per-worker state (agent, teacher, config)
 # "override" / "endorsed", read through corpus_rows.load_shard; the §17
 # pilot's schema 1 is no longer produced).
 ROW_SCHEMA_VERSION = 3
+
+# Rollout depth of a leaster search: past every observer play of a hand, so
+# each simulation ends at the terminal score. Anything above the search's
+# ORACLE_LEAF_MAX_BOOTSTRAP_DEPTH also disarms oracle leaf capture.
+LEASTER_D_ROLLOUT = 99
 
 
 # --------------------------------------------------------------------------- #
@@ -277,14 +292,22 @@ def teacher_for_node(trick: int, is_lead: bool):
 
 
 def _search_node(
-    game, player, valid_actions, forced_public, det_rng, anchor, teacher=None
+    game,
+    player,
+    valid_actions,
+    forced_public,
+    det_rng,
+    anchor,
+    teacher=None,
+    d_rollout=None,
 ):
     """Run the committee, pool it (``CommitteeSummary``) and build the legacy
     CE target (base_prior = the act-time stash, the §16.6 zero-gradient
     abstention referent). Returns
     (target_list | None, info | None, summary | None, telemetry_extras);
     the first three are all None when the committee produced no usable
-    root statistics."""
+    root statistics. ``d_rollout`` overrides the generation's rollout depth
+    for this node."""
     from sheepshead.rl.pfsp_runtime import (
         summarize_committee,
         tilt_summary_to_target,
@@ -301,7 +324,7 @@ def _search_node(
         player.position,
         list(forced_public),
         rngs,
-        d_rollout=int(init_args["d_rollout"]),
+        d_rollout=int(init_args["d_rollout"] if d_rollout is None else d_rollout),
     )
     summary = summarize_committee(
         replicates,
@@ -348,6 +371,7 @@ def play_corpus_game(task: tuple) -> dict:
     torch.manual_seed((base_seed ^ (game_idx * 0x9E3779B1)) & 0x7FFFFFFF)
     det_rng = random.Random(game_rng.getrandbits(64))
     collect_oracle = bool(init_args["collect_oracle"])
+    search_leasters = bool(init_args.get("search_leasters", False))
 
     game = Game(partner_selection_mode=mode, seed=game_rng.randint(0, 2**31 - 1))
     agent.reset_recurrent_state()
@@ -389,11 +413,13 @@ def play_corpus_game(task: tuple) -> dict:
                 summary = None
                 cs_ids = None
                 if len(valid_actions) >= 2:
-                    searchable_play = head == "play" and not game.is_leaster
+                    searchable_play = head == "play" and (
+                        search_leasters or not game.is_leaster
+                    )
                     if not searchable_play:
                         dset = "retention"
                     else:
-                        if game.alone_called:
+                        if game.alone_called or game.is_leaster:
                             is_lead, cs_elig = (
                                 all(c == "" for c in game.history[game.current_trick]),
                                 False,
@@ -436,6 +462,9 @@ def play_corpus_game(task: tuple) -> dict:
                                     anchor,
                                     teacher=teacher_for_node(
                                         game.current_trick, is_lead
+                                    ),
+                                    d_rollout=(
+                                        LEASTER_D_ROLLOUT if game.is_leaster else None
                                     ),
                                 )
                             )
@@ -690,6 +719,13 @@ def main() -> int:
         "samples the search-preferred lines. 1.0 = the §20.14 recipe "
         "(+0.0055 play vs student acting, CE_Teacher_Design §20.13 add. 16)",
     )
+    ap.add_argument(
+        "--search-leasters",
+        action="store_true",
+        help="search leaster play nodes too, with rollouts to the end of the "
+        "hand; without it leaster play is a retention row (the recipe before "
+        "Sheepshead_2.0_Plan_202611 section 4)",
+    )
     ap.add_argument("--node-telemetry", default=None)
     ap.add_argument(
         "--resume",
@@ -728,6 +764,7 @@ def main() -> int:
         "p_min": args.p_min,
         "p_max": args.p_max,
         "routed_encoder": args.routed_encoder,
+        "search_leasters": args.search_leasters,
     }
 
     import torch

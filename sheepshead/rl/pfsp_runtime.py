@@ -46,9 +46,14 @@ def play_cell(game, player) -> str:
     The E9 stratification (Search_Teacher_Design §3): the three axes every
     prior study conditioned on, all computable from public state at decision
     time — which is what lets the gated teacher classify nodes online.
+    A leaster has no picker and no partner, so every seat is ``solo`` there
+    (the JD holder would otherwise read as a partner and split off thin
+    cells).
     """
     pos = player.position
-    if pos == game.picker:
+    if game.is_leaster:
+        role = "solo"
+    elif pos == game.picker:
         role = "picker"
     elif pos == game.partner or player.is_secret_partner:
         role = "partner"

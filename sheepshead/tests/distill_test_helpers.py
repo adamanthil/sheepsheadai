@@ -21,10 +21,13 @@ class ScriptedCommittee:
     def __init__(self, replicates=3):
         self.replicates = replicates
         self.config = SimpleNamespace(gumbel_c_visit=50.0, gumbel_c_scale=0.1)
+        # (is_leaster, d_rollout) of every search asked for.
+        self.calls: list[tuple[bool, int | None]] = []
 
     def search_committee(self, game, observer, forced_public, rngs, d_rollout=None):
         player = game.players[observer - 1]
         valid = sorted(player.get_valid_action_ids())
+        self.calls.append((bool(game.is_leaster), d_rollout))
         out = []
         for rep in range(self.replicates):
             q = {a: 1.0 - 0.5 * i + 1e-4 * rep for i, a in enumerate(valid)}
@@ -57,6 +60,21 @@ def worker_state(agent, **overrides):
     args.update(overrides)
     set_worker_state(agent, ScriptedCommittee(), args)
     return args
+
+
+def always_pass(agent):
+    """Make ``agent`` pass whenever it may, so every deal is a leaster. The
+    policy's own forward still runs (memory and the act-time stash are the
+    real ones); only the chosen action is replaced."""
+    pass_id = ACTIONS.index("PASS") + 1
+    act = agent.act
+
+    def passing_act(state, valid_actions, *args, **kwargs):
+        action, log_prob, value = act(state, valid_actions, *args, **kwargs)
+        return (pass_id if pass_id in valid_actions else action), log_prob, value
+
+    agent.act = passing_act
+    return agent
 
 
 def fresh_agent():

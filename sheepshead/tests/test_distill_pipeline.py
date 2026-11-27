@@ -14,6 +14,7 @@ import torch
 
 from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE
 from sheepshead.tests.distill_test_helpers import (
+    always_pass,
     as_targeted,
     fresh_agent,
     generate_game,
@@ -21,6 +22,7 @@ from sheepshead.tests.distill_test_helpers import (
 )
 from sheepshead.training import policy_iteration
 from sheepshead.training.distill_corpus import (
+    LEASTER_D_ROLLOUT,
     clear_worker_state,
     play_corpus_game,
     schedule_p,
@@ -366,3 +368,79 @@ def test_generator_end_to_end_real_search(tmp_path):
 def teardown_function(_fn):
     clear_worker_state()
     random.seed()
+
+
+# --------------------------------------------------------------------------- #
+# Leaster search (Sheepshead_2.0_Plan_202611 section 4)
+# --------------------------------------------------------------------------- #
+def _leaster_game(**overrides):
+    from sheepshead.training import distill_corpus
+
+    agent = always_pass(fresh_agent())
+    res = generate_game(agent, **overrides)
+    assert res["is_leaster"]
+    return res, distill_corpus._W["teacher"]
+
+
+def test_leaster_play_is_retention_without_the_flag():
+    res, committee = _leaster_game()
+    plays = [
+        ev
+        for ep in res["episodes"]
+        for ev in ep
+        if ev["kind"] == "action" and ev["node_class"].startswith("leaster|")
+    ]
+    assert plays and committee.calls == []
+    assert {ev["distill_set"] for ev in plays} <= {"retention", "none"}
+    assert all(
+        ev["distill_set"] == "retention" for ev in plays if len(ev["valid_actions"]) > 1
+    )
+
+
+def test_leaster_play_is_searched_to_the_end_of_the_hand():
+    res, committee = _leaster_game(search_leasters=True)
+    plays = [
+        ev
+        for ep in res["episodes"]
+        for ev in ep
+        if ev["kind"] == "action" and ev["node_class"].startswith("leaster|")
+    ]
+    multi = [ev for ev in plays if len(ev["valid_actions"]) > 1]
+    assert multi
+    # Every unforced leaster play is searched (p = 1) and none is left on
+    # retention; forced plays carry no policy loss, as everywhere.
+    assert all(ev["distill_set"] == "resolved" for ev in multi)
+    assert all(ev["search_q"] is not None for ev in multi)
+    assert all(
+        ev["distill_set"] == "none" for ev in plays if len(ev["valid_actions"]) == 1
+    )
+    # Terminal rollouts on every leaster search: the labels never read the
+    # oracle.
+    assert len(committee.calls) == len(multi)
+    assert all(
+        leaster and depth == LEASTER_D_ROLLOUT for leaster, depth in committee.calls
+    )
+    # One role for every seat, whoever holds the JD or the called card.
+    roles = {ev["node_class"].split("|")[1].split("-")[1] for ev in plays}
+    assert roles == {"solo"}
+    # The bidding heads stay on retention: every PASS that had a choice.
+    passes = [
+        ev
+        for ep in res["episodes"]
+        for ev in ep
+        if ev["kind"] == "action" and ev["node_class"] == "pick"
+    ]
+    assert passes and all(ev["distill_set"] == "retention" for ev in passes)
+
+
+def test_a_standard_game_keeps_its_rollout_depth_under_the_flag():
+    from sheepshead.training import distill_corpus
+
+    agent = fresh_agent()
+    for game_idx in range(6):
+        res = generate_game(agent, game_idx=game_idx, search_leasters=True)
+        if not res["is_leaster"]:
+            break
+    assert not res["is_leaster"]
+    calls = distill_corpus._W["teacher"].calls
+    assert calls and all(not leaster and depth == 1 for leaster, depth in calls)
