@@ -421,9 +421,8 @@ def test_a_partial_corpus_is_resumed_not_restarted(tmp_path, monkeypatch):
         p.run_iteration(1, "theta.pt")
     assert "sheepshead.training.distill_corpus" in cmds[0]
     assert "--resume" in cmds[0]
-    # The 2.0 corpus: leasters searched, the policy sampled at every node.
+    # The 2.0 corpus searches leasters.
     assert "--search-leasters" in cmds[0]
-    assert cmds[0][cmds[0].index("--committee-act-frac") + 1] == "0.0"
 
 
 # --------------------------------------------------------------------------- #
@@ -435,7 +434,7 @@ def test_the_default_program_is_the_2_0_run():
     assert cfg.oracle.control_arch == "perceiver-recall-v2-gru-oracle"
     assert cfg.oracle.gate_seeds == [42, 43] and cfg.oracle.shadow_until == 200_000
     pi = cfg.policy_iteration
-    assert pi.committee_act_frac == 0.0 and pi.search_leasters
+    assert pi.search_leasters
     assert pi.eta == 0.014
     assert list(cfg.final.references) == ["v1_1", "v1_0", "v2_release", "prod_30m"]
     assert cfg.final.release_reference == "v1_1"

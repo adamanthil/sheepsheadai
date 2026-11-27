@@ -58,8 +58,6 @@ def _fake_game(task):
         "mode": task[1],
         "is_leaster": False,
         "alone_called": False,
-        "committee_act": bool(task[2]),
-        "committee_acted": 0,
         "episodes": [[{"kind": "action", "game": g}]],
         "counts": {
             "std|play": {

@@ -1292,8 +1292,6 @@ class Program:
                 str(pi.p_min),
                 "--p-max",
                 str(pi.p_max),
-                "--committee-act-frac",
-                str(pi.committee_act_frac),
                 "--iters",
                 str(pi.iters),
                 "--replicates",
@@ -2015,13 +2013,12 @@ class Program:
             self.begin_phase(
                 "policy_iteration",
                 f"theta_0 = {theta_0}",
-                f"{pi.games:,} games/iteration ("
+                f"{pi.games:,} policy-sampled games/iteration ("
                 + (
-                    "policy-sampled"
-                    if pi.committee_act_frac == 0.0
-                    else f"committee-acted share {pi.committee_act_frac:g}"
+                    "leasters searched"
+                    if pi.search_leasters
+                    else "leasters on retention"
                 )
-                + (", leasters searched" if pi.search_leasters else "")
                 + f", eta {pi.eta:g}) at {pi.iters} iters"
                 + (f" ({pi.iters_schedule})" if pi.iters_schedule else "")
                 + f", {pi.trunk_epochs} trunk epochs @ {pi.lr:g}, lambda_ret {pi.lambda_ret:g}",

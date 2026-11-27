@@ -172,9 +172,6 @@ def split_by_game(episodes: list, holdout_frac: float, seed: int) -> tuple[list,
 # --------------------------------------------------------------------------- #
 # target
 # --------------------------------------------------------------------------- #
-# Corpus partitions that carry a search label: a searched play row, whatever
-# the committee's spread against its own noise.
-SEARCHED_SETS = ("resolved", "unresolved")
 
 
 def tilt_target(
@@ -210,7 +207,7 @@ def searched_rows(shards: list[dict], action_size: int) -> dict:
             for ev_idx, event in enumerate(episode):
                 if (
                     event.get("kind") != "action"
-                    or event.get("distill_set") not in SEARCHED_SETS
+                    or event.get("distill_set") != "searched"
                 ):
                     continue
                 if event.get("search_q") is None or event.get("anchor_probs") is None:
@@ -246,8 +243,11 @@ def stage_target(args) -> dict:
     theta_k's act-time policy by the row's own centered search Q."""
     log = _log_to(os.path.join(args.out_dir, "policy_iteration.log"))
     shards, manifest = load_corpus(args.corpus_dir)
-    if manifest.get("row_schema", 1) < 3:
-        raise SystemExit("corpus needs row schema 3")
+    if manifest.get("row_schema", 1) < 4:
+        raise SystemExit(
+            "corpus needs row schema 4 (searched rows labeled 'searched'); an "
+            "older corpus is read by the code at the tag pipeline-1.0"
+        )
     rows = searched_rows(shards, len(ACTIONS))
     n_rows = len(rows["refs"])
     if n_rows == 0:
@@ -1021,7 +1021,7 @@ def stage_cert(args) -> dict:
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("stage", choices=("target", "distill", "cert", "all"))
-    ap.add_argument("--corpus-dir", default=None, help="schema-3 corpus")
+    ap.add_argument("--corpus-dir", default=None, help="schema-4 corpus")
     ap.add_argument("--ckpt", required=True, help="theta_k, the corpus's generator")
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--seed", type=int, default=0)

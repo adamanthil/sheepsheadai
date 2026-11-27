@@ -77,7 +77,7 @@ def test_partition_assignment_and_schema():
     agent = fresh_agent()
     res = generate_game(agent, collect_oracle=True)
     assert len(res["episodes"]) == 5
-    saw = {"resolved": 0, "retention": 0, "none": 0, "unresolved": 0}
+    saw = {"searched": 0, "retention": 0, "none": 0}
     for ep in res["episodes"]:
         actions = [e for e in ep if e["kind"] == "action"]
         assert actions, "every seat stream has action rows"
@@ -89,18 +89,18 @@ def test_partition_assignment_and_schema():
             assert "oracle_state" in ev
             head_is_play = ev["node_class"].startswith(("std|", "alone|", "leaster|"))
             n_valid = len(ev["valid_actions"])
-            # Schema 2: the act-time stash rides on every multi-action row.
+            # The act-time stash rides on every multi-action row.
             if n_valid >= 2:
                 assert ev["anchor_probs"] is not None
                 assert sum(ev["anchor_probs"]) == pytest.approx(1.0, abs=1e-6)
             else:
                 assert ev["anchor_probs"] is None
-            if ev["distill_set"] == "resolved":
+            # The raw corpus carries evidence, never a target.
+            assert "search_target" not in ev and "has_search_target" not in ev
+            if ev["distill_set"] == "searched":
                 assert head_is_play
-                assert ev["has_search_target"]
-                assert len(ev["search_target"]) == n_valid
                 assert ev["search_gap"] > 0.0
-                # Schema 2: pooled committee evidence on every searched row.
+                # Pooled committee evidence on every searched row.
                 assert ev["search_stats_source"] == "committee"
                 assert len(ev["search_q"]) == n_valid == len(ev["search_q_var"])
                 assert len(ev["search_n"]) == n_valid == len(ev["search_prior"])
@@ -109,19 +109,19 @@ def test_partition_assignment_and_schema():
                 assert ev["search_w"] > 0.0
             elif ev["distill_set"] == "retention":
                 # bidding heads and leaster play (alone play is searched)
-                assert not ev["has_search_target"]
                 assert "search_q" not in ev
             elif ev["distill_set"] == "none":
                 assert n_valid == 1 or head_is_play
                 assert "search_q" not in ev
     # p=1 + scripted-material committee: every eligible non-leaster play
     # node (std AND alone) searched and material; bidding rows all retention
-    assert saw["resolved"] > 0
+    assert saw["searched"] > 0
     assert saw["retention"] > 0
-    assert saw["unresolved"] == 0
     counts = res["counts"]
     play_cells = [c for c in counts if c.startswith(("std|", "alone|"))]
-    assert sum(counts[c]["searched"] for c in play_cells) == saw["resolved"]
+    assert sum(counts[c]["searched"] for c in play_cells) == saw["searched"]
+    assert sum(counts[c]["resolved"] for c in play_cells) == saw["searched"]
+    assert sum(counts[c]["unresolved"] for c in play_cells) == 0
     assert all(
         counts[h]["searched"] == 0 for h in ("pick", "partner", "bury") if h in counts
     )
@@ -409,7 +409,7 @@ def test_leaster_play_is_searched_to_the_end_of_the_hand():
     assert multi
     # Every unforced leaster play is searched (p = 1) and none is left on
     # retention; forced plays carry no policy loss, as everywhere.
-    assert all(ev["distill_set"] == "resolved" for ev in multi)
+    assert all(ev["distill_set"] == "searched" for ev in multi)
     assert all(ev["search_q"] is not None for ev in multi)
     assert all(
         ev["distill_set"] == "none" for ev in plays if len(ev["valid_actions"]) == 1

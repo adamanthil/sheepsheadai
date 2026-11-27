@@ -128,11 +128,6 @@ class PolicyIterationConfig:
     boost_cs: float = 1.5
     p_min: float = 0.05
     p_max: float = 1.0
-    # Share of corpus games that play the committee's argmax at resolved
-    # nodes. 0.0 since 2026-11-25: the corpus samples the policy at every
-    # node (Acting_Mode_Twin_202611: +0.0006 +- 0.0011 for sampling, one
-    # step from theta_0). 1.0 was the 1.0 recipe.
-    committee_act_frac: float = 0.0
     # Search leaster play with terminal rollouts (section 4); retention is
     # then the bidding heads only. False was the 1.0 recipe.
     search_leasters: bool = True

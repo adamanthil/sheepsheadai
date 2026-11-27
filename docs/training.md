@@ -235,7 +235,7 @@ One iteration `k` starts from θ_k and writes everything under
 uv run python -m sheepshead.training.distill_corpus --resume --ckpt <theta_k> \
     --out-dir runs/202611_recall_v2/pi/iter1/corpus --games 8000 --workers 8 --seed 20260903 \
     --p-base 1.0 --boost-lead 1.0 --boost-cs 1.5 --p-min 0.05 --p-max 1.0 \
-    --committee-act-frac 0.0 --iters 256 --replicates 3 \
+    --iters 256 --replicates 3 \
     --node-telemetry runs/202611_recall_v2/pi/iter1/corpus/nodes.jsonl \
     --iters-schedule t0-lead:1024,t1-lead:512 --search-leasters --routed-encoder mps
 # 2. label-only tilted targets, supervised projection

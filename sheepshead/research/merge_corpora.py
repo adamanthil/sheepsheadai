@@ -8,7 +8,7 @@ by the games already pooled, so the fit stage's split-by-game keeps
 distinct deals apart (both corpora number their games from 0). Episodes
 and their rows are copied untouched. The merged manifest is the first
 corpus's with the per-class counters summed, ``games`` / ``kept_games`` /
-``episodes`` / ``committee_acted_nodes`` summed, and ``merged_from``
+``episodes`` summed, and ``merged_from``
 listing the inputs; ``ckpt`` and ``row_schema`` must agree across inputs.
 
 Usage:
@@ -27,13 +27,7 @@ import sys
 
 import torch
 
-SUMMED_KEYS = (
-    "games",
-    "kept_games",
-    "episodes",
-    "committee_act_games",
-    "committee_acted_nodes",
-)
+SUMMED_KEYS = ("games", "kept_games", "episodes")
 MUST_MATCH = ("ckpt", "row_schema")
 
 

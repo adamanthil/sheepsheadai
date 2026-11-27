@@ -27,7 +27,6 @@ def _corpus(agent, game_indices):
             {
                 "game": g,
                 "mode": res["mode"],
-                "committee_act": False,
                 "is_leaster": res["is_leaster"],
                 "alone_called": res["alone_called"],
             }
@@ -78,7 +77,7 @@ def test_searched_rows_center_q_over_the_legal_set():
     assert len(rows["refs"]) == len(rows["node_class"]) > 0
     for r, (shard_idx, ep_idx, ev_idx) in enumerate(rows["refs"]):
         event = shard["episodes"][ep_idx][ev_idx]
-        assert shard_idx == 0 and event["distill_set"] in ("resolved", "unresolved")
+        assert shard_idx == 0 and event["distill_set"] == "searched"
         valid = sorted(event["valid_actions"])
         legal = rows["legal"][r]
         assert legal.nonzero().flatten().tolist() == [a - 1 for a in valid]
@@ -99,7 +98,7 @@ def test_end_to_end_stages_on_tiny_corpus(tmp_path):
         1
         for ep in shard["episodes"]
         for e in ep
-        if e.get("kind") == "action" and e["distill_set"] in ("resolved", "unresolved")
+        if e.get("kind") == "action" and e["distill_set"] == "searched"
     )
     out_dir = tmp_path / "iter1"
     rc = tpi.main(

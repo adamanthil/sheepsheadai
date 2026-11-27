@@ -1,19 +1,15 @@
 #!/usr/bin/env python3
-"""Search corpus generator for policy iteration (CE_Teacher_Design §17.3,
-§20.3; Training_Program_Redesign §4.4 step 1).
+"""Search corpus generator for policy iteration (Training_Program_Redesign
+§4.4 step 1; Sheepshead_2.0_Plan_202611 section 5).
 
 Plays frozen-theta_k self-play games (all five seats collected, per-seat
 episode streams) and searches a schedule of PLAY decisions with the ISMCTS
 committee (``CommitteeConfig``). Every row carries a partition label the
 projection reads (``policy_iteration.py``):
 
-  resolved   searched, and the committee's between-card Q spread beats
-             its own replicate noise (shrink w > 0). Committee acting
-             plays here; the §20 target is built in Stage 2.
-  unresolved searched, the spread within the noise (w = 0): same
-             evidence, same Stage-2 treatment (Stage 2 relabels both
-             "targeted"; where the pooled advantage is ~0 the target IS
-             the prior). The split never reads theta_k's policy.
+  searched   a play node the committee searched and returned root
+             statistics for. The row stores the pooled evidence; the
+             target is built from it in the target stage.
   retention  search does not speak there: the bidding heads
              (pick/partner/bury, ALONE declaration included), and leaster
              play unless ``--search-leasters`` — anchored to theta_k's
@@ -26,22 +22,18 @@ projection reads (``policy_iteration.py``):
 Offline phase purity (Expert Iteration — Anthony et al. 2017; AlphaGo
 Zero / AlphaZero — Silver et al. 2017/2018): nothing updates during
 generation, so the expert, the acting policy and the anchor are the SAME
-frozen network. Acting is the policy's own stochastic self-play (DAgger —
-Ross et al. 2011) except at resolved rows of committee-acted games
-(``--committee-act-frac``, 1.0 in the §20.14 recipe: +0.0055 play vs
-student acting, CE_Teacher_Design §20.13 add. 16), where the argmax of
-the legacy pi_gumbel readout (``tilt_summary_to_target``) replaces the
-sampled card so the corpus samples the search-preferred lines. That
-readout only steers the trajectory; the Stage-2 targets are built later
-by ``policy_iteration.py``, and every row's anchor stays theta_k's
-act-time policy whichever card was played.
+frozen network. Every node is acted by sampling the policy (DAgger — Ross
+et al. 2011); the search only labels (Acting_Mode_Twin_202611: playing the
+committee's choice at searched nodes bought nothing measurable).
 
 Anchors are theta_k's act-time probability vectors (the ``act()`` stash)
 at the true recurrent state of the realized trajectory, stored on every
-row with two or more legal actions. Every SEARCHED row stores the pooled
+row with two or more legal actions. Every searched row stores the pooled
 committee evidence (``search_q`` / ``search_q_var`` / ``search_n`` /
 ``search_prior`` / ``search_noise_var`` / ``search_spread``; see
-``pfsp_runtime.CommitteeSummary``) — row schema 3.
+``pfsp_runtime.CommitteeSummary``) and whether its between-card Q spread
+beats the committee's own replicate noise (``search_w`` > 0: "resolved" in
+the manifest's per-class counts, else "unresolved") — row schema 4.
 
 Leaster search (``--search-leasters``; Sheepshead_2.0_Plan_202611 section
 4): leaster play nodes are searched like any other, under the same
@@ -92,11 +84,10 @@ from sheepshead.rewards import RETURN_SCALE
 
 _W: dict = {}  # per-worker state (agent, teacher, config)
 
-# Corpus row schema version written to the manifest (3 = the rows described
-# in the module docstring; 2 = the same rows with searched rows labeled
-# "override" / "endorsed", read through corpus_rows.load_shard; the §17
-# pilot's schema 1 is no longer produced).
-ROW_SCHEMA_VERSION = 3
+# Corpus row schema version written to the manifest (4 = the rows described
+# in the module docstring; 3 labeled searched rows "resolved" / "unresolved"
+# and carried a legacy act-time target on the resolved ones).
+ROW_SCHEMA_VERSION = 4
 
 # Rollout depth of a leaster search: past every observer play of a hand, so
 # each simulation ends at the terminal score. Anything above the search's
@@ -297,21 +288,14 @@ def _search_node(
     valid_actions,
     forced_public,
     det_rng,
-    anchor,
     teacher=None,
     d_rollout=None,
 ):
-    """Run the committee, pool it (``CommitteeSummary``) and build the legacy
-    CE target (base_prior = the act-time stash, the §16.6 zero-gradient
-    abstention referent). Returns
-    (target_list | None, info | None, summary | None, telemetry_extras);
-    the first three are all None when the committee produced no usable
-    root statistics. ``d_rollout`` overrides the generation's rollout depth
-    for this node."""
-    from sheepshead.rl.pfsp_runtime import (
-        summarize_committee,
-        tilt_summary_to_target,
-    )
+    """Run the committee and pool it. Returns (``CommitteeSummary`` | None,
+    telemetry extras); the summary is None when the committee produced no
+    usable root statistics. ``d_rollout`` overrides the generation's
+    rollout depth for this node."""
+    from sheepshead.rl.pfsp_runtime import summarize_committee
 
     init_args = _W["args"]
     teacher = teacher if teacher is not None else _W["teacher"]
@@ -332,16 +316,7 @@ def _search_node(
         shrink_nu=float(init_args["shrink_nu"]),
         shrink_s2_global=float(init_args["shrink_s2_global"]),
     )
-    top_pair, pair_diffs = _replicate_top_pair_diffs(replicates, valid_actions)
-    if summary is None:
-        return None, None, None, (top_pair, pair_diffs)
-    target, info = tilt_summary_to_target(
-        summary,
-        gumbel_c_visit=teacher.config.gumbel_c_visit,
-        gumbel_c_scale=teacher.config.gumbel_c_scale,
-        base_prior=anchor,
-    )
-    return [float(x) for x in target], info, summary, (top_pair, pair_diffs)
+    return summary, _replicate_top_pair_diffs(replicates, valid_actions)
 
 
 def play_corpus_game(task: tuple) -> dict:
@@ -360,9 +335,7 @@ def play_corpus_game(task: tuple) -> dict:
         is_private_action,
     )
 
-    # (game_idx, mode[, committee_act]); tests still pass the two-tuple.
-    game_idx, mode = task[0], task[1]
-    committee_act = bool(task[2]) if len(task) > 2 else False
+    game_idx, mode = task
     init_args = _W["args"]
     agent = _W["agent"]
     base_seed = int(init_args["seed"])
@@ -383,7 +356,6 @@ def play_corpus_game(task: tuple) -> dict:
         lambda: {"nodes": 0, "searched": 0, "resolved": 0, "unresolved": 0, "failed": 0}
     )
     gaps: list[float] = []
-    committee_acted = 0
 
     while not game.is_done():
         for player in game.players:
@@ -408,8 +380,6 @@ def play_corpus_game(task: tuple) -> dict:
                 cls = node_class(game, player, head)
                 counts[cls]["nodes"] += 1
                 dset = "none"
-                target_list = None
-                info = None
                 summary = None
                 cs_ids = None
                 if len(valid_actions) >= 2:
@@ -452,32 +422,27 @@ def play_corpus_game(task: tuple) -> dict:
                         )
                         if det_rng.random() < p:
                             counts[cls]["searched"] += 1
-                            target_list, info, summary, (top_pair, pair_diffs) = (
-                                _search_node(
-                                    game,
-                                    player,
-                                    valid_actions,
-                                    forced_public,
-                                    det_rng,
-                                    anchor,
-                                    teacher=teacher_for_node(
-                                        game.current_trick, is_lead
-                                    ),
-                                    d_rollout=(
-                                        LEASTER_D_ROLLOUT if game.is_leaster else None
-                                    ),
-                                )
+                            summary, (top_pair, pair_diffs) = _search_node(
+                                game,
+                                player,
+                                valid_actions,
+                                forced_public,
+                                det_rng,
+                                teacher=teacher_for_node(game.current_trick, is_lead),
+                                d_rollout=(
+                                    LEASTER_D_ROLLOUT if game.is_leaster else None
+                                ),
                             )
-                            if target_list is None:
-                                dset = "none"
+                            if summary is None:
                                 counts[cls]["failed"] += 1
-                            elif info is not None and info["w"] > 0.0:
-                                dset = "resolved"
-                                counts[cls]["resolved"] += 1
-                                gaps.append(info["gap"])
                             else:
-                                dset = "unresolved"
-                                counts[cls]["unresolved"] += 1
+                                dset = "searched"
+                                resolved = summary.w > 0.0
+                                counts[cls][
+                                    "resolved" if resolved else "unresolved"
+                                ] += 1
+                                if resolved:
+                                    gaps.append(summary.gap)
                             telemetry_rows.append(
                                 {
                                     "game": game_idx,
@@ -487,30 +452,13 @@ def play_corpus_game(task: tuple) -> dict:
                                         or init_args["iters"]
                                     ),
                                     "n_valid": len(valid_actions),
-                                    "w": info["w"] if info else None,
-                                    "gap": info["gap"] if info else None,
-                                    "spread": info["spread"] if info else None,
+                                    "w": summary.w if summary else None,
+                                    "gap": summary.gap if summary else None,
+                                    "spread": summary.spread if summary else None,
                                     "top_pair": top_pair,
                                     "pair_diffs": pair_diffs,
                                 }
                             )
-                            # Committee acting (§20.13 addendum 16: +0.0055
-                            # play vs student acting): play the resolved
-                            # target's argmax so the corpus samples the lines
-                            # the search prefers; the stored log_prob is the
-                            # act-time policy's for the acted card.
-                            if (
-                                committee_act
-                                and dset == "resolved"
-                                and target_list is not None
-                                and anchor is not None
-                            ):
-                                acts = sorted(valid_actions)
-                                acted = acts[int(np.argmax(target_list))]
-                                if acted != action:
-                                    committee_acted += 1
-                                    action = acted
-                                    log_prob = float(np.log(anchor[acts.index(acted)]))
 
                 transition = {
                     "kind": "action",
@@ -530,12 +478,10 @@ def play_corpus_game(task: tuple) -> dict:
                     "distill_set": dset,
                     "node_class": cls,
                     "conv_cs_ids": cs_ids,
-                    "has_search_target": dset == "resolved",
-                    "search_target": target_list if dset == "resolved" else None,
-                    "search_gap": float(info["gap"]) if info else 0.0,
-                    "search_w": float(info["w"]) if info else 0.0,
-                    # Schema 2: the act-time stash on every multi-action row;
-                    # forced rows (one legal action) have nothing to anchor.
+                    "search_gap": float(summary.gap) if summary else 0.0,
+                    "search_w": float(summary.w) if summary else 0.0,
+                    # The act-time stash on every multi-action row; forced
+                    # rows (one legal action) have nothing to anchor.
                     "anchor_probs": (
                         [float(x) for x in anchor]
                         if anchor is not None and len(valid_actions) >= 2
@@ -543,9 +489,8 @@ def play_corpus_game(task: tuple) -> dict:
                     ),
                 }
                 if summary is not None:
-                    # Schema 2: the pooled committee evidence on every
-                    # searched row, w = 0 included (the §20 trainer reads
-                    # these; the legacy target above is act-time readout).
+                    # The pooled committee evidence, w = 0 included: what
+                    # the target stage reads.
                     transition.update(summary.as_row_fields())
                 if collect_oracle:
                     transition["oracle_state"] = oracle_observation_for(player, agent)
@@ -588,8 +533,6 @@ def play_corpus_game(task: tuple) -> dict:
     return {
         "game": game_idx,
         "mode": "called" if mode == PARTNER_BY_CALLED_ACE else "jd",
-        "committee_act": committee_act,
-        "committee_acted": committee_acted,
         "is_leaster": bool(game.is_leaster),
         "alone_called": bool(game.alone_called),
         "episodes": episodes,
@@ -711,15 +654,6 @@ def main() -> int:
     ap.add_argument("--p-min", type=float, default=0.05)
     ap.add_argument("--p-max", type=float, default=0.25)
     ap.add_argument(
-        "--committee-act-frac",
-        type=float,
-        default=1.0,
-        help="fraction of games in which resolved search targets are ACTED "
-        "(the committee's argmax replaces the policy's card): the corpus then "
-        "samples the search-preferred lines. 1.0 = the §20.14 recipe "
-        "(+0.0055 play vs student acting, CE_Teacher_Design §20.13 add. 16)",
-    )
-    ap.add_argument(
         "--search-leasters",
         action="store_true",
         help="search leaster play nodes too, with rollouts to the end of the "
@@ -733,7 +667,7 @@ def main() -> int:
         help="continue an interrupted run in the same out-dir: play exactly "
         "the game indices its flushed shards lack, continuing its manifest "
         "and shard numbering (game-index seeding makes each index's deal "
-        "and committee-act draw independent of when it is played). Refuses "
+        "and search draws independent of when it is played). Refuses "
         "a corpus from another checkpoint or generation config; without a "
         "manifest it starts fresh",
     )
@@ -778,8 +712,6 @@ def main() -> int:
         "games": 0,
         "kept_games": 0,
         "episodes": 0,
-        "committee_act_games": 0,
-        "committee_acted_nodes": 0,
         "classes": {},
         "gap_percentiles": None,
         "shards": [],
@@ -801,13 +733,7 @@ def main() -> int:
             prior = json.load(f)
         check_resumable(prior, manifest)
         done_games = flushed_games(args.out_dir, prior)
-        for key in (
-            "games",
-            "kept_games",
-            "episodes",
-            "committee_act_games",
-            "committee_acted_nodes",
-        ):
+        for key in ("games", "kept_games", "episodes"):
             manifest[key] = prior.get(key, 0)
         manifest["shards"] = prior["shards"]
         manifest["resumes"] = prior.get("resumes", []) + [
@@ -828,15 +754,11 @@ def main() -> int:
                 flush=True,
             )
 
-    # Deterministic task schedule: modes alternate by game index; the
-    # committee-act draw is seeded by game index so a resumed run makes the
-    # same draw for the same game.
+    # Deterministic task schedule: modes alternate by game index, and
+    # everything a game draws is seeded by that index, so a resumed run
+    # plays the same game for the same index.
     tasks = [
-        (
-            g,
-            PARTNER_BY_CALLED_ACE if g % 2 == 0 else PARTNER_BY_JD,
-            random.Random((args.seed << 21) ^ g).random() < args.committee_act_frac,
-        )
+        (g, PARTNER_BY_CALLED_ACE if g % 2 == 0 else PARTNER_BY_JD)
         for g in range(args.games)
         if g not in done_games
     ]
@@ -918,8 +840,6 @@ def main() -> int:
             kept += 1
             manifest["kept_games"] = kept
             manifest["episodes"] += len(res["episodes"])
-            manifest["committee_act_games"] += int(res["committee_act"])
-            manifest["committee_acted_nodes"] += int(res["committee_acted"])
             for cls, c in res["counts"].items():
                 tot = class_totals[cls]
                 for k in tot:

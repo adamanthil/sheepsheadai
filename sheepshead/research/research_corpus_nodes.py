@@ -200,13 +200,12 @@ def _run_task(t: dict) -> dict:
                         args["replicates"] = reps
                         rng = random.Random((base_seed * 1000003) ^ (game_idx * 97) ^ b)
                         t0 = time.time()
-                        _tgt, _info, summ, _ = dc._search_node(
+                        summ, _ = dc._search_node(
                             game,
                             player,
                             valid,
                             forced_public,
                             rng,
-                            None,
                             teacher=_TEACHERS[b],
                         )
                         if summ is None:

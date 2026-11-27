@@ -32,7 +32,6 @@ def manifest(games, searched, ckpt="theta.pt"):
         "games": games,
         "kept_games": games,
         "episodes": 5 * games,
-        "committee_acted_nodes": 0,
         "classes": {"std|t0-defender-lead": {"nodes": searched, "searched": searched}},
         "gap_percentiles": {"p50": 0.1},
         "shards": ["corpus_0000.pt"],

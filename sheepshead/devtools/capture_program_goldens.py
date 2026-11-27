@@ -357,8 +357,6 @@ def stage_policy_iteration() -> dict:
         "0.05",
         "--p-max",
         "1.0",
-        "--committee-act-frac",
-        "0.0",
         "--iters",
         "8",
         "--replicates",

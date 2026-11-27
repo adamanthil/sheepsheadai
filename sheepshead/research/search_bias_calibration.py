@@ -124,16 +124,6 @@ def play_game(task: tuple) -> dict:
             while valid_actions:
                 state = observation_for(player, agent)
                 action, _lp, _v = agent.act(state, valid_actions, player.position)
-                anchor = None
-                probs = agent.last_action_probs
-                if probs is not None:
-                    acts = sorted(valid_actions)
-                    a = np.clip(
-                        np.array([float(probs[i - 1]) for i in acts], dtype=np.float64),
-                        1e-12,
-                        None,
-                    )
-                    anchor = a / a.sum()
                 head = infer_head(valid_actions)
                 if len(valid_actions) >= 2 and head == "play" and not game.is_leaster:
                     if game.alone_called:
@@ -145,13 +135,12 @@ def play_game(task: tuple) -> dict:
                     p = W["p_trick"].get(trick, 0.0)
                     if det_rng.random() < p:
                         t0 = time.time()
-                        target, info, s_lo, _ = dc._search_node(
+                        s_lo, _ = dc._search_node(
                             game,
                             player,
                             valid_actions,
                             forced_public,
                             det_rng,
-                            anchor,
                             teacher=dc.teacher_for_node(trick, is_lead),
                         )
                         t1 = time.time()
@@ -160,13 +149,12 @@ def play_game(task: tuple) -> dict:
                             saved = init_args["d_rollout"]
                             init_args["d_rollout"] = int(high_d)
                         try:
-                            _t, _i, s_hi, _ = dc._search_node(
+                            s_hi, _ = dc._search_node(
                                 game,
                                 player,
                                 valid_actions,
                                 forced_public,
                                 det_rng,
-                                anchor,
                                 teacher=W["high_teacher"],
                             )
                         finally:
@@ -196,21 +184,11 @@ def play_game(task: tuple) -> dict:
                                     "q_hi": q_hi.tolist(),
                                     "s2c_hi": [float(x) for x in s2_hi],
                                     "nobs_hi": [int(x) for x in n_hi],
-                                    "w_lo": float(info["w"]) if info else None,
+                                    "w_lo": float(s_lo.w),
                                     "sec_lo": t1 - t0,
                                     "sec_hi": t2 - t1,
                                 }
                             )
-                        # Committee acting as the corpus does: play the
-                        # production target's argmax on an override.
-                        if (
-                            target is not None
-                            and info is not None
-                            and info["w"] > 0.0
-                            and anchor is not None
-                        ):
-                            acts = sorted(valid_actions)
-                            action = acts[int(np.argmax(target))]
                 if not is_private_action(action):
                     forced_public.append((player.position, action))
                 player.act(action)

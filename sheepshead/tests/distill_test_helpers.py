@@ -89,12 +89,22 @@ def generate_game(agent, game_idx=0, **overrides):
     return play_corpus_game((game_idx, PARTNER_BY_CALLED_ACE))
 
 
-def as_targeted(episodes):
-    """Relabel the raw corpus rows that carry a search target "targeted",
-    as Stage 2 does, so the trainer's channels can run on a generated
-    game without the fit/target stages. Mutates and returns ``episodes``."""
-    for ep in episodes:
-        for ev in ep:
-            if ev.get("kind") == "action" and ev.get("has_search_target"):
-                ev["distill_set"] = "targeted"
+def as_targeted(episodes, eta=0.014, tilt_max=8.0):
+    """Give every searched row its target and the "targeted" label, as the
+    target stage does, so the trainer's channels can run on a generated
+    game without going through the stage. Mutates and returns
+    ``episodes``."""
+    from sheepshead.training.policy_iteration import searched_rows, tilt_target
+
+    rows = searched_rows([{"episodes": episodes}], len(ACTIONS))
+    if rows["refs"]:
+        target, _ = tilt_target(
+            rows["prior"], rows["advantage"], rows["legal"], eta=eta, tilt_max=tilt_max
+        )
+        for r, (_, ep_idx, ev_idx) in enumerate(rows["refs"]):
+            ev = episodes[ep_idx][ev_idx]
+            valid = sorted(ev["valid_actions"])
+            ev["search_target"] = [float(target[r][a - 1]) for a in valid]
+            ev["has_search_target"] = True
+            ev["distill_set"] = "targeted"
     return episodes
