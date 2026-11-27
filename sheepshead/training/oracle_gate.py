@@ -285,8 +285,9 @@ def run_offline_gate(
 
     print(f"\n{'fit':<18}{'test EV':>9}{'test MSE':>10}{'rows/s':>9}{'params':>10}")
     for key, info in fits.items():
+        ev = info["test"]["all"].get("ev")  # None on a test split under 20 rows
         print(
-            f"{key:<18}{info['test']['all']['ev']:>9.4f}"
+            f"{key:<18}{float('nan') if ev is None else ev:>9.4f}"
             f"{info['test']['all']['mse']:>10.5f}"
             f"{info['timing']['decision_rows_per_sec']:>9.0f}{info['params']:>10}"
         )
