@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Bit-exact golden check of the working tree against a baseline commit.
 
-The architecture and ISMCTS search fingerprints (capture_arch_goldens,
-capture_search_goldens) depend on the BLAS/LAPACK the torch build links -- on
+The architecture, ISMCTS search and whole-program fingerprints
+(capture_arch_goldens, capture_search_goldens, capture_program_goldens)
+depend on the BLAS/LAPACK the torch build links -- on
 macOS the system Accelerate framework -- so an OS or torch update changes them
 with no code change, and they cannot be committed. Instead this driver
 captures them twice on the same machine, in the same Python environment: once
@@ -12,9 +13,12 @@ between them is the code.
 
 Units and the trailer
 ---------------------
-Each registered architecture is a unit, and so is ``search`` (the ISMCTS
+Each registered architecture is a unit, and so are ``search`` (the ISMCTS
 fixture; it runs ``capture_search_goldens.ARCH``, so naming that architecture
-covers it too). A commit that changes a unit's outputs on purpose says so in
+covers it too) and ``program`` (the training program end to end at toy
+scale: trainer, update, oracle gates, corpus, projection, cert; it runs
+``capture_program_goldens.ARCH``, so naming that architecture covers it
+too). A commit that changes a unit's outputs on purpose says so in
 the trailer block at the end of its message:
 
     Changes-Network-Outputs: perceiver-recall, full-recall (re-init pointer_V)
@@ -64,16 +68,22 @@ from dataclasses import dataclass
 import torch
 
 from sheepshead.agent.architectures.registry import available_architectures
-from sheepshead.devtools import capture_arch_goldens, capture_search_goldens
+from sheepshead.devtools import (
+    capture_arch_goldens,
+    capture_program_goldens,
+    capture_search_goldens,
+)
 
 TRAILER = "Changes-Network-Outputs"
 SEARCH_UNIT = "search"
+PROGRAM_UNIT = "program"
 ALL_UNITS = "all"
 # The uncommitted side of the comparison when the working tree is dirty.
 WORKING_TREE = "working tree"
 
 ARCH_SCRIPT = "sheepshead/devtools/capture_arch_goldens.py"
 SEARCH_SCRIPT = "sheepshead/devtools/capture_search_goldens.py"
+PROGRAM_SCRIPT = "sheepshead/devtools/capture_program_goldens.py"
 
 # Run inside the source's interpreter: proves it imports, that the package
 # really comes from the source checkout, and lists what is registered there.
@@ -106,17 +116,13 @@ class Capture:
 
 def is_watched(path: str) -> bool:
     """Whether a change to ``path`` can move a fingerprint: package code
-    other than tests, instruments, research and dev tooling (no capture
-    imports them), plus the capture scripts themselves."""
-    if path in (ARCH_SCRIPT, SEARCH_SCRIPT):
+    other than tests, research and dev tooling (no capture imports them),
+    plus the capture scripts themselves. ``eval`` counts: the program
+    fingerprint runs the cert's probes and head-to-heads."""
+    if path in (ARCH_SCRIPT, SEARCH_SCRIPT, PROGRAM_SCRIPT):
         return True
     return path.startswith("sheepshead/") and not path.startswith(
-        (
-            "sheepshead/tests/",
-            "sheepshead/eval/",
-            "sheepshead/research/",
-            "sheepshead/devtools/",
-        )
+        ("sheepshead/tests/", "sheepshead/research/", "sheepshead/devtools/")
     )
 
 
@@ -127,6 +133,8 @@ def parse_trailer(value: str) -> frozenset[str]:
     names = {name.strip() for name in without_reasons.split(",") if name.strip()}
     if capture_search_goldens.ARCH in names:
         names.add(SEARCH_UNIT)
+    if capture_program_goldens.ARCH in names:
+        names.add(PROGRAM_UNIT)
     return frozenset(names)
 
 
@@ -244,18 +252,31 @@ def capture_source(
     # as absent, exactly like an architecture registered after it.
     has_arch = os.path.exists(os.path.join(src, ARCH_SCRIPT))
     search = SEARCH_UNIT in units and os.path.exists(os.path.join(src, SEARCH_SCRIPT))
+    program = PROGRAM_UNIT in units and os.path.exists(
+        os.path.join(src, PROGRAM_SCRIPT)
+    )
     missing = [
-        p for p, ok in ((ARCH_SCRIPT, has_arch), (SEARCH_SCRIPT, search)) if not ok
+        p
+        for p, ok, wanted in (
+            (ARCH_SCRIPT, has_arch, True),
+            (SEARCH_SCRIPT, search, SEARCH_UNIT in units),
+            (PROGRAM_SCRIPT, program, PROGRAM_UNIT in units),
+        )
+        if wanted and not ok
     ]
     if missing:
         print(f"  {label} has no {', '.join(missing)}; those units count as absent")
-    if not (has_arch or search):
+    if not (has_arch or search or program):
         return Capture(label, out_dir, "nothing to capture", set())
     failures = []
     for env_label, python, env in _environments(src, allow_own):
         try:
             archs = sorted(units & set(_probe(python, src, env))) if has_arch else []
-            what = f"{len(archs)} architectures" + (" + search" if search else "")
+            what = (
+                f"{len(archs)} architectures"
+                + (" + search" if search else "")
+                + (" + program" if program else "")
+            )
             print(f"  capturing {label}: {what} ({env_label})", flush=True)
             if archs:
                 arch_args = [arg for arch in archs for arg in ("--arch", arch)]
@@ -285,7 +306,24 @@ def capture_source(
                     src,
                     env,
                 )
-            present = set(archs) | ({SEARCH_UNIT} if search else set())
+            if program:
+                _run(
+                    "capture_program_goldens",
+                    [
+                        *python,
+                        "-m",
+                        "sheepshead.devtools.capture_program_goldens",
+                        "--fixture-dir",
+                        os.path.join(out_dir, "program"),
+                    ],
+                    src,
+                    env,
+                )
+            present = (
+                set(archs)
+                | ({SEARCH_UNIT} if search else set())
+                | ({PROGRAM_UNIT} if program else set())
+            )
             return Capture(label, out_dir, env_label, present)
         except CaptureFailed as e:
             failures.append(f"[{env_label}] {e}")
@@ -294,6 +332,15 @@ def capture_source(
 
 
 def compare_unit(unit: str, before: Capture, after: Capture) -> list[str]:
+    if unit == PROGRAM_UNIT:
+        fingerprints = []
+        for c in (before, after):
+            path = capture_program_goldens.fixture_path(
+                os.path.join(c.out_dir, "program")
+            )
+            with open(path) as f:
+                fingerprints.append(json.load(f))
+        return capture_program_goldens.compare(*fingerprints)
     if unit == SEARCH_UNIT:
         golden, current = (
             torch.load(
@@ -325,7 +372,8 @@ def _torch_version(capture: Capture) -> str:
 FAILURE_HINT = f"""
 If these output changes are intended, say so in the message of the commit
 that makes them, in the trailer block at the end, naming each affected
-architecture ("search" for the ISMCTS fixture, "all" for everything):
+architecture ("search" for the ISMCTS fixture, "program" for the end-to-end
+training fingerprint, "all" for everything):
 
     {TRAILER}: perceiver-recall, full-recall (why, briefly)
 
@@ -362,7 +410,7 @@ def main() -> int:
         print("no watched paths changed since the baseline; nothing to check")
         return 0
 
-    units = sorted(available_architectures()) + [SEARCH_UNIT]
+    units = sorted(available_architectures()) + [SEARCH_UNIT, PROGRAM_UNIT]
     marked = marked_commits(base)
     for m in marked:
         unknown = sorted(m.names - set(units) - {ALL_UNITS})

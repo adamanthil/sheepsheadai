@@ -26,9 +26,12 @@ class TestIsWatched:
         assert is_watched("sheepshead/agent/architectures/actors.py")
         assert is_watched("sheepshead/search/ismcts.py")
 
+    def test_instruments_the_program_fingerprint_runs_are_watched(self):
+        assert is_watched("sheepshead/eval/health_probe.py")
+        assert is_watched("sheepshead/training/policy_iteration.py")
+
     def test_tests_and_analysis_are_not(self):
         assert not is_watched("sheepshead/tests/test_arch_golden.py")
-        assert not is_watched("sheepshead/eval/rigorous_eval.py")
         assert not is_watched("sheepshead/research/leaster_scan.py")
         assert not is_watched("sheepshead/devtools/check_goldens.py")
         assert not is_watched("app/server/main.py")
@@ -37,6 +40,7 @@ class TestIsWatched:
     def test_capture_scripts_are(self):
         assert is_watched("sheepshead/devtools/capture_arch_goldens.py")
         assert is_watched("sheepshead/devtools/capture_search_goldens.py")
+        assert is_watched("sheepshead/devtools/capture_program_goldens.py")
 
 
 class TestParseTrailer:
