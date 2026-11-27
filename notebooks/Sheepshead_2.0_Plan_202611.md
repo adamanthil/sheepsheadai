@@ -934,8 +934,10 @@ about an hour and the exploitability audit. About six weeks, as planned.
 - **L1.** Leaster search is `distill_corpus --search-leasters`
   (`PolicyIterationConfig.search_leasters`, on for 2.0); off is the 1.0 recipe.
 - **L4.** Every leaster seat's role is `solo` in the node class.
-- **Label-only target.** Under `--blend search`, `fit` builds the row table and stops,
-  and `target` reads no model. On a row with Q the target equals the ablation's.
+- **Label-only target.** `target` reads the corpus's searched rows and no model. On a
+  row with Q the target equals the ablation's. (As built, this was `--blend search`
+  with a `fit` stage that stopped early; the cleanup of the same day removed the flag,
+  the stage and the advantage model. See the log.)
 - **Cert.** θ_k is probed on the same seeds as the candidate, for the spread bar; the
   cert takes about 8 minutes longer.
 
@@ -1034,3 +1036,32 @@ read at the WRONG nodes (§7.1 there) has not been run.
   with both under 1.1's sampling, as a lower bound. After the run: rerun the
   temperature sweep on the release (bury included, now that it has its own head), then
   a sampled h2h at the chosen settings before the deploy role moves.
+- **2026-11-27, pipeline cleanup.** Operator: delay the launch to clean the training
+  pipeline, dropping 1.0 support (the tag `pipeline-1.0` keeps it). Twenty-one commits,
+  about 17,700 lines removed and 5,200 added, every one bit-identical on a new
+  end-to-end fingerprint (`check_goldens`, unit `program`: a seeded toy run of every
+  stage) except the commit that removed committee acting, which carries the trailer.
+  - *Removed:* the advantage model, the `fit` stage, `--blend`, cross-fitting, committee
+    acting and 38 of 45 registered architectures with their ablation drivers. Kept:
+    `full`, `perceiver-shared-v2`, `perceiver-shared-v2-bp`, `perceiver-recall`,
+    `perceiver-recall-pickseat`, `perceiver-recall-v2`, `perceiver-recall-v2-gru-oracle`.
+  - *Restructured:* one game driver (`game.turns`) and one set of situation predicates
+    (`sheepshead/situations.py`) for library code; the greedy probe as one class per
+    read; the oracle and shadow critic as one kind in the update; checkpoint I/O and
+    rollout bookkeeping out of the agent class; the orchestrator split into
+    `program_run`, `program_stages`, `program_reads` and `program_report`; every stage's
+    arguments declared once as a dataclass that both the stage and the orchestrator
+    use (`stage_args.py`), with every value spelled out in the launched command.
+  - *Config:* a config names its recipe (`"recipe": "2.0"`); a file for another recipe
+    or with an unknown field is refused, and a relaunch logs every field that differs
+    from the run's saved config.
+  - *Found on the way:* leaster search drew its trick tie-breaks from OS entropy (the
+    world game was unseeded; now seeded from the deal), so a leaster corpus was not
+    reproducible.
+  - *Verified fresh:* full suite, both golden gates, the smoke program, and a rehearsal
+    at production worker and search settings (`runs/_rehearsal_cleanup`, the earlier
+    rehearsal's config) to `PROGRAM FINISHED`; both oracle gates halted it on its toy
+    data and the documented relaunches carried it on, as before.
+  - *Not done:* the PPO update is still methods on the agent class; about forty
+    research scripts still write the game loop by hand; deals in the bootstrap, the
+    oracle dataset and the probes are still unseeded outside the fingerprint.
