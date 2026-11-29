@@ -103,6 +103,10 @@ Markers in `program.log`: `▶` stage start (command beneath), `✔` completion,
   past a tripped tripwire and past a failed online oracle gate (keeping the
   run's own oracle). A failed offline oracle gate halts again until the
   operator places `oracle/oracle_init.pt`; see phase 1.
+- A league review halt (the leaster rate climbing, a convention hard bound,
+  aux heads not ready at the generation cap) also halts once. The relaunch
+  continues past it, and at the cap it hands off regardless; the halt stays
+  on record in `state.json`, `report.md` and `program_status`.
 - A second orchestrator for the same run is refused while the first, or a
   stage it launched, holds `program/orchestrator.lock`.
 

@@ -186,6 +186,9 @@ def report_lines(s: dict, run_name: str, phase_times: list[str]) -> list[str]:
                 f"| {name} | {t['value']:+.4f} | {t['floor']:+.4f} "
                 f"| {'TRIPPED' if t['tripped'] else 'clear'} |"
             )
+    if s.get("halts"):
+        lines += ["", "## Review halts", ""]
+        lines += [f"- {h['time']}  {h['message']}" for h in s["halts"].values()]
     lines += ["", "## Phase times", "", "```"]
     lines += phase_times
     lines += ["```", "", "## Final", ""]

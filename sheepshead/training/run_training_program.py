@@ -461,9 +461,10 @@ class Program(ProgramRun):
             progress, self.paths.boundary(g - 1), self.paths.boundary(g)
         )
         if climb:
-            raise NeedsReview(
+            self._halt_once(
+                f"gen{g}_leaster_climb",
                 f"gen {g}: leaster rate climbing toward PASS-collapse "
-                f"({climb[0]:.2f} -> {climb[1]:.2f})"
+                f"({climb[0]:.2f} -> {climb[1]:.2f})",
             )
 
     def judge_generation(self, g: int) -> str:
@@ -500,14 +501,16 @@ class Program(ProgramRun):
         rec["conventions"] = self._conventions(self.paths.boundary_ckpt(g), f"gen{g}")
         conv = rec["conventions"]
         if conv["partner_trump_lead_rate"] < cfg.partner_trump_lead_min:
-            raise NeedsReview(
+            self._halt_once(
+                f"gen{g}_partner_trump_lead",
                 f"gen {g}: partner trump lead {conv['partner_trump_lead_rate']:.1f}% "
-                f"below the B2 bound {cfg.partner_trump_lead_min}"
+                f"below the B2 bound {cfg.partner_trump_lead_min}",
             )
         if conv["t0_trump_lead_rate"] > cfg.defender_t0_trump_lead_max:
-            raise NeedsReview(
+            self._halt_once(
+                f"gen{g}_defender_t0_trump_lead",
                 f"gen {g}: defender t0 trump lead {conv['t0_trump_lead_rate']:.1f}% "
-                f"above the B2 bound {cfg.defender_t0_trump_lead_max}"
+                f"above the B2 bound {cfg.defender_t0_trump_lead_max}",
             )
         if g == 2:
             self._save_state()
@@ -565,7 +568,10 @@ class Program(ProgramRun):
         self._write_generations_csv()
         if decision.action == "review":
             self._save_state()
-            raise NeedsReview(f"gen {g}: {decision.reason}: {'; '.join(failures)}")
+            raise NeedsReview(
+                f"gen {g}: {decision.reason}: {'; '.join(failures)}; relaunch "
+                "to hand off regardless"
+            )
         return decision.action
 
     def _entropy_step(self, g: int) -> None:
@@ -606,6 +612,15 @@ class Program(ProgramRun):
             )
             self.ensure_generation_trained(g)
             action = self.judge_generation(g)
+            if action == "review":
+                # Only a relaunch gets here (the review itself halts): the
+                # operator has looked and hands off at the cap regardless.
+                self._event(
+                    f"gen {g}: handing off with the aux heads not ready, on "
+                    "the operator's relaunch",
+                    decision=True,
+                )
+                action = "handoff"
             if action == "handoff":
                 settled = settled_generation(g, league["step_generation"])
                 ckpt = self.paths.boundary_ckpt(settled)

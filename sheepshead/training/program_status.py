@@ -270,6 +270,8 @@ def status_lines(run_name: str, events: int = 8) -> list[str]:
             f"  tripwire {name}: {t['value']:+.4f} vs floor {t['floor']:+.4f} "
             + ("TRIPPED" if t["tripped"] else "clear")
         )
+    for h in (state.get("halts") or {}).values():
+        lines.append(f"  review halt: {h['message']}")
     if state["events"]:
         lines.append("  latest events:")
         lines += [

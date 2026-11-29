@@ -877,7 +877,9 @@ and in `report.md`. Nothing is killed or rolled back.
 | Tripwire: leaster hands | An iteration's leaster-hand edge is more than 2 SE negative | Relaunch continues |
 | Offline oracle gate fails | After the four fits, about 4–6 hours into the oracle phase | The operator chooses the oracle by placing `oracle/oracle_init.pt` (below), then relaunches. A relaunch alone halts again |
 | Online oracle gate fails | League episode 200k; the trainer exits 3 | Relaunch keeps the history oracle. To switch, convert the 200k checkpoint first (below) |
-| Convention hard bounds, aux heads not ready at the generation cap, a failed cert, a stage that exits non-zero | As in 1.0 | Operator review, then relaunch |
+| Leaster rate climbing over a generation (above 30% and up ten points), convention hard bounds | A generation boundary | Halts once; the relaunch continues past it with the halt on record |
+| Aux heads not ready at the generation cap | Generation 10 | Halts once; the relaunch hands off regardless |
+| A failed cert, a stage that exits non-zero | As in 1.0 | Operator review, then relaunch |
 
 Continuing on the recurrent oracle, the default outcome of a failed gate:
 

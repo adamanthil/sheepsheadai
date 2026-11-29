@@ -377,3 +377,15 @@ class ProgramRun:
                 f"tripwire {name}: {what} {value:+.4f} is below {floor:+.4f} "
                 f"({why}); relaunch to continue"
             )
+
+    def _halt_once(self, name: str, message: str):
+        """Halt for review on a condition a relaunch would only find
+        again: the first time it is recorded and raised, and the
+        operator's relaunch continues past it with the halt on record."""
+        seen = self.state.setdefault("halts", {})
+        if name in seen:
+            self.log(f"↷ {message}; continuing on the operator's relaunch")
+            return
+        seen[name] = {"message": message, "time": now()}
+        self._save_state()
+        raise NeedsReview(f"{message}; relaunch to continue")

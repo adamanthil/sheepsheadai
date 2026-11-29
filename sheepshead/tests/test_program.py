@@ -268,6 +268,24 @@ def test_aux_heads_not_ready_at_the_cap_is_a_review(tmp_path, monkeypatch):
     with pytest.raises(NeedsReview, match="aux heads not ready"):
         p.run_league()
     assert p.state["league"]["generations"]["4"]["decision"]["action"] == "review"
+    # The relaunch is the operator's override: it hands off at the cap
+    # instead of training a generation past it.
+    assert p.run_league() == p.paths.boundary_ckpt(4)
+    assert "5" not in p.state["league"]["generations"]
+
+
+def test_a_convention_bound_halts_once(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    cfg = ProgramConfig(run_name="b2")
+    cfg.league.max_generations = 3
+    cfg.league.partner_trump_lead_min = 99.0  # the stub reads 97.0
+    p = Program(cfg)
+    _Stub(p, {g: (0.08, 0.0) for g in range(1, 4)})
+    with pytest.raises(NeedsReview, match="B2 bound"):
+        p.run_league()
+    assert "gen1_partner_trump_lead" in p.state["halts"]
+    with pytest.raises(NeedsReview, match="gen 2: partner trump lead"):
+        p.run_league()  # past gen 1's halt, on to gen 2's
 
 
 def test_confirmation_rescues_a_noise_miss(tmp_path, monkeypatch):
