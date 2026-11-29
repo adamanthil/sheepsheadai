@@ -7,9 +7,21 @@ The functions take the agent they act on; ``PPOAgent.save`` / ``load`` /
 builds the agent a checkpoint describes.
 """
 
+import os
+
 import torch
 
 from sheepshead.agent.oracle import load_oracle_state
+
+
+def save_atomically(obj, filepath) -> None:
+    """``torch.save`` that leaves either the old file or the whole new one:
+    a run decides what is finished by which files exist, so a write cut
+    short (a kill, a full disk) must not leave a truncated file under the
+    final name."""
+    tmp = f"{filepath}.tmp"
+    torch.save(obj, tmp)
+    os.replace(tmp, filepath)
 
 
 def write_checkpoint(agent, filepath):
@@ -48,7 +60,7 @@ def write_checkpoint(agent, filepath):
     if agent.shadow_critic is not None:
         payload["shadow_state_dict"] = agent.shadow_critic.state_dict()
         payload["shadow_optimizer"] = agent.shadow_optimizer.state_dict()
-    torch.save(payload, filepath)
+    save_atomically(payload, filepath)
 
 
 def apply_legacy_value_trunk_shim(agent, critic_state_dict, missing) -> bool:

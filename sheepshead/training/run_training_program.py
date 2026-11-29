@@ -52,7 +52,6 @@ import csv
 import glob
 import json
 import os
-import shutil
 import time
 from pathlib import Path
 from typing import Optional
@@ -79,6 +78,7 @@ from sheepshead.training.program_run import (
     NeedsReview,
     ProgramRun,
     StopAfter,
+    copy_atomically,
     latest_checkpoint_below,
 )
 from sheepshead.training.stop_rules import (
@@ -193,7 +193,7 @@ class Program(ProgramRun):
         for i in range(self.cfg.league.seed_copies):
             dst = os.path.join(self.paths.seeds_dir, f"seed_{i}.pt")
             if not os.path.exists(dst):
-                shutil.copyfile(self.paths.bootstrap_final, dst)
+                copy_atomically(self.paths.bootstrap_final, dst)
         return self.paths.seeds_glob
 
     # ------------------------------------------------------------------ #
@@ -256,7 +256,7 @@ class Program(ProgramRun):
                 f"{self.paths.oracle_init}. Then relaunch"
             )
         # The first seed's fit, not the better of the seeds (plan D9).
-        shutil.copyfile(self.paths.gate_fit("candidate"), self.paths.oracle_init)
+        copy_atomically(self.paths.gate_fit("candidate"), self.paths.oracle_init)
 
     def _online_gate(self) -> Optional[dict]:
         path = os.path.join(self.paths.league_ckpt_dir, "shadow_gate.json")
@@ -892,7 +892,7 @@ class Program(ProgramRun):
         os.makedirs(final_dir, exist_ok=True)
         release = os.path.join(final_dir, "release.pt")
         if not os.path.exists(release):
-            shutil.copyfile(theta, release)
+            copy_atomically(theta, release)
         rec = self.state["final"]
         rec["release"] = release
         for name, ref in cfg.final.references.items():

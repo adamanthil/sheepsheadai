@@ -10,6 +10,7 @@ import fcntl
 import glob
 import json
 import os
+import shutil
 import subprocess
 import time
 
@@ -19,6 +20,14 @@ from sheepshead.training.train_ppo import episode_of
 
 class StopAfter(Exception):
     """The ``stop_after`` boundary was reached: pause for operator work."""
+
+
+def copy_atomically(src: str, dst: str) -> None:
+    """Copy ``src`` to ``dst`` so that ``dst`` is never a partial file: the
+    run reads a file's existence as its stage being done."""
+    tmp = dst + ".tmp"
+    shutil.copyfile(src, tmp)
+    os.replace(tmp, dst)
 
 
 class NeedsReview(Exception):
@@ -253,8 +262,10 @@ class ProgramRun:
         with open(tmp, "w") as f:
             json.dump(self.state, f, indent=2)
         os.replace(tmp, self._state_path())
-        with open(self._config_path(), "w") as f:
+        tmp = self._config_path() + ".tmp"
+        with open(tmp, "w") as f:
             f.write(self.cfg.to_json())
+        os.replace(tmp, self._config_path())
 
     def _event(
         self, msg: str, log_msg: str | None = None, decision: bool = False

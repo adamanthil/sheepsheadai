@@ -54,6 +54,7 @@ from types import SimpleNamespace
 import numpy as np
 import torch
 
+from sheepshead.agent.checkpoint import save_atomically
 from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, PARTNER_BY_JD
 from sheepshead.training.stage_args import default_of
 
@@ -244,7 +245,7 @@ def cmd_generate(args) -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     from sheepshead.agent.ppo import load_agent
 
-    torch.save(
+    save_atomically(
         {
             "ckpt": args.ckpt,
             "arch": load_agent(args.ckpt).arch_name,
@@ -513,7 +514,7 @@ def cmd_pretrain(args) -> int:
 
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    torch.save(net.state_dict(), out)
+    save_atomically(net.state_dict(), out)
     report_path = out.with_suffix(".report.json")
     report_path.write_text(
         json.dumps(

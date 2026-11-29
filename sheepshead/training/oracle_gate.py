@@ -67,6 +67,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from sheepshead.agent.checkpoint import save_atomically
 from sheepshead.training.pretrain_oracle import (
     STRATA_ORDER,
     dataset_split,
@@ -245,7 +246,7 @@ def run_offline_gate(
             )
             fits[key] = info
             np.save(preds_path, preds[key])
-            torch.save(net.state_dict(), weights)
+            save_atomically(net.state_dict(), weights)
             info_path.write_text(json.dumps(info, indent=2))
 
     stratum_idx = {
