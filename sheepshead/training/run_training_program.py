@@ -528,9 +528,19 @@ class Program(ProgramRun):
             bool(self.state["league"]["generations"][str(h)]["improving"])
             for h in range(1, g + 1)
         ]
-        decision = decide_handoff(
-            history, g, self.state["league"]["step_generation"], rule, aux_ready=ready
-        )
+        # The handoff takes the settled generation's checkpoint, which is
+        # g - 1 right after the entropy step: its aux heads are the ones
+        # that must be ready, not g's.
+        step = self.state["league"]["step_generation"]
+        settled = settled_generation(g, step)
+        if settled != g:
+            settled_rec = self._gen_record(settled)
+            ready = bool(settled_rec.get("aux_ready"))
+            failures = [
+                f"gen {settled} (the settled boundary): {f}"
+                for f in settled_rec.get("aux_failures", [])
+            ]
+        decision = decide_handoff(history, g, step, rule, aux_ready=ready)
         rec["decision"] = {"action": decision.action, "reason": decision.reason}
         self._event(
             decision=True,

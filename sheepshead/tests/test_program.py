@@ -239,6 +239,26 @@ def test_handoff_waits_for_the_aux_heads(tmp_path, monkeypatch):
     assert [r["aux_ready"] for r in rows] == ["False"] * 4 + ["True"]
 
 
+def test_handoff_reads_the_settled_generations_aux_heads(tmp_path, monkeypatch):
+    """Gen 4 is trained right after the step at gen 3, so a handoff after it
+    would take gen 3's checkpoint. Gen 3's aux heads are not ready (gen 4's
+    are), so gen 4 defers and gen 5 hands off its own boundary."""
+    monkeypatch.chdir(tmp_path)
+    p = Program(ProgramConfig(run_name="auxsettled"))
+    _Stub(
+        p,
+        {1: (0.08, 0.0), 2: (0.10, 0.0), 3: (0.0, 0.0), 4: (0.0, 0.0), 5: (0.0, 0.0)},
+        aux_ready_from=4,
+    )
+    theta_0 = p.run_league()
+    gens = p.state["league"]["generations"]
+    assert p.state["league"]["step_generation"] == 3
+    assert gens["3"]["aux_ready"] is False and gens["4"]["aux_ready"] is True
+    assert gens["4"]["decision"]["action"] == "continue"
+    assert "deferred" in gens["4"]["decision"]["reason"]
+    assert theta_0 == p.paths.boundary_ckpt(5)
+
+
 def test_aux_heads_not_ready_at_the_cap_is_a_review(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     cfg = ProgramConfig(run_name="auxcap")
