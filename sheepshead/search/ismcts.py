@@ -542,6 +542,7 @@ class _Sim:
         "seat",
         "valid",
         "oracle_seq",
+        "mem_before_tree",
     )
 
     def __init__(self, world, mem, root):
@@ -554,6 +555,9 @@ class _Sim:
         self.obs_plays = 0
         self.pending_action = None
         self.seat = None  # acting seat for the pending encode this round
+        # The observer's memory going into its latest tree encode: a leaf
+        # that bootstraps straight away hands it back (_apply_tree_decision).
+        self.mem_before_tree = None
         self.valid = None
         # Observer's full-information event stream for oracle leaf evaluation
         # (prefix from the world build + captures along this sim's own path;
@@ -1572,6 +1576,8 @@ class ISMCTSTeacher:
             )
             for row, req_idx in enumerate(req_idxs):
                 sim = requests[req_idx].sim
+                if requests[req_idx].kind == "tree":
+                    sim.mem_before_tree = sim.mem[sim.seat - 1].clone()
                 sim.mem[sim.seat - 1] = memory_out[row]
             if wants_critic:
                 with torch.no_grad():
@@ -1715,9 +1721,19 @@ class ISMCTSTeacher:
         leaf = (not node.visited) or (sim.depth >= self._max_depth)
         node.visited = True
         if leaf:
-            # Observer is rolled out starting next round (re-encoded there;
-            # the freshly-written priors are not consumed at a leaf).
+            # The rollout starts here, with this decision. Its encode has
+            # been made and the observer's memory advanced by it, so the
+            # rollout's first action is sampled from these probabilities:
+            # encoding the same state again would advance the memory twice
+            # for one decision, which no real game does.
             sim.phase = "rollout"
+            if _valid_has_play(valid) and sim.obs_plays >= self._eff_d_rollout:
+                # No rollout action: the leaf bootstraps from the critic,
+                # which makes its own encode of this state. Hand the memory
+                # back so that one is the decision's only encode.
+                sim.mem[observer - 1] = sim.mem_before_tree
+                return
+            self._apply_world_action(sim, observer, probs, completers)
             return
         use_availability_puct = self._is_following(sim.world, observer)
         if is_root and self._root_rm is not None:
