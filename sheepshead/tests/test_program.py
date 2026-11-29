@@ -836,7 +836,7 @@ def test_a_relaunch_reports_what_changed_in_the_config(tmp_path, monkeypatch):
     cfg.gates.handoff_composite_min = 0.075
     again = Program(cfg)
     assert again.config_changes() == [
-        "gates.handoff_composite_min: 0.094 -> 0.075",
+        "gates.handoff_composite_min: 0.07 -> 0.075",
         "policy_iteration.eta: 0.014 -> 0.02",
     ]
     again._event("second launch")  # saves the new config

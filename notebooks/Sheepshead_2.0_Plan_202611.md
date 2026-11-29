@@ -18,7 +18,7 @@ Nothing is left to build. Two items are the operator's:
 |---|---|---|
 | 1 | Build | Done 11-27: history oracle, bury head, leaster search with terminal rollouts, shadow critic, offline gate driver, relative spread bar, JD reveal reads, tripwires (§5 build order; commits in the log) |
 | 2 | Pre-launch gates | All four pass (§5) |
-| 3 | Panel references | 1.0's recorded panel reads do not pair with today's panels: the members moved to `models/` on 10-27, which changes the seat draws. 1.0's tripwire checkpoints were re-read; the floors in §5 are the re-read levels. **Operator: confirm the floors**, the handoff one in particular |
+| 3 | Panel references | 1.0's recorded panel reads do not pair with today's panels: the members moved to `models/` on 10-27, which changes the seat draws. 1.0's tripwire checkpoints were re-read; the floors in §5 start from the re-read levels. The operator lowered the two league floors on 11-29 (§5) |
 | 4 | Spread bar | Built: the cert fails a candidate more than 0.3 below θ_k's spread on the same seeds |
 | 5 | Tilt temperature (may revisit) | η is fixed at 0.014 (`PolicyIterationConfig.eta`). Auto-tuning it per iteration is not built; if nothing changes before launch, 0.014 stands |
 | 6 | JD reveal probes | Built: both reads in every cert, for the candidate and θ_k. They gate nothing |
@@ -490,8 +490,8 @@ Composite is the per-deal PANEL-A ∪ PANEL-B mean.
 | Point | 1.0 read, recorded | 1.0 re-read 11-27 | Trips if (set 11-22) | Trips if (as built) | Why here |
 |---|---|---|---|---|---|
 | Bootstrap end (400k) | Composite −0.233 | −0.230 | Below −0.31, 1.0's 300k level | Below **−0.294**, 1.0's 300k re-read | Where the separate bury head would show |
-| Generation 2 boundary | Composite +0.086 (PANEL-A +0.215, PANEL-B −0.044) | +0.097 (+0.227, −0.032) | Below +0.041, 1.0's generation-1 level | Below **+0.056**, 1.0's generation-1 re-read | First read with the history oracle as baseline. Replaces the PANEL-A ≥ +0.06 bar |
-| Handoff | Composite +0.116 | +0.135 | Below +0.075 | Below **+0.094** (see below) | Before about 19 days of policy iteration |
+| Generation 2 boundary | Composite +0.086 (PANEL-A +0.215, PANEL-B −0.044) | +0.097 (+0.227, −0.032) | Below +0.041, 1.0's generation-1 level | Below **+0.035**, 0.021 under 1.0's generation-1 re-read (+0.056) | First read with the history oracle as baseline. Replaces the PANEL-A ≥ +0.06 bar |
+| Handoff | Composite +0.116 | +0.135 | Below +0.075 | Below **+0.070**, 0.024 under the like-for-like +0.094 (see below) | Before about 19 days of policy iteration |
 | Iteration 1 cert | Play-only +0.0198 ± 0.0029 | n/a | Play-only below +0.010 | Unchanged | Before iteration 2's two-day corpus |
 
 **Re-read of 1.0's tripwire checkpoints (11-27).** The recorded reads named the panel
@@ -516,8 +516,17 @@ they take that point's re-read. The handoff floor was a number, +0.075 against 1
 +0.116; it is moved by the +0.019 the re-read moved 1.0's handoff, to +0.094. 1.0's generation 3,
 which the +0.075 sat just under (recorded +0.077), re-reads +0.098, so reading the
 floor as "1.0's generation-3 level" would land within 0.004 of it.
-**This is the one judgment in the rebasing; the operator should confirm it or set
-`GateConfig.handoff_composite_min`.**
+That like-for-like +0.094 was the one judgment in the rebasing.
+
+**League floors lowered (operator, 11-29).** The generation-2 floor is +0.035 and the
+handoff floor +0.070, each about 0.02 under its like-for-like level. A floor one stage
+behind 1.0 is a small distance on this curve: 1.0 gained 0.038 from generation 2
+(+0.097) to its handoff (+0.135), so the margins were 0.041, about three SE of one
+read. Read noise alone would rarely trip that, but the spread between training seeds
+has never been measured (one 1.0 run), and the PANEL-A seat redraw alone moved reads
+by up to 0.034. A handoff after three generations was the exposed case: 1.0's
+generation 3 re-reads +0.098, 0.004 above the old floor. A trip still halts for
+review. The bootstrap floor (margin 0.064) and the iteration-1 floor are unchanged.
 
 A tripwire is read once and recorded in the program state. A trip halts with exit 2;
 relaunching the same command continues past it (the 1.0 generation-2 gate could only be
@@ -1019,8 +1028,8 @@ read at the WRONG nodes (§7.1 there) has not been run.
   `program_status` (`684df94`); trick-0 convention reads (`fe8dfac`). The four
   pre-launch gates pass (§5). 1.0's tripwire checkpoints were re-read on today's panel
   files: the recorded reads do not pair, PANEL-A reads 0.012–0.034 higher, and the
-  three panel floors moved to −0.294, +0.056 and +0.094 (§5; the handoff floor is the
-  operator's to confirm). A rehearsal of the whole
+  three panel floors moved to −0.294, +0.056 and +0.094 (§5; on 11-29 the operator
+  lowered the two league floors to +0.035 and +0.070). A rehearsal of the whole
   program at production worker and search settings (`runs/_rehearsal_v2`: 3,000-episode
   phases, MPS workers, 256-iteration committees, routed reads, the four references)
   ran to `PROGRAM FINISHED`; both oracle gates halted it on its toy data, as they

@@ -249,6 +249,12 @@ class GateConfig:
     review and is never an automatic kill. Relaunching resumes past a
     tripwire that has already been read.
 
+    The two league floors sit a further 0.02 or so below that stage
+    (operator, 2026-11-29): 1.0 gained only 0.038 from generation 2 to its
+    handoff, the spread between training seeds is unmeasured, and a
+    handoff after three generations would have met 1.0's generation-3
+    level 0.004 above the floor.
+
     ``composite`` is the per-deal mean of the PANEL-A and PANEL-B reads of
     the same three-checkpoint composite (SE about 0.010-0.015 on 3,996
     deals). The floors are 1.0's levels RE-READ on today's panel files on
@@ -261,13 +267,15 @@ class GateConfig:
     # Bootstrap end: 1.0's 300k composite (1.0's own bootstrap end re-reads
     # -0.230). Where the separate bury head would show.
     bootstrap_composite_min: float = -0.294
-    # Generation 2 boundary: 1.0's generation-1 composite (its generation 2
-    # re-reads +0.097). The first read with the history oracle as baseline.
-    gen2_composite_min: float = 0.056
-    # Handoff, before about 19 days of policy iteration: the operator's
-    # +0.075 against 1.0's recorded +0.116, moved by the same +0.019 the
-    # re-read moved 1.0's handoff (to +0.135).
-    handoff_composite_min: float = 0.094
+    # Generation 2 boundary: 0.021 under 1.0's generation-1 composite
+    # (+0.056; its generation 2 re-reads +0.097). The first read with the
+    # history oracle as baseline.
+    gen2_composite_min: float = 0.035
+    # Handoff, before about two weeks of policy iteration: 0.024 under the
+    # like-for-like level (+0.094: the operator's +0.075 against 1.0's
+    # recorded +0.116, moved by the +0.019 the re-read moved 1.0's handoff,
+    # to +0.135).
+    handoff_composite_min: float = 0.070
     # Iteration 1 cert: the play-only route (1.0 read +0.0198 +- 0.0029).
     iter1_play_only_min: float = 0.010
     # Every iteration's cert: halt when the leaster-hand edge against

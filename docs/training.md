@@ -228,7 +228,7 @@ decision line:
 
 ```
 gen 3: h2h +0.0312±0.0118 improving=True panel +0.0840 panel-B -0.0310 aux_ready=True -> continue (...)
-tripwire generation_2: generation-2 composite +0.0974 against floor +0.0560 -> clear
+tripwire generation_2: generation-2 composite +0.0974 against floor +0.0350 -> clear
 ```
 
 The rules behind the decision (`stop_rules.py`) are in the Training Program
