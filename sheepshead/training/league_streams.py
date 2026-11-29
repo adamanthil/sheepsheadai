@@ -107,7 +107,11 @@ def rotation_plan(episode: int, start_episode: int, rot_state: dict | None, cont
             rot_state = {
                 "mode": mode,
                 "table": table,
-                "seed": random.randrange(2**31),
+                # From the run's own stream (seeded per invocation with
+                # the start episode), not the global generator: that one is
+                # reseeded identically by every invocation, which dealt
+                # each generation the previous one's deals.
+                "seed": context.rng.randrange(2**31),
             }
         mode, table = rot_state["mode"], rot_state["table"]
         position = phase + 1

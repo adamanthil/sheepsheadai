@@ -264,6 +264,10 @@ def bidding_trainer(
     are the telemetry on that rate during the phase, not only at the
     certificate."""
     pi = cfg.policy_iteration
+    # Each iteration's phase starts at episode 0, so the seed is what gives
+    # it deals of its own.
+    workers = worker_options(cfg)
+    workers["seed"] = cfg.seed + k
     return train(
         TrainArgs(
             phase="bidding",
@@ -277,7 +281,7 @@ def bidding_trainer(
             greedy_eval_interval=cfg.league.greedy_eval_interval,
             greedy_eval_games=cfg.league.greedy_eval_games,
             update_interval=cfg.league.update_interval or None,
-            **worker_options(cfg),
+            **workers,
         )
     )
 
