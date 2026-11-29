@@ -485,10 +485,16 @@ def greedy_health_probe(agent, n_games: int = 200, seed: int = 0) -> Dict:
     rng_state = random.getstate()
     saved_memories = agent.snapshot_player_memories()
     random.seed(seed)
+    # Game deals from its own generator, which an unseeded Game takes from
+    # the OS: the deals follow ``seed`` only when each game is handed one.
+    deals = random.Random(seed)
     reads = [read() for read in READS]
     try:
         for g in range(n_games):
-            game = Game(partner_selection_mode=get_partner_selection_mode(g))
+            game = Game(
+                partner_selection_mode=get_partner_selection_mode(g),
+                seed=deals.randrange(2**31),
+            )
             agent.reset_recurrent_state()
             for player, valid in turns(game):
                 decision = greedy_decision(agent, game, player, valid)
