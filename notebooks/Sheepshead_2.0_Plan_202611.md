@@ -1062,6 +1062,10 @@ read at the WRONG nodes (§7.1 there) has not been run.
     at production worker and search settings (`runs/_rehearsal_cleanup`, the earlier
     rehearsal's config) to `PROGRAM FINISHED`; both oracle gates halted it on its toy
     data and the documented relaunches carried it on, as before.
-  - *Not done:* the PPO update is still methods on the agent class; about forty
-    research scripts still write the game loop by hand; deals in the bootstrap, the
-    oracle dataset and the probes are still unseeded outside the fingerprint.
+  - *Not done:* the PPO update is still methods on the agent class; deals in the
+    bootstrap, the oracle dataset and the probes are still unseeded outside the
+    fingerprint.
+  - *Research scripts (11-28):* 37 scripts wrote the game loop by hand. 24 whose
+    studies are closed were deleted (all of `research/validation`, the readout and
+    auxiliary-head audits, and seven probes); the 13 kept now use `game.turns`, each
+    with identical output before and after on a small run.
