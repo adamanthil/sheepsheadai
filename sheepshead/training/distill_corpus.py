@@ -232,6 +232,13 @@ def worker_init(init_args: dict) -> None:
     )
 
     agent = load_agent(init_args["ckpt"])
+    if agent.oracle_critic is None:
+        # The search would fall back to limited-critic leaves without a
+        # word, and label two days of corpus with them.
+        raise ValueError(
+            f"{init_args['ckpt']} carries no oracle critic: the corpus "
+            "search evaluates its leaves with it"
+        )
     agent.stash_action_probs = True
     # Terminal-reward regime: undiscounted search backups (matches the
     # league teacher's teacher_gamma=1.0).
