@@ -16,7 +16,7 @@
   text-align: center;
   font-family: var(--font-ui);
   font-weight: 300;
-  font-size: 15px;
+  font-size: 16px;
   letter-spacing: 0.01em;
   color: var(--ink-soft);
   white-space: nowrap;
@@ -27,7 +27,7 @@
   /* Clears the "You" plate under your played card, which hangs just past
      the bottom of the fixed-height desktop stage. */
   padding: 28px 0 12px;
-  font-size: 17px;
+  font-size: 18px;
 }
 /* Once the partner is revealed the call is only a reference. */
 .faded {
