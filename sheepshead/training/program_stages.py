@@ -35,8 +35,8 @@ def worker_options(
     cfg: ProgramConfig, device: str | None = None, compile_: str | None = None
 ) -> WorkerOptions:
     """The trainer's worker-pool arguments; a phase may override the
-    program-level device and compile setting (the league generations run on
-    MPS + compile)."""
+    program-level device and compile setting (``LeagueConfig`` can name
+    its own)."""
     return {
         "num_workers": cfg.num_workers,
         "seed": cfg.seed,

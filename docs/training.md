@@ -118,8 +118,8 @@ Markers in `program.log`: `▶` stage start (command beneath), `✔` completion,
 |---|---|---|---|---|
 | 0 Bootstrap | shaped-reward self-play, 400k episodes | 6–8 h | `bootstrap/final.pt` | last greedy probe's leaster rate below 50% |
 | 1 Oracle | fits the history oracle and the recurrent control at two seeds | ~4–6 h | `oracle/oracle_init.pt`, `oracle/gate/` | offline oracle gate |
-| 2 League | terminal-reward PPO against a snapshot population, 1M episodes per generation | ~2 days per generation, 3–10 generations | `league/checkpoints/checkpoint_<g>000000.pt` | handoff rule, aux-head readiness, convention bounds, online oracle gate at 200k, tripwires |
-| 3 Policy iteration | search corpus, distillation, certification, bidding fine-tune | ~3 days per iteration, up to 10 | `pi/iter<k>/bidding/final.pt` | adoption cert per iteration, leaster-hand rule; stops when play-only gain stalls |
+| 2 League | terminal-reward PPO against a snapshot population, 1M episodes per generation | ~16 h per generation (generation 1 ~21 h), 3–10 generations | `league/checkpoints/checkpoint_<g>000000.pt` | handoff rule, aux-head readiness, convention bounds, online oracle gate at 200k, tripwires |
+| 3 Policy iteration | search corpus, distillation, certification, bidding fine-tune | ~2–2.5 days per iteration, up to 10 | `pi/iter<k>/bidding/final.pt` | adoption cert per iteration, leaster-hand rule; stops when play-only gain stalls |
 | 4 Final | head-to-head reads against references, release reads, convention battery, exploitability audit | | `final/release.pt` | recorded for operator review |
 
 Tripwires (`gates` in the config) halt for review when the run is a full
@@ -197,7 +197,6 @@ uv run train-ppo --phase league --resume <previous boundary checkpoint> \
     --until 1000000 --save-interval 50000 --snapshot-interval 50000 \
     --greedy-eval-interval 50000 --greedy-eval-games 200 \
     --entropy-play-floor 0.28 --num-workers 8 --seed 42 \
-    --worker-device mps --worker-compile default \
     --seed-checkpoints 'runs/202611_recall_v2/seeds/*.pt' \
     --oracle-init runs/202611_recall_v2/oracle/oracle_init.pt --no-entropy-controller \
     --shadow-arch perceiver-recall-v2-gru-oracle \
@@ -217,8 +216,9 @@ uv run train-ppo --phase league --resume <previous boundary checkpoint> \
   shadow. On a fail it exits 3 and the run halts: re-run to keep the run's
   own oracle, or first convert `checkpoint_200000.pt` with `oracle_gate
   adopt-control` to continue on the control's.
-- League workers run inference on MPS with a compiled encoder. Other phases
-  use CPU workers.
+- Workers run inference on CPU in every phase. `league.worker_device` and
+  `league.worker_compile` can move the league's to MPS with a compiled
+  encoder; on this architecture that measured less than half as fast.
 - Each generation ends at a boundary checkpoint, which also joins the
   population as a hall-of-fame anchor.
 
@@ -252,7 +252,7 @@ uv run python -m sheepshead.training.distill_corpus --resume --ckpt <theta_k> \
     --p-base 1.0 --boost-lead 1.0 --boost-cs 1.5 --p-min 0.05 --p-max 1.0 \
     --iters 256 --replicates 3 \
     --node-telemetry runs/202611_recall_v2/pi/iter1/corpus/nodes.jsonl \
-    --iters-schedule t0-lead:1024,t1-lead:512 --search-leasters --routed-encoder mps
+    --iters-schedule t0-lead:1024,t1-lead:512 --search-leasters
 # 2. label-only tilted targets, supervised projection
 uv run python -m sheepshead.training.policy_iteration all \
     --corpus-dir runs/202611_recall_v2/pi/iter1/corpus --ckpt <theta_k> \

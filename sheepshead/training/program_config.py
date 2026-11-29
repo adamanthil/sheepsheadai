@@ -92,12 +92,15 @@ class LeagueConfig:
     greedy_eval_interval: int = 50_000
     greedy_eval_games: int = 200
     entropy_play_floor: float = 0.28
-    # Worker inference device for the league generations (throughput only;
-    # bit-exact vs CPU, Distributed_Inference_202608: MPS + torch.compile
-    # 1.36x at 8 workers). The bootstrap and bidding phases keep the
-    # program-level setting (CPU by default).
-    worker_device: str | None = "mps"
-    worker_compile: str | None = "default"
+    # Worker inference device for the league generations, when it should
+    # differ from the program-level setting (throughput only; bit-exact vs
+    # CPU). None keeps that setting, CPU by default. MPS + torch.compile
+    # was 1.36x at 8 workers when league workers searched
+    # (Distributed_Inference_202608); they no longer do, each call is one
+    # row, and on perceiver-recall-v2 CPU workers measured 17.3 episodes/s
+    # against 7.2 (2026-11-29, M1 Max).
+    worker_device: str | None = None
+    worker_compile: str | None = None
     # Handoff rule: continue while the duplicate h2h gain over the previous
     # generation is >= h2h_min_gain with the CI lower bound above zero.
     h2h_deals: int = 2_000  # per mode
@@ -143,7 +146,10 @@ class PolicyIterationConfig:
     # 512, everything else at ``iters`` (~+22% search time over all-256).
     iters_schedule: str | None = "t0-lead:1024,t1-lead:512"
     replicates: int = 3
-    routed_encoder: str | None = "mps"
+    # The committee's batched encodes on another device ("mps"). None
+    # keeps them on CPU, which measured 13-20% faster on perceiver-recall-v2
+    # with history-oracle leaves (2026-11-29, M1 Max; identical nodes).
+    routed_encoder: str | None = None
     corpus_seed_base: int = 20260902
     # Distill schedule (§20.14 step 4): six trunk epochs at 3e-5, then
     # bilinear-only head epochs at 1e-3; retention KL x10.

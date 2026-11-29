@@ -87,11 +87,16 @@ def test_league_commands_distinguish_generation_one(tmp_path, monkeypatch):
     assert gen1[gen1.index("--until") + 1] == str(p.cfg.league.generation_episodes)
     assert gen2[gen2.index("--until") + 1] == str(2 * p.cfg.league.generation_episodes)
     assert "--phase" in gen1 and gen1[gen1.index("--phase") + 1] == "league"
-    # League generations run their workers on MPS + compile (LeagueConfig);
-    # the program-level default (CPU) stays for the other phases.
-    assert gen1[gen1.index("--worker-device") + 1] == p.cfg.league.worker_device
-    assert gen1[gen1.index("--worker-compile") + 1] == p.cfg.league.worker_compile
+    # Every phase's workers run on CPU unless the config names a device;
+    # LeagueConfig can name one for the league generations alone.
+    assert "--worker-device" not in gen1 and "--worker-compile" not in gen1
     assert "--worker-device" not in stages.bootstrap_trainer(p.cfg, None)
+    p.cfg.league.worker_device, p.cfg.league.worker_compile = "mps", "default"
+    on_mps = stages.league_trainer(p.cfg, p.paths, 1, p.paths.bootstrap_final)
+    assert on_mps[on_mps.index("--worker-device") + 1] == "mps"
+    assert on_mps[on_mps.index("--worker-compile") + 1] == "default"
+    assert "--worker-device" not in stages.bootstrap_trainer(p.cfg, None)
+    p.cfg.league.worker_device = p.cfg.league.worker_compile = None
     # Rendering the command materializes nothing (--dry-run renders it
     # before any bootstrap exists); the seeds appear when generation 1
     # is about to train.
