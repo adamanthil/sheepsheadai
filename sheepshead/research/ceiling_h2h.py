@@ -54,7 +54,14 @@ from sheepshead.agent.observation import (
     last_trick_observation_for,
     observation_for,
 )
-from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, PARTNER_BY_JD, TRUMP, Game
+from sheepshead.game import (
+    ACTIONS,
+    PARTNER_BY_CALLED_ACE,
+    PARTNER_BY_JD,
+    TRUMP,
+    Game,
+    turns,
+)
 
 R_REPLICATES = 3
 VOTES_NEEDED = 2
@@ -163,59 +170,53 @@ def _play_hand_instrumented(mode, deal_seed, hero_seat, deal_idx):
     node_idx = 0
     from sheepshead.search.ismcts import is_private_action
 
-    while not game.is_done():
-        for player in game.players:
-            agent = hero if player.position == hero_seat else anchor
-            valid = player.get_valid_action_ids()
-            while valid:
-                state = observation_for(player, agent)
-                action, _, _ = agent.act(
-                    state, valid, player.position, deterministic=True
+    for player, valid in turns(game):
+        agent = hero if player.position == hero_seat else anchor
+        state = observation_for(player, agent)
+        action, _, _ = agent.act(state, valid, player.position, deterministic=True)
+        is_hero = player.position == hero_seat
+        is_play = ACTIONS[action - 1].startswith("PLAY ")
+        if is_hero and is_play and len(valid) >= 2:
+            policy_action = action
+            node_key = (mode, deal_seed, hero_seat, node_idx)
+            winner, votes, n_ok = _committee_act(
+                game, player, sorted(valid), forced_public, node_key
+            )
+            acted = winner if winner is not None else policy_action
+            cells = _classify_lead_cells(game, player)
+            row = {
+                "deal": deal_idx,
+                "mode": "called" if mode == PARTNER_BY_CALLED_ACE else "jd",
+                "seat": hero_seat,
+                "trick": int(game.current_trick),
+                "n_valid": len(valid),
+                "resolved": winner is not None,
+                "deviated": acted != policy_action,
+                "ok_replicates": n_ok,
+                "votes": {str(k): v for k, v in votes.items()},
+                "policy_action": policy_action,
+                "acted": acted,
+                "leaster": bool(game.is_leaster),
+            }
+            if cells is not None:
+                called = game.called_card
+                row["cells"] = cells
+                row["adh_policy"] = _adherence(policy_action, cells, called)
+                row["adh_acted"] = _adherence(acted, cells, called)
+            node_rows.append(row)
+            node_idx += 1
+            action = acted
+        if not is_private_action(action):
+            forced_public.append((player.position, action))
+        player.act(action)
+        if game.was_trick_just_completed:
+            for seat in game.players:
+                (hero if seat.position == hero_seat else anchor).observe(
+                    last_trick_observation_for(
+                        seat, (hero if seat.position == hero_seat else anchor)
+                    ),
+                    player_id=seat.position,
                 )
-                is_hero = player.position == hero_seat
-                is_play = ACTIONS[action - 1].startswith("PLAY ")
-                if is_hero and is_play and len(valid) >= 2:
-                    policy_action = action
-                    node_key = (mode, deal_seed, hero_seat, node_idx)
-                    winner, votes, n_ok = _committee_act(
-                        game, player, sorted(valid), forced_public, node_key
-                    )
-                    acted = winner if winner is not None else policy_action
-                    cells = _classify_lead_cells(game, player)
-                    row = {
-                        "deal": deal_idx,
-                        "mode": "called" if mode == PARTNER_BY_CALLED_ACE else "jd",
-                        "seat": hero_seat,
-                        "trick": int(game.current_trick),
-                        "n_valid": len(valid),
-                        "resolved": winner is not None,
-                        "deviated": acted != policy_action,
-                        "ok_replicates": n_ok,
-                        "votes": {str(k): v for k, v in votes.items()},
-                        "policy_action": policy_action,
-                        "acted": acted,
-                        "leaster": bool(game.is_leaster),
-                    }
-                    if cells is not None:
-                        called = game.called_card
-                        row["cells"] = cells
-                        row["adh_policy"] = _adherence(policy_action, cells, called)
-                        row["adh_acted"] = _adherence(acted, cells, called)
-                    node_rows.append(row)
-                    node_idx += 1
-                    action = acted
-                if not is_private_action(action):
-                    forced_public.append((player.position, action))
-                player.act(action)
-                valid = player.get_valid_action_ids()
-                if game.was_trick_just_completed:
-                    for seat in game.players:
-                        (hero if seat.position == hero_seat else anchor).observe(
-                            last_trick_observation_for(
-                                seat, (hero if seat.position == hero_seat else anchor)
-                            ),
-                            player_id=seat.position,
-                        )
     return (
         float(game.players[hero_seat - 1].get_score()),
         node_rows,

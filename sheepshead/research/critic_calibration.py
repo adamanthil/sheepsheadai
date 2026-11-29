@@ -45,7 +45,14 @@ from sheepshead.agent.observation import (
     observation_for,
 )
 from sheepshead.agent.ppo import load_agent
-from sheepshead.game import ACTION_IDS, ACTIONS, TRUMP, Game, get_partner_selection_mode
+from sheepshead.game import (
+    ACTION_IDS,
+    ACTIONS,
+    TRUMP,
+    Game,
+    get_partner_selection_mode,
+    turns,
+)
 from sheepshead.rewards import (
     RETURN_SCALE,
     TRICK_POINT_RATIO,
@@ -99,20 +106,16 @@ def advance_to_trick0(game, agent):
 
 
 def play_out(game, agent):
-    while not game.is_done():
-        for player in game.players:
-            valid = player.get_valid_action_ids()
-            while valid:
-                state = observation_for(player, agent)
-                a, _, _ = agent.act(state, valid, player.position, deterministic=False)
-                player.act(a)
-                valid = player.get_valid_action_ids()
-                if game.was_trick_just_completed:
-                    for seat in game.players:
-                        agent.observe(
-                            last_trick_observation_for(seat, agent),
-                            player_id=seat.position,
-                        )
+    for player, valid in turns(game):
+        state = observation_for(player, agent)
+        a, _, _ = agent.act(state, valid, player.position, deterministic=False)
+        player.act(a)
+        if game.was_trick_just_completed:
+            for seat in game.players:
+                agent.observe(
+                    last_trick_observation_for(seat, agent),
+                    player_id=seat.position,
+                )
 
 
 def seat_return(game, seat_pos):

@@ -32,7 +32,7 @@ from sheepshead.agent.observation import (
     observation_for,
 )
 from sheepshead.agent.ppo import PPOAgent, load_agent
-from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, PARTNER_BY_JD, Game
+from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, PARTNER_BY_JD, Game, turns
 
 
 def migrate(src: str, arch: str) -> tuple[PPOAgent, list[str]]:
@@ -88,39 +88,33 @@ def max_prob_divergence(
         game = Game(partner_selection_mode=mode, seed=seed + g)
         a.reset_recurrent_state()
         b.reset_recurrent_state()
-        while not game.is_done():
-            for player in game.players:
-                valid = player.get_valid_action_ids()
-                while valid:
-                    action, _, va = a.act(
-                        observation_for(player, a),
-                        valid,
-                        player.position,
-                        deterministic=True,
+        for player, valid in turns(game):
+            action, _, va = a.act(
+                observation_for(player, a),
+                valid,
+                player.position,
+                deterministic=True,
+            )
+            pa = np.asarray(a.last_action_probs, dtype=np.float64)
+            _, _, vb = b.act(
+                observation_for(player, b),
+                valid,
+                player.position,
+                deterministic=True,
+            )
+            pb = np.asarray(b.last_action_probs, dtype=np.float64)
+            worst = max(worst, float(np.abs(pa - pb).max()), abs(float(va) - float(vb)))
+            player.act(action)
+            if game.was_trick_just_completed and not game.is_done():
+                for seat in game.players:
+                    a.observe(
+                        last_trick_observation_for(seat, a),
+                        player_id=seat.position,
                     )
-                    pa = np.asarray(a.last_action_probs, dtype=np.float64)
-                    _, _, vb = b.act(
-                        observation_for(player, b),
-                        valid,
-                        player.position,
-                        deterministic=True,
+                    b.observe(
+                        last_trick_observation_for(seat, b),
+                        player_id=seat.position,
                     )
-                    pb = np.asarray(b.last_action_probs, dtype=np.float64)
-                    worst = max(
-                        worst, float(np.abs(pa - pb).max()), abs(float(va) - float(vb))
-                    )
-                    player.act(action)
-                    if game.was_trick_just_completed and not game.is_done():
-                        for seat in game.players:
-                            a.observe(
-                                last_trick_observation_for(seat, a),
-                                player_id=seat.position,
-                            )
-                            b.observe(
-                                last_trick_observation_for(seat, b),
-                                player_id=seat.position,
-                            )
-                    valid = player.get_valid_action_ids()
     return worst
 
 

@@ -51,7 +51,7 @@ from multiprocessing import get_context
 
 import numpy as np
 
-from sheepshead.game import PARTNER_BY_CALLED_ACE, PARTNER_BY_JD, Game
+from sheepshead.game import PARTNER_BY_CALLED_ACE, PARTNER_BY_JD, Game, turns
 
 NODES_FILE = "nodes.jsonl"
 DEFAULT_P_TRICK = "0:0.15,1:0.15,2:0.3,3:0.6,4:0.6,5:0.6"
@@ -118,87 +118,82 @@ def play_game(task: tuple) -> dict:
     nodes: list[dict] = []
     high_d = W.get("high_d_rollout")
 
-    while not game.is_done():
-        for player in game.players:
-            valid_actions = player.get_valid_action_ids()
-            while valid_actions:
-                state = observation_for(player, agent)
-                action, _lp, _v = agent.act(state, valid_actions, player.position)
-                head = infer_head(valid_actions)
-                if len(valid_actions) >= 2 and head == "play" and not game.is_leaster:
-                    if game.alone_called:
-                        is_lead = all(c == "" for c in game.history[game.current_trick])
-                    else:
-                        is_lead, _cs = dc.lead_features(game, player)
-                    trick = int(game.current_trick)
-                    cls = dc.node_class(game, player, head)
-                    p = W["p_trick"].get(trick, 0.0)
-                    if det_rng.random() < p:
-                        t0 = time.time()
-                        s_lo, _ = dc._search_node(
-                            game,
-                            player,
-                            valid_actions,
-                            forced_public,
-                            det_rng,
-                            teacher=dc.teacher_for_node(trick, is_lead),
-                        )
-                        t1 = time.time()
-                        saved = None
-                        if high_d is not None:
-                            saved = init_args["d_rollout"]
-                            init_args["d_rollout"] = int(high_d)
-                        try:
-                            s_hi, _ = dc._search_node(
-                                game,
-                                player,
-                                valid_actions,
-                                forced_public,
-                                det_rng,
-                                teacher=W["high_teacher"],
-                            )
-                        finally:
-                            if saved is not None:
-                                init_args["d_rollout"] = saved
-                        t2 = time.time()
-                        if s_lo is not None and s_hi is not None:
-                            a_lo, q_lo, s2_lo, n_lo = _centered_labels(s_lo)
-                            a_hi, q_hi, s2_hi, n_hi = _centered_labels(s_hi)
-                            nodes.append(
-                                {
-                                    "game": game_idx,
-                                    "class": cls,
-                                    "trick": trick,
-                                    "is_lead": bool(is_lead),
-                                    "n_valid": len(valid_actions),
-                                    "iters_lo": int(
-                                        dc.budget_for_node(trick, is_lead)
-                                        or init_args["iters"]
-                                    ),
-                                    "iters_hi": int(init_args["high_iters"]),
-                                    "actions_lo": a_lo,
-                                    "q_lo": q_lo.tolist(),
-                                    "s2c_lo": [float(x) for x in s2_lo],
-                                    "nobs_lo": [int(x) for x in n_lo],
-                                    "actions_hi": a_hi,
-                                    "q_hi": q_hi.tolist(),
-                                    "s2c_hi": [float(x) for x in s2_hi],
-                                    "nobs_hi": [int(x) for x in n_hi],
-                                    "w_lo": float(s_lo.w),
-                                    "sec_lo": t1 - t0,
-                                    "sec_hi": t2 - t1,
-                                }
-                            )
-                if not is_private_action(action):
-                    forced_public.append((player.position, action))
-                player.act(action)
-                if game.was_trick_just_completed and not game.is_done():
-                    for seat in game.players:
-                        agent.observe(
-                            last_trick_observation_for(seat, agent),
-                            player_id=seat.position,
-                        )
-                valid_actions = player.get_valid_action_ids()
+    for player, valid_actions in turns(game):
+        state = observation_for(player, agent)
+        action, _lp, _v = agent.act(state, valid_actions, player.position)
+        head = infer_head(valid_actions)
+        if len(valid_actions) >= 2 and head == "play" and not game.is_leaster:
+            if game.alone_called:
+                is_lead = all(c == "" for c in game.history[game.current_trick])
+            else:
+                is_lead, _cs = dc.lead_features(game, player)
+            trick = int(game.current_trick)
+            cls = dc.node_class(game, player, head)
+            p = W["p_trick"].get(trick, 0.0)
+            if det_rng.random() < p:
+                t0 = time.time()
+                s_lo, _ = dc._search_node(
+                    game,
+                    player,
+                    valid_actions,
+                    forced_public,
+                    det_rng,
+                    teacher=dc.teacher_for_node(trick, is_lead),
+                )
+                t1 = time.time()
+                saved = None
+                if high_d is not None:
+                    saved = init_args["d_rollout"]
+                    init_args["d_rollout"] = int(high_d)
+                try:
+                    s_hi, _ = dc._search_node(
+                        game,
+                        player,
+                        valid_actions,
+                        forced_public,
+                        det_rng,
+                        teacher=W["high_teacher"],
+                    )
+                finally:
+                    if saved is not None:
+                        init_args["d_rollout"] = saved
+                t2 = time.time()
+                if s_lo is not None and s_hi is not None:
+                    a_lo, q_lo, s2_lo, n_lo = _centered_labels(s_lo)
+                    a_hi, q_hi, s2_hi, n_hi = _centered_labels(s_hi)
+                    nodes.append(
+                        {
+                            "game": game_idx,
+                            "class": cls,
+                            "trick": trick,
+                            "is_lead": bool(is_lead),
+                            "n_valid": len(valid_actions),
+                            "iters_lo": int(
+                                dc.budget_for_node(trick, is_lead) or init_args["iters"]
+                            ),
+                            "iters_hi": int(init_args["high_iters"]),
+                            "actions_lo": a_lo,
+                            "q_lo": q_lo.tolist(),
+                            "s2c_lo": [float(x) for x in s2_lo],
+                            "nobs_lo": [int(x) for x in n_lo],
+                            "actions_hi": a_hi,
+                            "q_hi": q_hi.tolist(),
+                            "s2c_hi": [float(x) for x in s2_hi],
+                            "nobs_hi": [int(x) for x in n_hi],
+                            "w_lo": float(s_lo.w),
+                            "sec_lo": t1 - t0,
+                            "sec_hi": t2 - t1,
+                        }
+                    )
+        if not is_private_action(action):
+            forced_public.append((player.position, action))
+        player.act(action)
+        if game.was_trick_just_completed and not game.is_done():
+            for seat in game.players:
+                agent.observe(
+                    last_trick_observation_for(seat, agent),
+                    player_id=seat.position,
+                )
     return {"game": game_idx, "nodes": nodes}
 
 

@@ -82,6 +82,7 @@ from sheepshead.game import (
     TRUMP_SET,
     UNDER_TOKEN,
     Game,
+    turns,
 )
 
 FAIL_SET = set(FAIL)
@@ -283,17 +284,9 @@ class CaseResult:
 def _play_out(agent, game, device, deterministic: bool) -> None:
     """Continue a positioned game to terminal, with per-seat observation
     propagation on trick completion (matches play_traced_game / play.py)."""
-    while not game.is_done():
-        actor = None
-        for player in game.players:
-            if player.get_valid_action_ids():
-                actor = player
-                break
-        if actor is None:
-            break
+    for actor, valid in turns(game):
         pos = actor.position
         state = observation_for(actor, agent)
-        valid = actor.get_valid_action_ids()
 
         if deterministic:
             memory_in = agent.get_recurrent_memory(pos, device=device)
@@ -394,19 +387,11 @@ def _replay_to_node(
     game = Game(partner_selection_mode=partner_mode, seed=seed)
     forced_public: List[tuple] = []
 
-    step = 0
-    while not game.is_done() and step < max_steps:
-        actor = None
-        for player in game.players:
-            if player.get_valid_action_ids():
-                actor = player
-                break
-        if actor is None:
+    for step, (actor, valid) in enumerate(turns(game)):
+        if step >= max_steps:
             break
-
         pos = actor.position
         state = observation_for(actor, agent)
-        valid = actor.get_valid_action_ids()
         valid_sorted = sorted(valid)
 
         memory_in = agent.get_recurrent_memory(pos, device=device)
@@ -508,7 +493,6 @@ def _replay_to_node(
                 agent.observe(
                     last_trick_observation_for(seat, agent), player_id=seat.position
                 )
-        step += 1
 
     return None
 

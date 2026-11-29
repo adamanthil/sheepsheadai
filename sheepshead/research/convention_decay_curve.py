@@ -41,7 +41,13 @@ from sheepshead.agent.observation import (
     observation_for,
 )
 from sheepshead.eval.conventions import lead_options
-from sheepshead.game import ACTION_LOOKUP, PARTNER_BY_CALLED_ACE, PARTNER_BY_JD, Game
+from sheepshead.game import (
+    ACTION_LOOKUP,
+    PARTNER_BY_CALLED_ACE,
+    PARTNER_BY_JD,
+    Game,
+    turns,
+)
 from sheepshead.scripted_agent import ScriptedAgent
 
 PROBE_SEED = 20260719  # same CRN deal set as partner_trump_lead_probe
@@ -60,68 +66,60 @@ def probe_checkpoint(hero, n_deals: int, partner_mode: int, seed: int) -> dict:
             game = Game(partner_selection_mode=partner_mode, seed=deal_seed)
             hero.reset_recurrent_state()
             field.reset_recurrent_state()
-            while not game.is_done() and game.current_trick <= MAX_TRICK:
-                for player in game.players:
-                    valid = player.get_valid_action_ids()
-                    while valid:
-                        is_hero = player.position == hero_seat
-                        ag = hero if is_hero else field
-                        record: list[tuple[str, set]] = []
-                        if (
-                            is_hero
-                            and game.play_started
-                            and not game.is_leaster
-                            and game.current_trick <= MAX_TRICK
-                            and game.leader == player.position
-                            and game.cards_played == 0
-                            and not player.is_picker
-                            and game.partner != player.position
-                        ):
-                            trumps, fails = lead_options(player)
-                            secret = player.is_secret_partner
-                            if secret and trumps and fails:
-                                record.append(("partner_trump", set(trumps)))
-                            if not secret and trumps and fails:
-                                record.append(("defender_trump", set(trumps)))
-                            if (
-                                not secret
-                                and game.called_card
-                                and not game.was_called_suit_played
-                            ):
-                                called_fails = {
-                                    c for c in fails if c[-1] == game.called_card[-1]
-                                }
-                                others = (set(trumps) | set(fails)) - called_fails
-                                if called_fails and others:
-                                    record.append(("c2_called_suit", called_fails))
-                        a, _, _ = ag.act(
-                            observation_for(player, ag),
-                            valid,
-                            player.position,
-                            deterministic=True,
+            for player, valid in turns(game):
+                is_hero = player.position == hero_seat
+                ag = hero if is_hero else field
+                record: list[tuple[str, set]] = []
+                if (
+                    is_hero
+                    and game.play_started
+                    and not game.is_leaster
+                    and game.current_trick <= MAX_TRICK
+                    and game.leader == player.position
+                    and game.cards_played == 0
+                    and not player.is_picker
+                    and game.partner != player.position
+                ):
+                    trumps, fails = lead_options(player)
+                    secret = player.is_secret_partner
+                    if secret and trumps and fails:
+                        record.append(("partner_trump", set(trumps)))
+                    if not secret and trumps and fails:
+                        record.append(("defender_trump", set(trumps)))
+                    if (
+                        not secret
+                        and game.called_card
+                        and not game.was_called_suit_played
+                    ):
+                        called_fails = {
+                            c for c in fails if c[-1] == game.called_card[-1]
+                        }
+                        others = (set(trumps) | set(fails)) - called_fails
+                        if called_fails and others:
+                            record.append(("c2_called_suit", called_fails))
+                a, _, _ = ag.act(
+                    observation_for(player, ag),
+                    valid,
+                    player.position,
+                    deterministic=True,
+                )
+                if record:
+                    name = ACTION_LOOKUP[a]
+                    card = name.split(" ", 1)[1] if name.startswith("PLAY ") else None
+                    for stat, hit_set in record:
+                        stats[stat][0] += 1
+                        if card in hit_set:
+                            stats[stat][1] += 1
+                player.act(a)
+                if game.was_trick_just_completed:
+                    for p in game.players:
+                        ctrl = hero if p.position == hero_seat else field
+                        ctrl.observe(
+                            last_trick_observation_for(p, ctrl),
+                            player_id=p.position,
                         )
-                        if record:
-                            name = ACTION_LOOKUP[a]
-                            card = (
-                                name.split(" ", 1)[1]
-                                if name.startswith("PLAY ")
-                                else None
-                            )
-                            for stat, hit_set in record:
-                                stats[stat][0] += 1
-                                if card in hit_set:
-                                    stats[stat][1] += 1
-                        player.act(a)
-                        valid = player.get_valid_action_ids()
-                        if game.was_trick_just_completed:
-                            for p in game.players:
-                                ctrl = hero if p.position == hero_seat else field
-                                ctrl.observe(
-                                    last_trick_observation_for(p, ctrl),
-                                    player_id=p.position,
-                                )
-                    if game.is_done() or game.current_trick > MAX_TRICK:
-                        break
+                if game.current_trick > MAX_TRICK:
+                    break
 
     out = {}
     for k, (opp, hit) in stats.items():

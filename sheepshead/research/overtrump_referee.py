@@ -55,7 +55,7 @@ import torch
 
 from sheepshead.agent.observation import last_trick_observation_for
 from sheepshead.agent.traced_game import find_actor, run_inference_step, set_seed
-from sheepshead.game import ACTIONS, DECK, TRUMP_POWER, Game
+from sheepshead.game import ACTIONS, DECK, TRUMP_POWER, Game, turns
 from sheepshead.research.frozen_node_policy_read import (
     POINT_TRUMPS,
     driver_actions,
@@ -92,10 +92,7 @@ def _step(game: Game, agent: Any, action_id: int, actor: Any) -> None:
 
 def _continue(game: Game, agent: Any, deterministic: bool) -> None:
     """Play the hand out with ``agent`` in every seat."""
-    while not game.is_done():
-        actor = find_actor(game)
-        if actor is None:
-            raise RuntimeError("no actor before the hand is done")
+    for actor, _valid in turns(game):
         inf = run_inference_step(agent, actor, DEVICE)
         probs = inf.action_probs.squeeze(0)
         if deterministic:

@@ -46,7 +46,7 @@ from multiprocessing import get_context
 import numpy as np
 import torch
 
-from sheepshead.game import ACTIONS, TRUMP_POWER
+from sheepshead.game import ACTIONS, TRUMP_POWER, turns
 from sheepshead.rewards import RETURN_SCALE
 from sheepshead.search.ismcts import (
     ISMCTSConfig,
@@ -182,58 +182,54 @@ def _run_task(t: dict) -> dict:
     seat_actions = {int(k): v for k, v in t["seat_actions"].items()}
     used: dict[int, int] = defaultdict(int)
     out = {k: v for k, v in t.items() if k != "seat_actions"}
-    while not game.is_done():
-        for player in game.players:
-            valid = player.get_valid_action_ids()
-            while valid:
-                pos = player.position
-                state = observation_for(player, agent)
-                agent.act(state, valid, pos)
-                if pos == t["seat"] and used[pos] == t["k"]:
-                    if [int(x) for x in state["hand_ids"]] != t["hand"] or sorted(
-                        valid
-                    ) != t["valid"]:
-                        out["error"] = "reconstruction mismatch"
-                        return out
-                    res = {}
-                    for b, reps in zip(_ARGS["budgets"], _ARGS["replicates_by_budget"]):
-                        args["replicates"] = reps
-                        rng = random.Random((base_seed * 1000003) ^ (game_idx * 97) ^ b)
-                        t0 = time.time()
-                        summ, _ = dc._search_node(
-                            game,
-                            player,
-                            valid,
-                            forced_public,
-                            rng,
-                            teacher=_TEACHERS[b],
-                        )
-                        if summ is None:
-                            res[str(b)] = None
-                            continue
-                        res[str(b)] = {
-                            "actions": [int(a) for a in summ.actions],
-                            "q": [float(x) for x in summ.q_mean],
-                            "qvar": [float(x) for x in summ.q_var],
-                            "n": [float(x) for x in summ.n_mean],
-                            "s2c": [float(x) for x in summ.q_s2_centered],
-                            "nobs": [int(x) for x in summ.q_n_obs],
-                            "sec": time.time() - t0,
-                        }
-                    out["search"] = res
-                    return out
-                action = seat_actions[pos][used[pos]]
-                used[pos] += 1
-                if not is_private_action(action):
-                    forced_public.append((pos, action))
-                player.act(action)
-                if game.was_trick_just_completed and not game.is_done():
-                    for seat in game.players:
-                        agent.observe(
-                            last_trick_observation_for(seat, agent),
-                            player_id=seat.position,
-                        )
-                valid = player.get_valid_action_ids()
+    for player, valid in turns(game):
+        pos = player.position
+        state = observation_for(player, agent)
+        agent.act(state, valid, pos)
+        if pos == t["seat"] and used[pos] == t["k"]:
+            if [int(x) for x in state["hand_ids"]] != t["hand"] or sorted(valid) != t[
+                "valid"
+            ]:
+                out["error"] = "reconstruction mismatch"
+                return out
+            res = {}
+            for b, reps in zip(_ARGS["budgets"], _ARGS["replicates_by_budget"]):
+                args["replicates"] = reps
+                rng = random.Random((base_seed * 1000003) ^ (game_idx * 97) ^ b)
+                t0 = time.time()
+                summ, _ = dc._search_node(
+                    game,
+                    player,
+                    valid,
+                    forced_public,
+                    rng,
+                    teacher=_TEACHERS[b],
+                )
+                if summ is None:
+                    res[str(b)] = None
+                    continue
+                res[str(b)] = {
+                    "actions": [int(a) for a in summ.actions],
+                    "q": [float(x) for x in summ.q_mean],
+                    "qvar": [float(x) for x in summ.q_var],
+                    "n": [float(x) for x in summ.n_mean],
+                    "s2c": [float(x) for x in summ.q_s2_centered],
+                    "nobs": [int(x) for x in summ.q_n_obs],
+                    "sec": time.time() - t0,
+                }
+            out["search"] = res
+            return out
+        action = seat_actions[pos][used[pos]]
+        used[pos] += 1
+        if not is_private_action(action):
+            forced_public.append((pos, action))
+        player.act(action)
+        if game.was_trick_just_completed and not game.is_done():
+            for seat in game.players:
+                agent.observe(
+                    last_trick_observation_for(seat, agent),
+                    player_id=seat.position,
+                )
     out["error"] = "node not reached"
     return out
 

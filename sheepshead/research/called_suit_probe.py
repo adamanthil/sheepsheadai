@@ -44,7 +44,7 @@ from sheepshead.agent.observation import (
 )
 from sheepshead.eval.conventions import called_suit_fail
 from sheepshead.eval.trump_lead_probe import PROBE_SEED
-from sheepshead.game import ACTION_LOOKUP, FAIL, PARTNER_BY_CALLED_ACE, Game
+from sheepshead.game import ACTION_LOOKUP, FAIL, PARTNER_BY_CALLED_ACE, Game, turns
 from sheepshead.scripted_agent import ScriptedAgent
 
 _FAIL_SET = set(FAIL)
@@ -86,93 +86,83 @@ def probe_agent(hero, n_deals: int, seed: int = PROBE_SEED) -> dict:
             field.reset_recurrent_state()
             stats["hero_hands"] += 1
             hero_had_opportunity = False
-            abandoned = False
-            while not game.is_done() and not abandoned:
-                for player in game.players:
-                    valid = player.get_valid_action_ids()
-                    while valid:
-                        is_hero = player.position == hero_seat
-                        ag = hero if is_hero else field
-                        record = None
-                        if (
-                            is_hero
-                            and game.play_started
-                            and not game.is_leaster
-                            and not game.alone_called
-                            and game.called_card
-                            and not game.was_called_suit_played
-                            and game.leader == player.position
-                            and game.cards_played == 0
-                            and not (
-                                player.is_picker
-                                or player.is_partner
-                                or game.partner == player.position
-                                or player.is_secret_partner
-                            )
-                        ):
-                            leads = _legal_lead_cards(player)
-                            called_fails = [
-                                c
-                                for c in leads
-                                if called_suit_fail(c, game.called_card)
-                            ]
-                            if called_fails and len(called_fails) < len(leads):
-                                record = (
-                                    game.current_trick,
-                                    (player.position - game.picker) % 5,
-                                    bool(game.is_called_under),
-                                    not hero_had_opportunity,
-                                )
-                                hero_had_opportunity = True
-                        a, _, _ = ag.act(
-                            observation_for(player, ag),
-                            valid,
-                            player.position,
-                            deterministic=True,
+            for player, valid in turns(game):
+                is_hero = player.position == hero_seat
+                ag = hero if is_hero else field
+                record = None
+                if (
+                    is_hero
+                    and game.play_started
+                    and not game.is_leaster
+                    and not game.alone_called
+                    and game.called_card
+                    and not game.was_called_suit_played
+                    and game.leader == player.position
+                    and game.cards_played == 0
+                    and not (
+                        player.is_picker
+                        or player.is_partner
+                        or game.partner == player.position
+                        or player.is_secret_partner
+                    )
+                ):
+                    leads = _legal_lead_cards(player)
+                    called_fails = [
+                        c for c in leads if called_suit_fail(c, game.called_card)
+                    ]
+                    if called_fails and len(called_fails) < len(leads):
+                        record = (
+                            game.current_trick,
+                            (player.position - game.picker) % 5,
+                            bool(game.is_called_under),
+                            not hero_had_opportunity,
                         )
-                        if record is not None:
-                            trick, rel_pos, under, first_opp = record
-                            name = ACTION_LOOKUP[a]
-                            adhered = name.startswith("PLAY ") and called_suit_fail(
-                                name.split(" ", 1)[1], game.called_card
-                            )
-                            if under:
-                                stats["eligible_under"] += 1
-                                stats["adherent_under"] += int(adhered)
-                            else:
-                                stats["eligible"] += 1
-                                stats["adherent"] += int(adhered)
-                                stats["by_trick"][trick][0] += 1
-                                stats["by_trick"][trick][1] += int(adhered)
-                                stats["by_rel_pos"][rel_pos][0] += 1
-                                stats["by_rel_pos"][rel_pos][1] += int(adhered)
-                                if trick == 0:
-                                    stats["eligible_trick0"] += 1
-                                    stats["adherent_trick0"] += int(adhered)
-                                if first_opp:
-                                    stats["eligible_first_opp"] += 1
-                                    stats["adherent_first_opp"] += int(adhered)
-                        player.act(a)
-                        valid = player.get_valid_action_ids()
-                        if game.was_trick_just_completed:
-                            for p in game.players:
-                                ctrl = hero if p.position == hero_seat else field
-                                ctrl.observe(
-                                    last_trick_observation_for(p, ctrl),
-                                    player_id=p.position,
-                                )
-                        # No further eligibility once the called suit has been
-                        # led (or the hand has no called-ace structure at all).
-                        if game.play_started and (
-                            game.was_called_suit_played
-                            or game.is_leaster
-                            or game.alone_called
-                            or not game.called_card
-                        ):
-                            abandoned = True
-                            break
-                    if game.is_done() or abandoned:
-                        break
+                        hero_had_opportunity = True
+                a, _, _ = ag.act(
+                    observation_for(player, ag),
+                    valid,
+                    player.position,
+                    deterministic=True,
+                )
+                if record is not None:
+                    trick, rel_pos, under, first_opp = record
+                    name = ACTION_LOOKUP[a]
+                    adhered = name.startswith("PLAY ") and called_suit_fail(
+                        name.split(" ", 1)[1], game.called_card
+                    )
+                    if under:
+                        stats["eligible_under"] += 1
+                        stats["adherent_under"] += int(adhered)
+                    else:
+                        stats["eligible"] += 1
+                        stats["adherent"] += int(adhered)
+                        stats["by_trick"][trick][0] += 1
+                        stats["by_trick"][trick][1] += int(adhered)
+                        stats["by_rel_pos"][rel_pos][0] += 1
+                        stats["by_rel_pos"][rel_pos][1] += int(adhered)
+                        if trick == 0:
+                            stats["eligible_trick0"] += 1
+                            stats["adherent_trick0"] += int(adhered)
+                        if first_opp:
+                            stats["eligible_first_opp"] += 1
+                            stats["adherent_first_opp"] += int(adhered)
+                player.act(a)
+                if game.was_trick_just_completed:
+                    for p in game.players:
+                        ctrl = hero if p.position == hero_seat else field
+                        ctrl.observe(
+                            last_trick_observation_for(p, ctrl),
+                            player_id=p.position,
+                        )
+                # No further eligibility once the called suit has been
+                # led (or the hand has no called-ace structure at all).
+                if game.play_started and (
+                    game.was_called_suit_played
+                    or game.is_leaster
+                    or game.alone_called
+                    or not game.called_card
+                ):
+                    break
 
     for num, den, key in (
         ("adherent", "eligible", "adherence_rate"),

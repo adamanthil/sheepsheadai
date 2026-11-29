@@ -49,7 +49,7 @@ from sheepshead.agent.observation import (
     observation_for,
 )
 from sheepshead.agent.ppo import PPOAgent, load_agent
-from sheepshead.game import PARTNER_BY_CALLED_ACE, PARTNER_BY_JD, Game
+from sheepshead.game import PARTNER_BY_CALLED_ACE, PARTNER_BY_JD, Game, turns
 
 _MODE_BY_NAME = {"jd": PARTNER_BY_JD, "called-ace": PARTNER_BY_CALLED_ACE}
 
@@ -105,48 +105,40 @@ def compare(
         agent_a.reset_recurrent_state()
         agent_b.reset_recurrent_state()
 
-        while not game.is_done():
-            for player in game.players:
-                valid = player.get_valid_action_ids()
-                while valid:
-                    vs = sorted(valid)
-                    pa, _ = agent_a.get_action_probs_with_logits(
-                        observation_for(player, agent_a), valid, player.position
-                    )
-                    pb, _ = agent_b.get_action_probs_with_logits(
-                        observation_for(player, agent_b), valid, player.position
-                    )
-                    qa = _valid_dist(pa, vs)
-                    qb = _valid_dist(pb, vs)
+        for player, valid in turns(game):
+            vs = sorted(valid)
+            pa, _ = agent_a.get_action_probs_with_logits(
+                observation_for(player, agent_a), valid, player.position
+            )
+            pb, _ = agent_b.get_action_probs_with_logits(
+                observation_for(player, agent_b), valid, player.position
+            )
+            qa = _valid_dist(pa, vs)
+            qb = _valid_dist(pb, vs)
 
-                    kl_ab.append(
-                        float((qa * ((qa + eps).log() - (qb + eps).log())).sum())
-                    )
-                    kl_ba.append(
-                        float((qb * ((qb + eps).log() - (qa + eps).log())).sum())
-                    )
-                    tvd.append(float(0.5 * (qa - qb).abs().sum()))
-                    ia, ib = int(qa.argmax()), int(qb.argmax())
-                    argmax_agree += ia == ib
-                    top1.append(abs(float(qa.max()) - float(qb.max())))
-                    n += 1
+            kl_ab.append(float((qa * ((qa + eps).log() - (qb + eps).log())).sum()))
+            kl_ba.append(float((qb * ((qb + eps).log() - (qa + eps).log())).sum()))
+            tvd.append(float(0.5 * (qa - qb).abs().sum()))
+            ia, ib = int(qa.argmax()), int(qb.argmax())
+            argmax_agree += ia == ib
+            top1.append(abs(float(qa.max()) - float(qb.max())))
+            n += 1
 
-                    # Advance the shared trajectory with the driver's greedy action.
-                    chosen = ia if driver == "a" else ib
-                    player.act(vs[chosen])
-                    valid = player.get_valid_action_ids()
+            # Advance the shared trajectory with the driver's greedy action.
+            chosen = ia if driver == "a" else ib
+            player.act(vs[chosen])
 
-                    # Keep both models' recurrent memories in sync at trick end.
-                    if game.was_trick_just_completed:
-                        for seat in game.players:
-                            agent_a.observe(
-                                last_trick_observation_for(seat, agent_a),
-                                player_id=seat.position,
-                            )
-                            agent_b.observe(
-                                last_trick_observation_for(seat, agent_b),
-                                player_id=seat.position,
-                            )
+            # Keep both models' recurrent memories in sync at trick end.
+            if game.was_trick_just_completed:
+                for seat in game.players:
+                    agent_a.observe(
+                        last_trick_observation_for(seat, agent_a),
+                        player_id=seat.position,
+                    )
+                    agent_b.observe(
+                        last_trick_observation_for(seat, agent_b),
+                        player_id=seat.position,
+                    )
 
     return {
         "decision_points": n,

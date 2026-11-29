@@ -63,6 +63,7 @@ from sheepshead.game import (
     PARTNER_BY_CALLED_ACE,
     TRUMP_SET,
     Game,
+    turns,
 )
 from sheepshead.research.critic_calibration import (
     GAMMA,
@@ -200,13 +201,9 @@ def collect_nodes(
         )
         agent.reset_recurrent_state()
         oracle_events: dict[int, list[dict | None]] = {p: [] for p in range(1, 6)}
-        while not game.is_done():
-            actor = next((p for p in game.players if p.get_valid_action_ids()), None)
-            if actor is None:
-                break
+        for actor, valid in turns(game):
             pos = actor.position
             state = observation_for(actor, agent)
-            valid = actor.get_valid_action_ids()
             if want_oracle:
                 oracle_events[pos].append(oracle_observation_for(actor, agent))
 
@@ -276,13 +273,9 @@ def probe_branch(
 
         v_next_lim = None
         v_next_orc = None
-        while not g.is_done():
-            actor = next((p for p in g.players if p.get_valid_action_ids()), None)
-            if actor is None:
-                break
+        for actor, valid in turns(g):
             pos = actor.position
             state = observation_for(actor, agent)
-            valid = actor.get_valid_action_ids()
             if pos == node.leader and orc_events is not None and v_next_orc is None:
                 orc_events.append(oracle_observation_for(actor, agent))
             probs, v = policy_and_value(agent, state, valid, pid=pos)

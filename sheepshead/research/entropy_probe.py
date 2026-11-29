@@ -55,7 +55,7 @@ from sheepshead.agent.observation import (
     observation_for,
 )
 from sheepshead.agent.ppo import SOFTBAND_HNORM
-from sheepshead.game import Game, get_partner_selection_mode
+from sheepshead.game import Game, get_partner_selection_mode, turns
 
 PROBE_SEED = 20260728
 
@@ -121,43 +121,35 @@ def probe_agent(agent, n_games: int = 200, seed: int = PROBE_SEED) -> Dict:
             random.seed(seed + g)  # CRN deal panel across checkpoints
             game = Game(partner_selection_mode=get_partner_selection_mode(g))
             agent.reset_recurrent_state()
-            while not game.is_done():
-                for player in game.players:
-                    valid = player.get_valid_action_ids()
-                    while valid:
-                        state = observation_for(player, agent)
-                        # One forward per node: yields the acting policy AND
-                        # advances the recurrent memory exactly once (argmax
-                        # over these probs == act(deterministic); sampling
-                        # from them == act(stochastic)).
-                        probs_t, _ = agent.get_action_probs_with_logits(
-                            state, valid, player_id=player.position
+            for player, valid in turns(game):
+                state = observation_for(player, agent)
+                # One forward per node: yields the acting policy AND
+                # advances the recurrent memory exactly once (argmax
+                # over these probs == act(deterministic); sampling
+                # from them == act(stochastic)).
+                probs_t, _ = agent.get_action_probs_with_logits(
+                    state, valid, player_id=player.position
+                )
+                ordered = sorted(valid)  # valid is a set
+                p_legal = (
+                    probs_t[0][[x - 1 for x in ordered]]
+                    .detach()
+                    .cpu()
+                    .numpy()
+                    .astype(np.float64)
+                )
+                p_legal = p_legal / max(p_legal.sum(), 1e-12)
+                a = int(ordered[sampler.choice(len(ordered), p=p_legal)])
+                if len(valid) >= 2:
+                    h = float(-(p_legal * np.log(np.clip(p_legal, 1e-12, None))).sum())
+                    per_head[_head_of_action(agent, a)].append(h / math.log(len(valid)))
+                player.act(a)
+                if game.was_trick_just_completed:
+                    for seat in game.players:
+                        agent.observe(
+                            last_trick_observation_for(seat, agent),
+                            player_id=seat.position,
                         )
-                        ordered = sorted(valid)  # valid is a set
-                        p_legal = (
-                            probs_t[0][[x - 1 for x in ordered]]
-                            .detach()
-                            .cpu()
-                            .numpy()
-                            .astype(np.float64)
-                        )
-                        p_legal = p_legal / max(p_legal.sum(), 1e-12)
-                        a = int(ordered[sampler.choice(len(ordered), p=p_legal)])
-                        if len(valid) >= 2:
-                            h = float(
-                                -(p_legal * np.log(np.clip(p_legal, 1e-12, None))).sum()
-                            )
-                            per_head[_head_of_action(agent, a)].append(
-                                h / math.log(len(valid))
-                            )
-                        player.act(a)
-                        valid = player.get_valid_action_ids()
-                        if game.was_trick_just_completed:
-                            for seat in game.players:
-                                agent.observe(
-                                    last_trick_observation_for(seat, agent),
-                                    player_id=seat.position,
-                                )
     finally:
         agent.restore_player_memories(saved_mem)
         random.setstate(rng_state)
