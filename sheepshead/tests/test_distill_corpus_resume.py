@@ -19,6 +19,16 @@ class _Crash(Exception):
     pass
 
 
+class _Results:
+    """What a pool's imap returns, as far as results_within uses it."""
+
+    def __init__(self, results):
+        self._results = iter(results)
+
+    def next(self, timeout=None):
+        return next(self._results)
+
+
 class _FakePool:
     """Completes tasks out of order (neighbours swapped across shard
     boundaries, as a worker pool does) and optionally dies after
@@ -34,6 +44,9 @@ class _FakePool:
         return False
 
     def imap_unordered(self, fn, tasks, chunksize=1):
+        return _Results(self._play(fn, tasks))
+
+    def _play(self, fn, tasks):
         tasks = list(tasks)
         for i in range(1, len(tasks) - 1, 2):
             tasks[i], tasks[i + 1] = tasks[i + 1], tasks[i]

@@ -88,6 +88,7 @@ from sheepshead.game import (
     turns,
 )
 from sheepshead.rewards import RETURN_SCALE
+from sheepshead.rl.training_utils import results_within
 from sheepshead.situations import (
     called_suit_lead_is_open,
     is_called_suit_fail,
@@ -883,7 +884,14 @@ def main(argv=None) -> int:
     with ctx.Pool(
         processes=args.workers, initializer=worker_init, initargs=(init_args,)
     ) as pool:
-        for res in pool.imap_unordered(play_corpus_game, tasks, chunksize=1):
+        # A searched game takes a minute or two; an hour without one is a
+        # lost worker. --resume then replays only the unflushed games.
+        for res in results_within(
+            pool.imap_unordered(play_corpus_game, tasks, chunksize=1),
+            len(tasks),
+            3600.0,
+            "corpus game",
+        ):
             done += 1
             manifest["games"] += 1
             kept += 1

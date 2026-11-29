@@ -56,6 +56,7 @@ import torch
 
 from sheepshead.agent.checkpoint import save_atomically
 from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, PARTNER_BY_JD
+from sheepshead.rl.training_utils import results_within
 from sheepshead.training.stage_args import default_of
 
 STRATA_ORDER = [
@@ -232,7 +233,14 @@ def cmd_generate(args) -> int:
     with get_context("spawn").Pool(
         args.workers, initializer=_worker_init, initargs=((args.ckpt, args.gamma),)
     ) as pool:
-        for i, chunk in enumerate(pool.imap_unordered(_worker_episodes, tasks)):
+        for i, chunk in enumerate(
+            results_within(
+                pool.imap_unordered(_worker_episodes, tasks),
+                len(tasks),
+                1800.0,
+                "episode batch",
+            )
+        ):
             episodes.extend(chunk)
             print(
                 f"  task {i + 1}/{len(tasks)}: {len(episodes)} episodes "

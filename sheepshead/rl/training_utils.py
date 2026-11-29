@@ -4,6 +4,7 @@ Training utilities shared across training scripts.
 """
 
 import csv
+import multiprocessing
 import os
 import random
 from typing import Dict, List
@@ -11,6 +12,24 @@ from typing import Dict, List
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
+
+
+def results_within(results, count: int, timeout_s: float, what: str):
+    """The ``count`` results of a ``multiprocessing.Pool`` ``imap`` /
+    ``imap_unordered`` iterator, each awaited at most ``timeout_s``.
+
+    A worker that dies hard (a memory kill, a Metal abort, a segfault) is
+    replaced by the pool, but the task it held is never returned and an
+    untimed wait holds the stage, and the run behind it, forever. This
+    raises instead, so the stage exits and the run halts for a relaunch."""
+    for _ in range(count):
+        try:
+            yield results.next(timeout=timeout_s)
+        except multiprocessing.TimeoutError:
+            raise RuntimeError(
+                f"no {what} came back from the worker pool in {timeout_s:.0f} s "
+                "(a worker died?)"
+            ) from None
 
 
 def set_all_seeds(seed: int) -> None:

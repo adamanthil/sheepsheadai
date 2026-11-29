@@ -14,6 +14,7 @@ from sheepshead.rl.pfsp_runtime import (
     make_game_summary,
     play_population_game,
 )
+from sheepshead.rl.training_utils import results_within
 from sheepshead.training.league import SELF_PLAY, League
 from sheepshead.training.league_worker import (
     OpponentAdapter,
@@ -25,6 +26,11 @@ from sheepshead.training.league_worker import (
 # parallel_stream's dispatch-window sizing formula (jobs to submit per
 # pool.imap window, sized off the expected transitions/game).
 AVG_TX_PER_GAME = 26.0
+
+# The longest a dispatched game may take to come back (results_within).
+# Games take well under a second; the first ones wait on the workers'
+# start-up and compile.
+RESULT_TIMEOUT_S = 1800.0
 
 
 # ----------------------------------------------------------------------------
@@ -191,7 +197,9 @@ def parallel_stream(context: MainPhaseContext, pool, num_workers):
                     oracle_event_frames=context.oracle_event_frames,
                 )
             )
-        for result in pool.imap(league_worker_play, jobs):
+        for result in results_within(
+            pool.imap(league_worker_play, jobs), len(jobs), RESULT_TIMEOUT_S, "game"
+        ):
             yield (
                 result["episode"],
                 result["partner_mode"],

@@ -50,6 +50,16 @@ class _FakeLeague:
         return [SELF_PLAY] * n_seats
 
 
+class _Results:
+    """What a pool's imap returns, as far as results_within uses it."""
+
+    def __init__(self, results):
+        self._results = iter(results)
+
+    def next(self, timeout=None):
+        return next(self._results)
+
+
 class _FakePool:
     """Records each window's job list; imap() fabricates the minimal
     result dict league_worker_play would return, without touching the
@@ -59,6 +69,9 @@ class _FakePool:
         self.calls: list[list[WorkerJob]] = []
 
     def imap(self, fn, jobs):
+        return _Results(self._play(jobs))
+
+    def _play(self, jobs):
         jobs = list(jobs)
         self.calls.append(jobs)
         for j in jobs:

@@ -966,6 +966,10 @@ def run_phase(
             _run_interval_probes(state, episode)
             if training_agent.shadow_critic is not None and episode >= shadow_until:
                 _close_shadow_gate(state, episode)
+    except BaseException:
+        if pool is not None:
+            pool.terminate()  # a lost game would hold close() + join() open
+        raise
     finally:
         if pool is not None:
             pool.close()

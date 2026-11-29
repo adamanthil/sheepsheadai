@@ -77,6 +77,7 @@ from sheepshead.game import (
     PARTNER_BY_JD,
     TRUMP_SET,
 )
+from sheepshead.rl.training_utils import results_within
 
 # Frozen experiment constants (pre-registered in notebooks/Extended_League_202607.md)
 FIELD_SEED = 20260619  # rigorous_eval.run_gauntlet's frozen field-assignment seed
@@ -417,7 +418,12 @@ def h2h_parallel_eval(
         initializer=_h2h_worker_init,
         initargs=(build_cand, prev_ckpt, field_sampling),
     ) as pool:
-        for start, sc, mg, le, rc in pool.imap_unordered(_h2h_worker_chunk, tasks):
+        for start, sc, mg, le, rc in results_within(
+            pool.imap_unordered(_h2h_worker_chunk, tasks),
+            len(tasks),
+            3600.0,
+            "head-to-head chunk",
+        ):
             k = len(sc)
             raw_score[start : start + k] = sc
             deal_margin[start : start + k] = mg
