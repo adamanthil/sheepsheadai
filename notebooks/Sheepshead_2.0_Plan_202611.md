@@ -26,7 +26,7 @@ Nothing is left to build. Two items are the operator's:
 ## Scope of 2.0
 
 `sheepsheadai-2.0` is a full retrain from scratch on the architecture
-`perceiver-recall-v2`, about 6 weeks of wall time. It combines four changes to
+`perceiver-recall-v2`, three to four weeks of wall time (§8). It combines four changes to
 the model and the training recipe:
 
 | # | Change | 1.0 today | 2.0 | Kind | Status | Detail |
@@ -919,12 +919,14 @@ and limited critic, with the recurrent oracle.
 
 ### Expected timeline
 
-From 1.0's stage hours on this machine: bootstrap about 8 hours, then two panel reads
-(1 hour); oracle dataset and the four gate fits about 4–6 hours; each league
-generation about 55 hours, three to ten generations (1.0 took eight); each policy
-iteration about 2 days of corpus plus about 5 hours for the searched leasters, then
-distill, cert and the bidding phase (1.0 took 13.7 days over six iterations); final
-about an hour and the exploitability audit. About six weeks, as planned.
+Bootstrap about 8 hours, then two panel reads (1 hour); oracle dataset and the four
+gate fits about 4–6 hours (1.0's stage hours on this machine). League and corpus
+measured on 2.0 hybrid checkpoints on 11-29, CPU workers: each league generation
+about 16 hours (generation 1 about 21, with the shadow critic to 200k), three to ten
+generations (1.0 took eight); each policy iteration about 40 hours of corpus, then
+distill, cert and the bidding phase, so 2 to 2.5 days (1.0 took six iterations);
+final about an hour and the exploitability audit. About three to four weeks, against
+the six planned from 1.0's hours.
 
 ### As built: where the code differs from the text above
 
@@ -1080,3 +1082,39 @@ read at the WRONG nodes (§7.1 there) has not been run.
     studies are closed were deleted (all of `research/validation`, the readout and
     auxiliary-head audits, and seven probes); the 13 kept now use `game.turns`, each
     with identical output before and after on a small run.
+- **2026-11-29, pre-launch review.** Operator: lower the generation-2 and handoff
+  panel floors to +0.035 and +0.070 (a reseed of 1.0 could have tripped the rebased
+  ones), then review the pipeline again before launch.
+  - *Fixed:* handoff at the pre-step boundary read the wrong generation's aux heads;
+    the leaster-climb and convention halts repeated on every relaunch (now halt once);
+    checkpoints, the oracle dataset, gate fits and copied seeds were written in place
+    (now atomic); a bidding phase with no `final.pt` was carried forward silently; every
+    league invocation replayed the same deals (the trainer reseeded the global
+    generator the deal seeds came from); a worker killed hard hung its stage forever
+    (now a timeout fails it); the health probe's deals ignored its seed; a corpus
+    checkpoint without an oracle fell back to limited-critic leaves silently (now
+    refused); a handoff of a theta_0 outside the cert's convention bars now warns.
+  - *Search leaf encoded twice:* a simulation reaching a tree leaf encoded the state,
+    committed the memory, and encoded it again for the first rollout action. Fixed
+    (the leaf's probabilities choose the first rollout action). Measured old against
+    new on 640 play nodes of 1.0's iteration-6 corpus (480 standard, 160 leaster; 3
+    replicates at 256 and 1024 iterations): the labels move no more than a reseed
+    moves them (argmax moved at 32.6% of standard nodes between old and new, 35.6%
+    between two seeds of old), the mean value shift is 0.000 ± 0.001, neither is closer
+    to the 1024-iteration labels, and the search is no faster. A correctness fix with
+    no measurable effect on the labels.
+  - *Devices:* CPU beat MPS with compilation in every regime on 2.0 checkpoints: league
+    17.3 against 7.2 episodes/s, league with the shadow critic 6.7 against 4.55,
+    corpus 48 games 1,113 s against 1,273 s. League workers and the corpus encoder
+    now default to CPU; the timeline in §8 is from these rates.
+  - *Left as is, for the operator:* the cert's convention bars are absolute and
+    tighter than the league's bounds (a failed cert re-raises until `cert.json` is
+    removed); bidding phases add anchors to the shared league, rejected candidates
+    included; read caches are keyed by generation or iteration index only; bidding,
+    distill and the exploit audit restart from zero after a crash; the bootstrap's
+    dispatch window overshoots (26 transitions per game assumed, about 34.5
+    measured); snapshots keep the rollout buffer (about 50 MB each).
+  - *Verified on the final code:* both suites, lint and types, the golden check
+    (only `search` and `program` differ, at the commits that say so), and two
+    rehearsals to `PROGRAM FINISHED`, one keeping the candidate oracle and one
+    adopting the control.
