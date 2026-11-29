@@ -198,8 +198,8 @@ def _probe_action_probs(agent: PPOAgent, state, valid_actions, player_id) -> np.
     get_action_probs_with_logits advances the recurrent memory, and act()
     afterwards encodes the same state again -- without a snapshot/restore the
     hand would proceed from a double-encoded memory (probe-vs-eval discrepancy
-    found 2026-06-10: 73% vs 7% greedy trump-lead rate on identical weights;
-    see research/validation/exit_validation.py). Snapshot, probe, restore.
+    found 2026-06-10: 73% vs 7% greedy trump-lead rate on identical weights).
+    Snapshot, probe, restore.
     """
     saved_mem = agent.snapshot_player_memories()
     probs, _ = agent.get_action_probs_with_logits(

@@ -187,8 +187,7 @@ def collect_rollout_events(agent, episodes: int, seed: int) -> None:
     LAYERING NOTE: the package docstring forbids analysis modules from
     importing ``pfsp_runtime``, and this is a deliberate exception (shared with
     diagnostics/critic_stratified_ev.py, which imports the same function, and
-    with calibrate_shrinkage / called_suit_exceptions / verify_entropy_baseline
-    / search_help_matrix, which import other pfsp_runtime primitives). The
+    with calibrate_shrinkage, which imports other pfsp_runtime primitives). The
     reason is fidelity: what this tool measures is which aten ops the update
     path dispatches, and a hand-rolled rollout loop would omit the optional aux
     labels (win / final_return / seen_trump_mask / unseen_trump_higher), whose
