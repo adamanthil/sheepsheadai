@@ -24,8 +24,8 @@ def _agent(arch: str, critic_mode: str = "limited") -> PPOAgent:
 def test_registry_has_bp_with_v2_encoder_and_zero_state_side():
     ag = _agent("perceiver-shared-v2-bp")
     assert ag.actor.bilinear_pointer
-    assert float(ag.actor.pointer_U.weight.abs().max()) == 0.0
-    assert float(ag.actor.pointer_V.weight.abs().max()) > 0.0
+    assert ag.actor.pointer_U.weight.abs().max().item() == 0.0
+    assert ag.actor.pointer_V.weight.abs().max().item() > 0.0
     v2 = _agent("perceiver-shared-v2")
     assert not v2.actor.bilinear_pointer
     assert type(ag.encoder) is type(v2.encoder)
