@@ -15,7 +15,7 @@ from sheepshead.eval.health_probe import (
     greedy_health_probe,
     seen_trump_recall_cards,
 )
-from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, TRUMP, Game
+from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, TRUMP, Game, turns
 from sheepshead.rewards import compute_seen_trump_mask
 from sheepshead.tests.ppo_test_helpers import play_episodes, seed_all
 
@@ -223,30 +223,24 @@ def test_seen_trump_recall_cards_is_memory_only():
     checked_table = checked_history = checked_bury = 0
     for g in range(40):
         game = Game(seed=g)
-        while not game.is_done():
-            for player in game.players:
-                valid = player.get_valid_action_ids()
-                while valid:
-                    if game.play_started:
-                        cards = seen_trump_recall_cards(player)
-                        truth = compute_seen_trump_mask(player)
-                        idx = int(game.current_trick)
-                        on_table = (
-                            set(game.history[idx]) if idx < len(game.history) else set()
+        for player, valid in turns(game):
+            if game.play_started:
+                cards = seen_trump_recall_cards(player)
+                truth = compute_seen_trump_mask(player)
+                idx = int(game.current_trick)
+                on_table = set(game.history[idx]) if idx < len(game.history) else set()
+                for card, seen in zip(TRUMP, truth):
+                    if card in player.hand or card in on_table:
+                        assert card not in cards
+                        checked_table += card in on_table
+                    elif seen:
+                        assert card in cards
+                        checked_history += card not in (
+                            *player.blind,
+                            *player.bury,
                         )
-                        for card, seen in zip(TRUMP, truth):
-                            if card in player.hand or card in on_table:
-                                assert card not in cards
-                                checked_table += card in on_table
-                            elif seen:
-                                assert card in cards
-                                checked_history += card not in (
-                                    *player.blind,
-                                    *player.bury,
-                                )
-                                checked_bury += card in player.bury
-                            else:
-                                assert card not in cards
-                    player.act(rng.choice(sorted(valid)))
-                    valid = player.get_valid_action_ids()
+                        checked_bury += card in player.bury
+                    else:
+                        assert card not in cards
+            player.act(rng.choice(sorted(valid)))
     assert checked_table and checked_history and checked_bury

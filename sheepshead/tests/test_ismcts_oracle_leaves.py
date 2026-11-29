@@ -13,7 +13,7 @@ import torch
 
 from sheepshead.agent.observation import last_trick_observation_for, observation_for
 from sheepshead.agent.ppo import PPOAgent
-from sheepshead.game import ACTION_LOOKUP, ACTIONS, PARTNER_BY_CALLED_ACE, Game
+from sheepshead.game import ACTION_LOOKUP, ACTIONS, PARTNER_BY_CALLED_ACE, Game, turns
 from sheepshead.search.ismcts import (
     ISMCTSConfig,
     ISMCTSTeacher,
@@ -36,29 +36,25 @@ def _to_first_play_node(agent, game_seed=11):
     game = Game(partner_selection_mode=PARTNER_BY_CALLED_ACE, seed=game_seed)
     agent.reset_recurrent_state()
     forced_public = []
-    while not game.is_done():
-        for player in game.players:
-            valid = player.get_valid_action_ids()
-            while valid:
-                valid_sorted = sorted(valid)
-                if ACTION_LOOKUP[valid_sorted[0]].startswith("PLAY "):
-                    return game, player.position, forced_public
-                probs, _ = agent.get_action_probs_with_logits(
-                    observation_for(player, agent), valid, player_id=player.position
+    for player, valid in turns(game):
+        valid_sorted = sorted(valid)
+        if ACTION_LOOKUP[valid_sorted[0]].startswith("PLAY "):
+            return game, player.position, forced_public
+        probs, _ = agent.get_action_probs_with_logits(
+            observation_for(player, agent), valid, player_id=player.position
+        )
+        aid = int(torch.argmax(probs.squeeze(0)).item()) + 1
+        if aid not in valid:
+            aid = valid_sorted[0]
+        if not is_private_action(aid):
+            forced_public.append((player.position, aid))
+        player.act(aid)
+        if game.was_trick_just_completed and not game.is_done():
+            for seat in game.players:
+                agent.observe(
+                    last_trick_observation_for(seat, agent),
+                    player_id=seat.position,
                 )
-                aid = int(torch.argmax(probs.squeeze(0)).item()) + 1
-                if aid not in valid:
-                    aid = valid_sorted[0]
-                if not is_private_action(aid):
-                    forced_public.append((player.position, aid))
-                player.act(aid)
-                if game.was_trick_just_completed and not game.is_done():
-                    for seat in game.players:
-                        agent.observe(
-                            last_trick_observation_for(seat, agent),
-                            player_id=seat.position,
-                        )
-                valid = player.get_valid_action_ids()
     raise AssertionError("no play node reached")
 
 

@@ -13,7 +13,7 @@ from sheepshead.agent.observation import (
     observation_for,
 )
 from sheepshead.agent.ppo import PPOAgent
-from sheepshead.game import ACTIONS, Game
+from sheepshead.game import ACTIONS, Game, turns
 from sheepshead.training.train_ppo import (
     MainPhaseContext,
     apply_schedules,
@@ -67,36 +67,32 @@ def test_migrated_agent_matches_base_exactly_over_a_game():
         agent.reset_recurrent_state()
         base.stash_action_probs = True
         agent.stash_action_probs = True
-        while not game.is_done():
-            for player in game.players:
-                valid = player.get_valid_action_ids()
-                while valid:
-                    action, _, value_b = base.act(
-                        observation_for(player, base),
-                        valid,
-                        player.position,
-                        deterministic=True,
-                    )
-                    _, _, value_a = agent.act(
-                        observation_for(player, agent),
-                        valid,
-                        player.position,
-                        deterministic=True,
-                    )
-                    assert value_a == value_b
-                    assert np.array_equal(
-                        np.asarray(base.last_action_probs),
-                        np.asarray(agent.last_action_probs),
-                    )
-                    player.act(action)
-                    if game.was_trick_just_completed and not game.is_done():
-                        for seat in game.players:
-                            for a in (base, agent):
-                                a.observe(
-                                    last_trick_observation_for(seat, a),
-                                    player_id=seat.position,
-                                )
-                    valid = player.get_valid_action_ids()
+        for player, valid in turns(game):
+            action, _, value_b = base.act(
+                observation_for(player, base),
+                valid,
+                player.position,
+                deterministic=True,
+            )
+            _, _, value_a = agent.act(
+                observation_for(player, agent),
+                valid,
+                player.position,
+                deterministic=True,
+            )
+            assert value_a == value_b
+            assert np.array_equal(
+                np.asarray(base.last_action_probs),
+                np.asarray(agent.last_action_probs),
+            )
+            player.act(action)
+            if game.was_trick_just_completed and not game.is_done():
+                for seat in game.players:
+                    for a in (base, agent):
+                        a.observe(
+                            last_trick_observation_for(seat, a),
+                            player_id=seat.position,
+                        )
 
 
 def _pick_probs(agent, player):

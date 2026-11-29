@@ -23,7 +23,7 @@ from server.services.persistence.snapshots import (
     capture_post_state,
     capture_pre_state,
 )
-from sheepshead.game import PARTNER_BY_CALLED_ACE, PARTNER_BY_JD, Game
+from sheepshead.game import PARTNER_BY_CALLED_ACE, PARTNER_BY_JD, Game, turns
 
 TEST_DB = os.environ.get("TEST_DATABASE_URL", "")
 
@@ -71,11 +71,10 @@ async def _play_hand(
     await persist_started_game(pool, table, game)
 
     rng = random.Random(seed)
-    while not game.is_done():
-        seat = next(p.position for p in game.players if p.get_valid_action_ids())
-        player = game.players[seat - 1]
+    for player, valid in turns(game):
+        seat = player.position
         pre = capture_pre_state(game)
-        assert player.act(rng.choice(sorted(player.get_valid_action_ids())))
+        assert player.act(rng.choice(sorted(valid)))
         post = capture_post_state(game)
         await fire_game_hooks(table, pre, post, seat=seat, by_ai=seat in ai_seats)
     return game, players

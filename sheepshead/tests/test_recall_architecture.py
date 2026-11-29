@@ -39,7 +39,7 @@ from sheepshead.agent.token_layout import (
     MEMORY_TOKEN,
     RECALL_TOKEN_COUNT,
 )
-from sheepshead.game import ACTIONS, Game
+from sheepshead.game import ACTIONS, Game, turns
 from sheepshead.scripted_agent import ScriptedAgent
 from sheepshead.tests.ppo_test_helpers import seed_all
 from sheepshead.training.stage_args import parse
@@ -59,17 +59,13 @@ def _picker_states(agent: PPOAgent, seed: int = 5) -> list:
     played game where the actor is the picker holding a non-empty blind/bury."""
     game = Game(seed=seed)
     states = []
-    while not game.is_done():
-        for player in game.players:
-            acts = player.get_valid_action_ids()
-            while acts:
-                state = observation_for(player, agent)
-                memory = player.get_picker_memory()
-                if memory["blind_ids"].any() or memory["bury_ids"].any():
-                    states.append({**state, **memory})
-                action, _, _ = agent.act(state, acts, player.position)
-                player.act(action)
-                acts = player.get_valid_action_ids()
+    for player, acts in turns(game):
+        state = observation_for(player, agent)
+        memory = player.get_picker_memory()
+        if memory["blind_ids"].any() or memory["bury_ids"].any():
+            states.append({**state, **memory})
+        action, _, _ = agent.act(state, acts, player.position)
+        player.act(action)
     return states
 
 

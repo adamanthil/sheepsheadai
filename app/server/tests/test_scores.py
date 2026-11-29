@@ -8,6 +8,7 @@ from server.runtime.occupants import give_seat_to_ai
 from server.runtime.scores import assign_score_columns, rotate_score_columns
 from server.runtime.seating import seat_over_ai
 from server.runtime.views import record_hand_result
+from sheepshead.game import turns
 
 
 def _table() -> Table:
@@ -35,11 +36,8 @@ def _deal(table: Table) -> None:
 def _play_hand(table: Table) -> None:
     game = table.game
     assert game is not None
-    while not game.is_done():
-        for player in game.players:
-            valid = sorted(player.get_valid_action_ids())
-            if valid:
-                assert player.act(valid[0])
+    for player, valid in turns(game):
+        assert player.act(min(valid))
     record_hand_result(table)
 
 

@@ -13,7 +13,7 @@ from server.runtime.dealing import redeal_passed_out_hand
 from server.runtime.models import Occupant, Table
 from server.runtime.rules import MAX_STACKED_DOUBLINGS
 from server.runtime.views import record_hand_result
-from sheepshead.game import ACTION_IDS, Game
+from sheepshead.game import ACTION_IDS, Game, turns
 
 
 def _passed_out_table(all_pass_mode: str) -> Table:
@@ -137,11 +137,8 @@ def test_record_hand_result_scales_scores_by_the_stake():
     table.doublings = 2
     game = table.game
     assert game is not None
-    while not game.is_done():
-        for player in game.players:
-            valid = sorted(player.get_valid_action_ids())
-            if valid:
-                assert player.act(valid[0])
+    for player, valid in turns(game):
+        assert player.act(min(valid))
 
     record_hand_result(table)
 
@@ -154,11 +151,8 @@ def test_record_hand_result_scales_scores_by_the_stake():
 
 
 def _play_out(game: Game) -> None:
-    while not game.is_done():
-        for player in game.players:
-            valid = sorted(player.get_valid_action_ids())
-            if valid:
-                assert player.act(valid[0])
+    for player, valid in turns(game):
+        assert player.act(min(valid))
 
 
 def test_record_hand_result_names_the_picker():

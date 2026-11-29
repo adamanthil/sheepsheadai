@@ -25,6 +25,7 @@ from sheepshead.game import (
     PARTNER_BY_JD,
     UNDER_TOKEN,
     Game,
+    turns,
 )
 from sheepshead.research.oracle_history_probe import build_card_locations
 
@@ -41,22 +42,18 @@ def play_random_game(seed: int, mode: int, on_decision=None):
     streams = {
         seat: {"obs": [], "is_action": []} for seat in range(1, len(game.players) + 1)
     }
-    while not game.is_done():
-        for player in game.players:
-            valid = player.get_valid_action_ids()
-            while valid:
-                if on_decision is not None:
-                    on_decision(game, player)
-                stream = streams[player.position]
-                stream["obs"].append(player.get_oracle_state_dict())
-                stream["is_action"].append(True)
-                player.act(rng.choice(sorted(valid)))
-                if game.was_trick_just_completed and not game.is_done():
-                    for seat in game.players:
-                        frames = streams[seat.position]
-                        frames["obs"].append(seat.get_last_trick_oracle_state_dict())
-                        frames["is_action"].append(False)
-                valid = player.get_valid_action_ids()
+    for player, valid in turns(game):
+        if on_decision is not None:
+            on_decision(game, player)
+        stream = streams[player.position]
+        stream["obs"].append(player.get_oracle_state_dict())
+        stream["is_action"].append(True)
+        player.act(rng.choice(sorted(valid)))
+        if game.was_trick_just_completed and not game.is_done():
+            for seat in game.players:
+                frames = streams[seat.position]
+                frames["obs"].append(seat.get_last_trick_oracle_state_dict())
+                frames["is_action"].append(False)
     return game, streams
 
 

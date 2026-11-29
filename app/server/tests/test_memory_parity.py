@@ -29,7 +29,7 @@ from server.runtime.models import ClientConn, Occupant, Table
 from server.runtime.views import get_actor_seat
 from sheepshead.agent.observation import last_trick_observation_for, observation_for
 from sheepshead.agent.ppo import PPOAgent, device
-from sheepshead.game import ACTIONS
+from sheepshead.game import ACTIONS, turns
 
 HUMAN_SEATS = (2, 4)
 
@@ -37,11 +37,10 @@ HUMAN_SEATS = (2, 4)
 def _training_replay(agent: PPOAgent, game) -> list[tuple[int, int]]:
     """Play ``game`` out as the trainer does; return (seat, action) moves."""
     moves = []
-    while not game.is_done():
-        player = next(p for p in game.players if p.get_valid_action_ids())
+    for player, valid in turns(game):
         action, _, _ = agent.act(
             observation_for(player, agent),
-            player.get_valid_action_ids(),
+            valid,
             player.position,
             deterministic=True,
         )

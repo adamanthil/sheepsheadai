@@ -3,7 +3,7 @@
 
 import numpy as np
 
-from sheepshead.game import PARTNER_BY_CALLED_ACE, PARTNER_BY_JD, Game
+from sheepshead.game import PARTNER_BY_CALLED_ACE, PARTNER_BY_JD, Game, turns
 from sheepshead.scripted_agent import ScriptedAgent
 
 
@@ -13,25 +13,19 @@ class TestScriptedAgent:
         for g in range(60):
             mode = PARTNER_BY_CALLED_ACE if g % 2 == 0 else PARTNER_BY_JD
             game = Game(partner_selection_mode=mode, seed=5_000_000 + g)
-            while not game.is_done():
-                for player in game.players:
-                    valid = player.get_valid_action_ids()
-                    while valid:
-                        a, logp, val = ag.act(
-                            player.get_state_dict(),
-                            valid,
-                            player.position,
-                            deterministic=True,
-                        )
-                        # Legality and a stable repeat decision.
-                        assert a in valid
-                        a2, _, _ = ag.act(
-                            player.get_state_dict(), valid, player.position
-                        )
-                        assert a == a2
-                        assert (logp, val) == (0.0, 0.0)
-                        player.act(a)
-                        valid = player.get_valid_action_ids()
+            for player, valid in turns(game):
+                a, logp, val = ag.act(
+                    player.get_state_dict(),
+                    valid,
+                    player.position,
+                    deterministic=True,
+                )
+                # Legality and a stable repeat decision.
+                assert a in valid
+                a2, _, _ = ag.act(player.get_state_dict(), valid, player.position)
+                assert a == a2
+                assert (logp, val) == (0.0, 0.0)
+                player.act(a)
             scores = [p.get_score() for p in game.players]
             assert sum(scores) == 0, f"game {g}: {scores}"
 
@@ -47,38 +41,30 @@ class TestScriptedAgent:
             game = Game(
                 partner_selection_mode=PARTNER_BY_CALLED_ACE, seed=7_000_000 + g
             )
-            while not game.is_done():
-                for player in game.players:
-                    valid = player.get_valid_action_ids()
-                    while valid:
-                        state = player.get_state_dict()
-                        a, _, _ = ag.act(state, valid, player.position)
-                        is_lead = (
-                            game.play_started
-                            and not game.is_leaster
-                            and game.leader == player.position
-                            and all(int(x) == 0 for x in state["trick_card_ids"])
-                        )
-                        is_hidden_partner = (
-                            game.called_card and game.called_card in player.hand
-                        )
-                        if is_lead and not (
-                            player.is_picker or player.is_partner or is_hidden_partner
-                        ):
-                            card_played = None
-                            from sheepshead.game import ACTION_LOOKUP
+            for player, valid in turns(game):
+                state = player.get_state_dict()
+                a, _, _ = ag.act(state, valid, player.position)
+                is_lead = (
+                    game.play_started
+                    and not game.is_leaster
+                    and game.leader == player.position
+                    and all(int(x) == 0 for x in state["trick_card_ids"])
+                )
+                is_hidden_partner = game.called_card and game.called_card in player.hand
+                if is_lead and not (
+                    player.is_picker or player.is_partner or is_hidden_partner
+                ):
+                    card_played = None
+                    from sheepshead.game import ACTION_LOOKUP
 
-                            name = ACTION_LOOKUP[a]
-                            if name.startswith("PLAY "):
-                                card_played = name.split(" ", 1)[1]
-                            has_fail = any(c not in trump_set for c in player.hand)
-                            if card_played and has_fail:
-                                assert card_played not in trump_set, (
-                                    f"game {g}: led trump"
-                                )
-                                checked += 1
-                        player.act(a)
-                        valid = player.get_valid_action_ids()
+                    name = ACTION_LOOKUP[a]
+                    if name.startswith("PLAY "):
+                        card_played = name.split(" ", 1)[1]
+                    has_fail = any(c not in trump_set for c in player.hand)
+                    if card_played and has_fail:
+                        assert card_played not in trump_set, f"game {g}: led trump"
+                        checked += 1
+                player.act(a)
         assert checked > 50  # the probe actually exercised leads
 
 

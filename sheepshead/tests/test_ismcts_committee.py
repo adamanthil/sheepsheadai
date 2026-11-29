@@ -29,7 +29,7 @@ import numpy as np
 import pytest
 import torch
 
-from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, Game
+from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, Game, turns
 from sheepshead.search.ismcts import (
     ISMCTSConfig,
     ISMCTSTeacher,
@@ -63,22 +63,18 @@ def _to_play_node(game_seed=11):
     (game, observer, forced_public)."""
     game = Game(partner_selection_mode=PARTNER_BY_CALLED_ACE, seed=game_seed)
     forced_public = []
-    while not game.is_done():
-        for player in game.players:
-            valid = player.get_valid_action_ids()
-            while valid:
-                valid_sorted = sorted(valid)
-                names = {a: ACTIONS[a - 1] for a in valid_sorted}
-                play = [a for a, n in names.items() if n.startswith("PLAY ")]
-                if play and not game.is_leaster and not game.alone_called:
-                    return game, player.position, forced_public
-                pick = [a for a, n in names.items() if n == "PICK"]
-                safe = [a for a, n in names.items() if "ALONE" not in n]
-                action = pick[0] if pick else (safe[0] if safe else valid_sorted[0])
-                if not is_private_action(action):
-                    forced_public.append((player.position, action))
-                player.act(action)
-                valid = player.get_valid_action_ids()
+    for player, valid in turns(game):
+        valid_sorted = sorted(valid)
+        names = {a: ACTIONS[a - 1] for a in valid_sorted}
+        play = [a for a, n in names.items() if n.startswith("PLAY ")]
+        if play and not game.is_leaster and not game.alone_called:
+            return game, player.position, forced_public
+        pick = [a for a, n in names.items() if n == "PICK"]
+        safe = [a for a, n in names.items() if "ALONE" not in n]
+        action = pick[0] if pick else (safe[0] if safe else valid_sorted[0])
+        if not is_private_action(action):
+            forced_public.append((player.position, action))
+        player.act(action)
     raise AssertionError("no standard play node reached")
 
 

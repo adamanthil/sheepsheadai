@@ -10,7 +10,7 @@ measurement (rigorous_eval, paired gates, terminal rewards) on ~tied
 leasters. The winner is now drawn once and cached.
 """
 
-from sheepshead.game import ACTION_IDS, Game
+from sheepshead.game import ACTION_IDS, Game, turns
 
 # Seeds whose forced-pass games (everyone passes, then plays the lowest legal
 # action id) end in a leaster with MULTIPLE tied minimum-point qualifiers.
@@ -19,17 +19,9 @@ TIE_SEEDS = [53, 66, 137, 166, 192]
 
 def _play_forced_pass_game(seed: int) -> Game:
     game = Game(partner_selection_mode=1, seed=seed)
-    while not game.is_done():
-        for player in game.players:
-            valid = player.get_valid_action_ids()
-            while valid:
-                a = (
-                    ACTION_IDS["PASS"]
-                    if ACTION_IDS["PASS"] in valid
-                    else sorted(valid)[0]
-                )
-                player.act(a)
-                valid = player.get_valid_action_ids()
+    for player, valid in turns(game):
+        a = ACTION_IDS["PASS"] if ACTION_IDS["PASS"] in valid else sorted(valid)[0]
+        player.act(a)
     return game
 
 

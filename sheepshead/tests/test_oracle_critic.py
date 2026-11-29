@@ -13,7 +13,7 @@ import pickle
 import numpy as np
 import pytest
 
-from sheepshead.game import DECK_IDS, PARTNER_BY_CALLED_ACE, PARTNER_BY_JD, Game
+from sheepshead.game import DECK_IDS, PARTNER_BY_CALLED_ACE, PARTNER_BY_JD, Game, turns
 from sheepshead.scripted_agent import ScriptedAgent
 
 # Collects real games and runs PPO update mechanics (~10s).
@@ -25,14 +25,10 @@ def _play_and_probe(seed, mode, probe):
     at every decision point (before the action is applied)."""
     agent = ScriptedAgent()
     game = Game(partner_selection_mode=mode, seed=seed)
-    while not game.is_done():
-        for player in game.players:
-            valid = player.get_valid_action_ids()
-            while valid:
-                probe(game, player)
-                a, _, _ = agent.act(player.get_state_dict(), valid, player.position)
-                player.act(a)
-                valid = player.get_valid_action_ids()
+    for player, valid in turns(game):
+        probe(game, player)
+        a, _, _ = agent.act(player.get_state_dict(), valid, player.position)
+        player.act(a)
     return game
 
 

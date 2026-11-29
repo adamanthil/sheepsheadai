@@ -21,7 +21,7 @@ from server.services.hand_review import (
 from sheepshead.agent import ppo
 from sheepshead.agent.observation import last_trick_observation_for
 from sheepshead.agent.ppo import PPOAgent
-from sheepshead.agent.traced_game import find_actor, run_inference_step
+from sheepshead.agent.traced_game import run_inference_step
 from sheepshead.game import (
     ACTION_IDS,
     ACTION_LOOKUP,
@@ -29,6 +29,7 @@ from sheepshead.game import (
     UNDER_TOKEN,
     Game,
     Player,
+    turns,
 )
 
 # Given the actor and its legal actions ranked by the model, the action to
@@ -50,9 +51,7 @@ def play_hand(
     hands = {p.position: list(p.hand) for p in game.players}
     blind = list(game.blind)
     log: List[Tuple[int, str]] = []
-    while not game.is_done():
-        actor = find_actor(game)
-        assert actor is not None
+    for actor, _valid in turns(game):
         ranked = [
             p.action_id
             for p in run_inference_step(agent, actor, ppo.device).probabilities()

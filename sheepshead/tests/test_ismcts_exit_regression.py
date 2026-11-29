@@ -36,6 +36,7 @@ from sheepshead.game import (
     Game,
     get_card_points,
     get_card_suit,
+    turns,
 )
 from sheepshead.search.ismcts import (
     infer_head,
@@ -87,12 +88,8 @@ def test_point_conservation():
     for g in range(800):
         mode = PARTNER_BY_CALLED_ACE if g % 2 else PARTNER_BY_JD
         game = Game(partner_selection_mode=mode)
-        while not game.is_done():
-            for p in game.players:
-                v = p.get_valid_action_ids()
-                while v:
-                    p.act(rng.choice(tuple(v)))
-                    v = p.get_valid_action_ids()
+        for p, v in turns(game):
+            p.act(rng.choice(tuple(v)))
         bury_pts = sum(get_card_points(c) for c in game.bury)
         assert sum(game.points_taken) + bury_pts == 120, (
             f"game {g}: points not conserved (leaster={game.is_leaster})"
@@ -114,30 +111,26 @@ def _drive_to_head(game, rng, want_head, force_pass_for_leaster=False):
 
     fp = []
     pass_id = A.index("PASS") + 1
-    while not game.is_done():
-        for player in game.players:
-            valid = player.get_valid_action_ids()
-            while valid:
-                if (
-                    not game.is_leaster
-                    and infer_head(valid) == want_head
-                    and want_head != "leaster"
-                ):
-                    return player.position, list(fp)
-                if game.is_leaster and want_head == "leaster":
-                    # First leaster play decision for seat 1.
-                    if player.position == 1 and any(
-                        A[a - 1].startswith("PLAY ") for a in valid
-                    ):
-                        return player.position, list(fp)
-                if force_pass_for_leaster and pass_id in valid:
-                    a = pass_id
-                else:
-                    a = rng.choice(tuple(valid))
-                if not is_private_decision(valid):
-                    fp.append((player.position, a))
-                player.act(a)
-                valid = player.get_valid_action_ids()
+    for player, valid in turns(game):
+        if (
+            not game.is_leaster
+            and infer_head(valid) == want_head
+            and want_head != "leaster"
+        ):
+            return player.position, list(fp)
+        if game.is_leaster and want_head == "leaster":
+            # First leaster play decision for seat 1.
+            if player.position == 1 and any(
+                A[a - 1].startswith("PLAY ") for a in valid
+            ):
+                return player.position, list(fp)
+        if force_pass_for_leaster and pass_id in valid:
+            a = pass_id
+        else:
+            a = rng.choice(tuple(valid))
+        if not is_private_decision(valid):
+            fp.append((player.position, a))
+        player.act(a)
     return None
 
 
@@ -708,12 +701,8 @@ def test_make_game_summary_roles():
     rng = random.Random(SEED)
     for _ in range(20):
         game = Game(partner_selection_mode=PARTNER_BY_JD)
-        while not game.is_done():
-            for player in game.players:
-                valid = player.get_valid_action_ids()
-                while valid:
-                    player.act(rng.choice(tuple(valid)))
-                    valid = player.get_valid_action_ids()
+        for player, valid in turns(game):
+            player.act(rng.choice(tuple(valid)))
         s = make_game_summary(game)
         assert set(s["seat_roles"]) == {1, 2, 3, 4, 5}
         if s["is_leaster"]:

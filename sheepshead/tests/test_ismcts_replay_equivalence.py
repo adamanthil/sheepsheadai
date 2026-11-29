@@ -24,7 +24,7 @@ import numpy as np
 import pytest
 import torch
 
-from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, PARTNER_BY_JD, Game
+from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, PARTNER_BY_JD, Game, turns
 from sheepshead.search.ismcts import (
     ISMCTSConfig,
     ISMCTSTeacher,
@@ -54,31 +54,27 @@ def _drive_to_node(game, rng, want_head, min_public=0, trick_boundary=None):
     For "leaster" every seat passes."""
     pass_id = ACTIONS.index("PASS") + 1
     forced_public = []
-    while not game.is_done():
-        for player in game.players:
-            valid = player.get_valid_action_ids()
-            while valid:
-                if want_head == "leaster":
-                    if game.is_leaster and any(
-                        ACTIONS[a - 1].startswith("PLAY ") for a in valid
-                    ):
-                        return player.position, forced_public
-                elif not game.is_leaster and infer_head(valid) == want_head:
-                    at_boundary = game.cards_played == 0 and game.current_trick > 0
-                    if len(forced_public) >= min_public and (
-                        trick_boundary is None
-                        or (want_head != "play")
-                        or (at_boundary == trick_boundary)
-                    ):
-                        return player.position, forced_public
-                if want_head == "leaster" and pass_id in valid:
-                    action_id = pass_id
-                else:
-                    action_id = rng.choice(sorted(valid))
-                if not is_private_decision(valid):
-                    forced_public.append((player.position, action_id))
-                player.act(action_id)
-                valid = player.get_valid_action_ids()
+    for player, valid in turns(game):
+        if want_head == "leaster":
+            if game.is_leaster and any(
+                ACTIONS[a - 1].startswith("PLAY ") for a in valid
+            ):
+                return player.position, forced_public
+        elif not game.is_leaster and infer_head(valid) == want_head:
+            at_boundary = game.cards_played == 0 and game.current_trick > 0
+            if len(forced_public) >= min_public and (
+                trick_boundary is None
+                or (want_head != "play")
+                or (at_boundary == trick_boundary)
+            ):
+                return player.position, forced_public
+        if want_head == "leaster" and pass_id in valid:
+            action_id = pass_id
+        else:
+            action_id = rng.choice(sorted(valid))
+        if not is_private_decision(valid):
+            forced_public.append((player.position, action_id))
+        player.act(action_id)
     return None
 
 
