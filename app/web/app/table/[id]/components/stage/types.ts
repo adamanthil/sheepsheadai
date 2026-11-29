@@ -49,6 +49,9 @@ export interface StageProps {
   /** A trick has been played, so the last one can be shown. */
   hasLastTrick: boolean;
   onTogglePrev: () => void;
+  /** A finger went down on (true) or lifted from (false) the table, which
+   * holds a taken trick there until it lifts. */
+  onHoldTable: (held: boolean) => void;
   callOptions: CallOption[];
   selectedCall: string | null;
   onAction: (actionId: number) => void;

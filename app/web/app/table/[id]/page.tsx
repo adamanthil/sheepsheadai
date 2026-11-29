@@ -102,6 +102,7 @@ export default function TablePage() {
     animTrick,
     triggerCollect,
     setLastTrickOpen,
+    setCollectHeld,
   } = useTrickAnimation();
   const { callout, showCallout } = useCallout();
 
@@ -372,6 +373,7 @@ export default function TablePage() {
       lastTrickOpen={lastTrickOpen}
       hasLastTrick={hasLastTrick}
       onTogglePrev={() => setLastTrickOpen(!lastTrickOpen)}
+      onHoldTable={setCollectHeld}
       callOptions={callOptions}
       selectedCall={null}
       onAction={takeAction}

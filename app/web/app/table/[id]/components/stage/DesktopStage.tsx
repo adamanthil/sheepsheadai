@@ -4,12 +4,14 @@ import { RING_ANCHORS } from "../../lib/seatLayout";
 import CollectOverlay from "../CollectOverlay";
 import { CenterContent, ResultTile, seatCardContent } from "./CenterContent";
 import { LastTrickButton, RingChip, roleName, showLastTrick } from "./chrome";
+import { usePressHold } from "../../hooks/usePressHold";
 import type { StageProps } from "./types";
 import styles from "../Stage.module.css";
 
 // ---------- Desktop ----------
 export default function DesktopStage(props: StageProps) {
   const { seats, yourSeat } = props;
+  const hold = usePressHold(props.onHoldTable);
   const cardW = Math.round(104 * (props.uiScale ?? 1));
   const you = seats.find((s) => s.you);
   const youPlayed =
@@ -19,7 +21,8 @@ export default function DesktopStage(props: StageProps) {
 
   return (
     <div
-      className={styles.deskStage}
+      className={`${styles.deskStage} ${styles.holdable}`}
+      {...hold}
       ref={props.trickBoxRef as React.RefObject<HTMLDivElement>}
     >
       <div className={styles.deskInner}>

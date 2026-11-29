@@ -18,6 +18,10 @@ export interface UseTrickAnimationReturn {
     shownForMs?: number,
   ) => void;
   setLastTrickOpen: (open: boolean) => void;
+  /** A finger is on the table: a trick taken while it is down stays on the
+   * table past its look until it lifts, then is collected as usual. It only
+   * delays the collect; it never shows a trick that isn't already there. */
+  setCollectHeld: (held: boolean) => void;
 }
 
 // A finished trick stays on the table this long before it is collected,
@@ -36,6 +40,10 @@ export function useTrickAnimation(): UseTrickAnimationReturn {
   const [animTrick, setAnimTrick] = useState<AnimTrick | null>(null);
   const animTimerRef = useRef<NodeJS.Timeout | null>(null);
   const pauseTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const heldRef = useRef(false);
+  // The trick whose look ran out while the table was held, collected on
+  // release.
+  const pendingRef = useRef<AnimTrick | null>(null);
 
   // Cleanup timers on unmount
   useEffect(() => {
@@ -45,31 +53,48 @@ export function useTrickAnimation(): UseTrickAnimationReturn {
     };
   }, []);
 
+  const collect = useCallback((trick: AnimTrick) => {
+    setAnimTrick(trick);
+
+    // After animation completes, hide everything
+    animTimerRef.current = setTimeout(() => {
+      setAnimTrick(null);
+      setHolding(false);
+    }, COLLECT_MS);
+  }, []);
+
   const triggerCollect = useCallback(
     (cards: string[], winner: number, shownForMs = 0) => {
       // Clear existing timers
       if (animTimerRef.current) clearTimeout(animTimerRef.current);
       if (pauseTimerRef.current) clearTimeout(pauseTimerRef.current);
+      pendingRef.current = null;
 
       // First hold the trick just taken on the table
       setLastTrickOpen(false);
       setHolding(true);
 
-      // After pause, start collection animation
+      // After pause, start collection animation, unless the table is held
       pauseTimerRef.current = setTimeout(
         () => {
-          setAnimTrick({ cards, winner });
-
-          // After animation completes, hide everything
-          animTimerRef.current = setTimeout(() => {
-            setAnimTrick(null);
-            setHolding(false);
-          }, COLLECT_MS);
+          if (heldRef.current) pendingRef.current = { cards, winner };
+          else collect({ cards, winner });
         },
         Math.max(WINNER_BEAT_MS, TRICK_LOOK_MS - shownForMs),
       );
     },
-    [],
+    [collect],
+  );
+
+  const setCollectHeld = useCallback(
+    (held: boolean) => {
+      heldRef.current = held;
+      const pending = pendingRef.current;
+      if (held || !pending) return;
+      pendingRef.current = null;
+      collect(pending);
+    },
+    [collect],
   );
 
   return {
@@ -78,5 +103,6 @@ export function useTrickAnimation(): UseTrickAnimationReturn {
     animTrick,
     triggerCollect,
     setLastTrickOpen,
+    setCollectHeld,
   };
 }

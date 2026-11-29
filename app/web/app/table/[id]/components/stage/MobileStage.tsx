@@ -4,6 +4,7 @@ import { MOBILE_RING_ANCHORS } from "../../lib/seatLayout";
 import CollectOverlay from "../CollectOverlay";
 import { CenterContent, ResultTile, seatCardContent } from "./CenterContent";
 import { RingChip, roleName } from "./chrome";
+import { usePressHold } from "../../hooks/usePressHold";
 import type { StageProps } from "./types";
 import styles from "../Stage.module.css";
 
@@ -14,6 +15,7 @@ import styles from "../Stage.module.css";
 // mobStagePlay class lets the played cards grow past the decision-phase size.
 export default function MobileStage(props: StageProps) {
   const { seats } = props;
+  const hold = usePressHold(props.onHoldTable);
   const playing = props.phase === "play" || props.phase === "done";
   const you = seats.find((s) => s.you);
   const youPlayed =
@@ -22,7 +24,8 @@ export default function MobileStage(props: StageProps) {
       : "";
   return (
     <div
-      className={`${styles.mobStage} ${playing ? styles.mobStagePlay : ""}`}
+      className={`${styles.mobStage} ${styles.holdable} ${playing ? styles.mobStagePlay : ""}`}
+      {...hold}
       ref={props.trickBoxRef as React.RefObject<HTMLDivElement>}
     >
       <svg
