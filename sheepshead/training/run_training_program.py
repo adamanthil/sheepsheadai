@@ -749,6 +749,11 @@ class Program(ProgramRun):
         if pi.bidding_episodes > 0 and not os.path.exists(bidding_final):
             cmd = stages.bidding_trainer(self.cfg, self.paths, k, candidate)
             self._run(f"iter {k} bidding phase", cmd, f"pi_iter{k}.log")
+            if not os.path.exists(bidding_final):
+                raise NeedsReview(
+                    f"iter {k}: the bidding phase exited cleanly without "
+                    f"writing {bidding_final}"
+                )
         theta_next = candidate
         if os.path.exists(bidding_final):
             bcert_dir = os.path.join(it_dir, "bidding_cert")

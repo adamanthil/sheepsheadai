@@ -90,8 +90,10 @@ Markers in `program.log`: `▶` stage start (command beneath), `✔` completion,
 
 ### Resuming and exit codes
 
-- Re-run the same command to resume. A stage whose output exists is skipped,
-  and trainers continue from their last checkpoint.
+- Re-run the same command to resume. A stage whose output exists is skipped.
+  The bootstrap and league trainers continue from their last checkpoint and
+  a corpus from its last flushed shard. An interrupted distillation, bidding
+  phase (about 7–10 h) or exploit audit starts that stage again.
 - A relaunch builds its configuration afresh, so a default edited in the
   code since the last launch changes the run. Each field that differs from
   the saved `config.json` is logged as a `★ config changed since the last
