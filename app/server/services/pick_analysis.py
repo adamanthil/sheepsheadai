@@ -32,12 +32,11 @@ from sheepshead.agent.traced_game import (
     SEAT_NAMES,
     Decision,
     default_device,
-    find_actor,
     run_inference_step,
     select_action_id,
     set_seed,
 )
-from sheepshead.game import DECK, Game
+from sheepshead.game import DECK, Game, turns
 from sheepshead.views import build_player_state
 
 # Pre-play is at most 5 picks/passes + call + under + 2 buries; anything
@@ -120,14 +119,8 @@ def analyze_pick(req: AnalyzePickRequest) -> AnalyzePickResponse:
 
     sampler, sampling_label = deployment_sampler(settings, req.seed)
     decisions: List[AnalyzeActionDetail] = []
-    while (
-        not game.play_started
-        and not game.is_leaster
-        and not game.is_done()
-        and len(decisions) < _MAX_DECISIONS
-    ):
-        actor_player = find_actor(game)
-        if actor_player is None:
+    for actor_player, _valid in turns(game):
+        if game.play_started or game.is_leaster or len(decisions) >= _MAX_DECISIONS:
             break
         actor_seat = actor_player.position
 

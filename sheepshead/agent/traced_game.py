@@ -25,7 +25,7 @@ from sheepshead.agent.observation import (
 )
 from sheepshead.agent.ppo import PPOAgent
 from sheepshead.agent.sampling import DeploySampling
-from sheepshead.game import ACTION_LOOKUP, Game, Player
+from sheepshead.game import ACTION_LOOKUP, Game, Player, turns
 from sheepshead.rewards import (
     compute_any_unseen_trump_higher_than_hand,
     compute_known_points_rel,
@@ -358,12 +358,9 @@ def play_traced_game(
     has_oracle = getattr(agent, "oracle_critic", None) is not None
     current_trick_transitions: List[Dict[str, Any]] = []
     tricks_observed = 0
-    step_index = 0
 
-    while not game.is_done() and step_index < max_steps:
-        actor_player = find_actor(game)
-        if actor_player is None:
-            # No valid actions found, game should be done
+    for step_index, (actor_player, _valid) in enumerate(turns(game)):
+        if step_index >= max_steps:
             break
         actor_seat = actor_player.position
 
@@ -442,7 +439,5 @@ def play_traced_game(
                         last_trick_oracle_observation_for(seat, agent)
                     )
             tricks_observed += 1
-
-        step_index += 1
 
     return traced

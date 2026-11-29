@@ -16,6 +16,7 @@ from sheepshead.game import (
     Game,
     Player,
     colorize_card,
+    turns,
 )
 
 DEFAULT_MODEL = deploy_path(load_manifest())
@@ -70,46 +71,37 @@ def play(agent):
     print(f"{'-' * 60}")
 
     card_count = 0
-    while not game.is_done():
-        for i, player in enumerate(game.players):
-            valid_actions = player.get_valid_action_ids()
+    for player, valid_actions in turns(game):
+        state = observation_for(player, agent)
+        action, _, _ = agent.act(
+            state, valid_actions, player.position, deterministic=True
+        )
+        action_str = ACTIONS[action - 1]
 
-            # print(list(map(lambda i: ACTIONS[i - 1], valid_actions)))
-            while valid_actions:
-                state = observation_for(player, agent)
-                action, _, _ = agent.act(
-                    state, valid_actions, player.position, deterministic=True
+        if action_str in PLAY_ACTIONS:
+            card_count += 1
+
+        # Colorize cards in action descriptions
+        if "BURY" in action_str or "PLAY" in action_str:
+            card = action_str.split()[-1]  # Get the card from "BURY QC" or "PLAY QC"
+            colored_card = colorize_card(card)
+            action_str = action_str.replace(card, colored_card)
+
+        print(f" -- {players[player.position - 1]}: {action_str}")
+
+        # Print a new line between tricks
+        if card_count == 5 or action_str in ("ALONE", "JD PARTNER"):
+            print(f"{'-' * 60}")
+            card_count = 0
+
+        player.act(action)
+        # At end of trick, propagate observation frames so the LSTM sees the completed trick
+        if player.game.was_trick_just_completed:
+            for seat in player.game.players:
+                agent.observe(
+                    last_trick_observation_for(seat, agent),
+                    player_id=seat.position,
                 )
-                action_str = ACTIONS[action - 1]
-
-                if action_str in PLAY_ACTIONS:
-                    card_count += 1
-
-                # Colorize cards in action descriptions
-                if "BURY" in action_str or "PLAY" in action_str:
-                    card = action_str.split()[
-                        -1
-                    ]  # Get the card from "BURY QC" or "PLAY QC"
-                    colored_card = colorize_card(card)
-                    action_str = action_str.replace(card, colored_card)
-
-                print(f" -- {players[i]}: {action_str}")
-
-                # Print a new line between tricks
-                if card_count == 5 or action_str in ("ALONE", "JD PARTNER"):
-                    print(f"{'-' * 60}")
-                    card_count = 0
-
-                player.act(action)
-                valid_actions = player.get_valid_action_ids()
-                # At end of trick, propagate observation frames so the LSTM sees the completed trick
-                if player.game.was_trick_just_completed:
-                    for seat in player.game.players:
-                        agent.observe(
-                            last_trick_observation_for(seat, agent),
-                            player_id=seat.position,
-                        )
-                # print(list(map(lambda i: ACTIONS[i - 1], valid_actions)))
 
     print(f"{'-' * 60}")
     print(game)

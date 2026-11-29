@@ -39,7 +39,7 @@ import torch
 
 from sheepshead.agent.observation import observation_for
 from sheepshead.agent.ppo import load_agent
-from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, Game
+from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, Game, turns
 from sheepshead.search.ismcts import ISMCTSConfig, ISMCTSTeacher, is_private_action
 from sheepshead.training.distill_corpus import lead_features
 
@@ -79,23 +79,19 @@ def play_to_node(agent, seed):
     game = Game(partner_selection_mode=PARTNER_BY_CALLED_ACE, seed=seed)
     agent.reset_recurrent_state()
     forced = []
-    while not game.is_done():
-        for player in game.players:
-            valid = player.get_valid_action_ids()
-            while valid:
-                state = observation_for(player, agent)
-                action, _, _ = agent.act(state, valid, player.position)
-                if game.is_leaster:
-                    return None
-                if ACTIONS[action - 1].startswith("PLAY "):
-                    if game.alone_called:
-                        return None
-                    _, eligible = lead_features(game, player)
-                    return (game, player, forced) if eligible else None
-                if not is_private_action(action):
-                    forced.append((player.position, action))
-                player.act(action)
-                valid = player.get_valid_action_ids()
+    for player, valid in turns(game):
+        state = observation_for(player, agent)
+        action, _, _ = agent.act(state, valid, player.position)
+        if game.is_leaster:
+            return None
+        if ACTIONS[action - 1].startswith("PLAY "):
+            if game.alone_called:
+                return None
+            _, eligible = lead_features(game, player)
+            return (game, player, forced) if eligible else None
+        if not is_private_action(action):
+            forced.append((player.position, action))
+        player.act(action)
     return None
 
 

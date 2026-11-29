@@ -346,48 +346,39 @@ class Game:
 
         card_count = 0
         bury_count = 0
-        while not self.is_done():
-            for player in self.players:
-                actions = player.get_valid_action_ids()
-                while actions:
-                    action = self.rng.sample(list(actions), 1)[0]
+        for player, actions in turns(self):
+            action = self.rng.sample(list(actions), 1)[0]
 
-                    action_str = ACTION_LOOKUP[action]
-                    pretty_action_str = action_str
+            action_str = ACTION_LOOKUP[action]
+            pretty_action_str = action_str
 
-                    if action_str in PLAY_ACTIONS:
-                        card_count += 1
+            if action_str in PLAY_ACTIONS:
+                card_count += 1
 
-                    # Colorize cards in action descriptions
-                    if verbose and (
-                        "BURY" in action_str
-                        or "PLAY" in action_str
-                        or "UNDER" in action_str
-                    ):
-                        card = action_str.split()[
-                            -1
-                        ]  # Get the card from "BURY QC" or "PLAY QC"
-                        colored_card = colorize_card(card)
-                        pretty_action_str = action_str.replace(card, colored_card)
+            # Colorize cards in action descriptions
+            if verbose and (
+                "BURY" in action_str or "PLAY" in action_str or "UNDER" in action_str
+            ):
+                card = action_str.split()[
+                    -1
+                ]  # Get the card from "BURY QC" or "PLAY QC"
+                colored_card = colorize_card(card)
+                pretty_action_str = action_str.replace(card, colored_card)
 
-                    if "BURY" in action_str:
-                        bury_count += 1
+            if "BURY" in action_str:
+                bury_count += 1
 
-                    if verbose:
-                        print(f" -- Player {player.position}: {pretty_action_str}")
+            if verbose:
+                print(f" -- Player {player.position}: {pretty_action_str}")
 
-                    # Print a new line between tricks
-                    if verbose and (
-                        card_count == 5
-                        or action_str in BURY_ACTIONS
-                        and bury_count == 2
-                    ):
-                        print(f"{'-' * 40}")
-                        card_count = 0
+            # Print a new line between tricks
+            if verbose and (
+                card_count == 5 or action_str in BURY_ACTIONS and bury_count == 2
+            ):
+                print(f"{'-' * 40}")
+                card_count = 0
 
-                    player.act(action)
-
-                    actions = player.get_valid_action_ids()
+            player.act(action)
 
         if self.is_leaster:
             if verbose:

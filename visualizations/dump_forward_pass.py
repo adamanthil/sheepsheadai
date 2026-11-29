@@ -87,6 +87,7 @@ from sheepshead.game import (
     PARTNER_BY_CALLED_ACE,
     TRUMP,
     Game,
+    turns,
 )
 
 HERE = Path(__file__).resolve().parent
@@ -285,80 +286,74 @@ def play_hand(agent, seed, force_pick=False, oracle=None):
             for p in game.players
         }
 
-    while not game.is_done():
-        for player in game.players:
-            valid_actions = player.get_valid_action_ids()
-            while valid_actions:
-                state = observation_for(player, agent)
-                # Privileged state must be captured pre-action (hands shrink).
-                ostate = player.get_oracle_state_dict() if oracle is not None else None
-                names = [ACTION_LOOKUP[a] for a in sorted(valid_actions)]
-                kind = classify_decision(names, state)
-                snap = None
-                if kind is not None and len(valid_actions) >= 2:
-                    snap = {
-                        "kind": kind,
-                        "seat": player.position,
-                        "trick": int(game.current_trick),
-                        "state": copy.deepcopy(state),
-                        "valid_actions": set(valid_actions),
-                        "memory_in": agent.get_recurrent_memory(
-                            player.position
-                        ).clone(),
-                        # What this seat knows but the observation omits.
-                        "picker_memory": copy.deepcopy(player.get_picker_memory()),
-                    }
-                    if oracle is not None:
-                        snap["oracle_state"] = copy.deepcopy(ostate)
-                        # Clone BEFORE the decision advance below.
-                        snap["oracle_memory_in"] = oracle_mem[player.position].clone()
-                    order_cards_for_display(snap)
+    for player, valid_actions in turns(game):
+        state = observation_for(player, agent)
+        # Privileged state must be captured pre-action (hands shrink).
+        ostate = player.get_oracle_state_dict() if oracle is not None else None
+        names = [ACTION_LOOKUP[a] for a in sorted(valid_actions)]
+        kind = classify_decision(names, state)
+        snap = None
+        if kind is not None and len(valid_actions) >= 2:
+            snap = {
+                "kind": kind,
+                "seat": player.position,
+                "trick": int(game.current_trick),
+                "state": copy.deepcopy(state),
+                "valid_actions": set(valid_actions),
+                "memory_in": agent.get_recurrent_memory(player.position).clone(),
+                # What this seat knows but the observation omits.
+                "picker_memory": copy.deepcopy(player.get_picker_memory()),
+            }
+            if oracle is not None:
+                snap["oracle_state"] = copy.deepcopy(ostate)
+                # Clone BEFORE the decision advance below.
+                snap["oracle_memory_in"] = oracle_mem[player.position].clone()
+            order_cards_for_display(snap)
 
-                forced = (
-                    force_pick
-                    and "PICK" in names
-                    and player.position == 5  # last seat: no earlier picker
+        forced = (
+            force_pick
+            and "PICK" in names
+            and player.position == 5  # last seat: no earlier picker
+        )
+        if forced:
+            action = ACTION_IDS["PICK"]
+            if snap is not None:
+                snap["forced"] = True
+        else:
+            action, _, _ = agent.act(
+                state, valid_actions, player.position, deterministic=True
+            )
+        player.act(action)
+        # Oracle decision event: advance this seat's oracle memory
+        # (forced picks included — the event stream is defined by
+        # decisions, not by who chose the action).
+        if oracle is not None:
+            with torch.no_grad():
+                out = oracle.encoder.encode_batch(
+                    [ostate],
+                    memory_in=oracle_mem[player.position],
+                    device=ORACLE_DEVICE,
                 )
-                if forced:
-                    action = ACTION_IDS["PICK"]
-                    if snap is not None:
-                        snap["forced"] = True
-                else:
-                    action, _, _ = agent.act(
-                        state, valid_actions, player.position, deterministic=True
-                    )
-                player.act(action)
-                # Oracle decision event: advance this seat's oracle memory
-                # (forced picks included — the event stream is defined by
-                # decisions, not by who chose the action).
+            oracle_mem[player.position] = out["memory_out"].detach()
+        if snap is not None and kind is not None:
+            snap["chosen_action"] = ACTION_LOOKUP[action]
+            snapshots[kind].append(snap)
+
+        # Propagate end-of-trick observation to every seat's memory.
+        if game.was_trick_just_completed:
+            for seat in game.players:
+                agent.observe(
+                    last_trick_observation_for(seat, agent),
+                    player_id=seat.position,
+                )
                 if oracle is not None:
                     with torch.no_grad():
-                        out = oracle.encoder.encode_batch(
-                            [ostate],
-                            memory_in=oracle_mem[player.position],
+                        oo = oracle.encoder.encode_batch(
+                            [seat.get_last_trick_oracle_state_dict()],
+                            memory_in=oracle_mem[seat.position],
                             device=ORACLE_DEVICE,
                         )
-                    oracle_mem[player.position] = out["memory_out"].detach()
-                if snap is not None and kind is not None:
-                    snap["chosen_action"] = ACTION_LOOKUP[action]
-                    snapshots[kind].append(snap)
-                valid_actions = player.get_valid_action_ids()
-
-                # Propagate end-of-trick observation to every seat's memory.
-                if game.was_trick_just_completed:
-                    for seat in game.players:
-                        agent.observe(
-                            last_trick_observation_for(seat, agent),
-                            player_id=seat.position,
-                        )
-                        if oracle is not None:
-                            with torch.no_grad():
-                                oo = oracle.encoder.encode_batch(
-                                    [seat.get_last_trick_oracle_state_dict()],
-                                    memory_in=oracle_mem[seat.position],
-                                    device=ORACLE_DEVICE,
-                                )
-                            oracle_mem[seat.position] = oo["memory_out"].detach()
+                    oracle_mem[seat.position] = oo["memory_out"].detach()
     return game, snapshots
 
 
