@@ -27,7 +27,7 @@
   box-shadow: var(--shadow-1);
   box-sizing: border-box;
   display: grid;
-  grid-template-rows: auto 1fr auto;
+  grid-template-rows: auto minmax(0, 1fr) auto;
   font-family: var(--font-display);
   color: var(--card-black);
   user-select: none;
@@ -41,7 +41,7 @@
 .corner {
   /* Scales with the card, with a px floor so the rank stays legible on the
      very small table/hand cards. */
-  font-size: max(12px, calc(var(--pcw) * 0.18));
+  font-size: max(12px, calc(var(--pcw) * 0.195));
   line-height: 1;
   padding: calc(var(--pcw) * 0.06);
   display: flex;
@@ -64,7 +64,7 @@
   line-height: 0.9;
 }
 .suitSm {
-  font-size: max(10px, calc(var(--pcw) * 0.14));
+  font-size: max(11px, calc(var(--pcw) * 0.183));
   line-height: 1;
 }
 .center {
@@ -157,11 +157,11 @@
    instead — corners stay as large as fits. */
 @container (width < 60px) {
   .corner {
-    font-size: calc(var(--pcw) * 0.22);
+    font-size: calc(var(--pcw) * 0.235);
     padding: calc(var(--pcw) * 0.05);
   }
   .suitSm {
-    font-size: calc(var(--pcw) * 0.15);
+    font-size: calc(var(--pcw) * 0.22);
   }
   .center {
     font-size: calc(var(--pcw) * 0.42);
