@@ -65,6 +65,7 @@ from sheepshead.eval.league_progress_eval import (
 )
 from sheepshead.rl.entropy_controller import EntropyTargetController
 from sheepshead.training import program_stages as stages
+from sheepshead.training.policy_iteration import CERT_BARS
 from sheepshead.training.program_config import ProgramConfig
 from sheepshead.training.program_reads import (
     CONVENTION_KEYS,
@@ -629,6 +630,7 @@ class Program(ProgramRun):
                     f"HANDOFF after gen {g}: theta_0 = gen {settled} ({ckpt})",
                     decision=True,
                 )
+                self._warn_of_cert_bars(settled)
                 self._save_state()
                 self._tripwire(
                     "handoff",
@@ -638,6 +640,33 @@ class Program(ProgramRun):
                 )
                 return ckpt
             g += 1
+
+    def _warn_of_cert_bars(self, settled: int) -> None:
+        """Say so now when theta_0 itself reads outside a convention bar
+        every cert holds its candidate to: the first cert comes after a
+        two-day corpus, and a student rarely reads better than its
+        teacher's starting point by much."""
+        conv = self._gen_record(settled).get("conventions") or {}
+        partner = conv.get("partner_trump_lead_rate")
+        t0 = conv.get("t0_trump_lead_rate")
+        outside = []
+        if partner is not None and partner < CERT_BARS["partner_trump_lead_min"]:
+            outside.append(
+                f"partner trump lead {partner:.1f}% under the cert's "
+                f"{CERT_BARS['partner_trump_lead_min']}%"
+            )
+        if t0 is not None and t0 > CERT_BARS["t0_trump_lead_max"]:
+            outside.append(
+                f"trick-0 defender trump lead {t0:.1f}% over the cert's "
+                f"{CERT_BARS['t0_trump_lead_max']}%"
+            )
+        if outside:
+            self._event(
+                f"WARNING: theta_0 (gen {settled}) reads outside the cert bars: "
+                + "; ".join(outside)
+                + ". Iteration 1's candidate must clear them",
+                decision=True,
+            )
 
     # ------------------------------------------------------------------ #
     # Phase 3: policy iteration
