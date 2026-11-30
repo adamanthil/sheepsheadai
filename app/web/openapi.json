@@ -1934,6 +1934,240 @@
         "title": "ForgotPasswordRequest",
         "type": "object"
       },
+      "GameStatsDay": {
+        "properties": {
+          "account_seats": {
+            "title": "Account Seats",
+            "type": "integer"
+          },
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "guest_seats": {
+            "title": "Guest Seats",
+            "type": "integer"
+          },
+          "hands": {
+            "title": "Hands",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "day",
+          "hands",
+          "account_seats",
+          "guest_seats"
+        ],
+        "title": "GameStatsDay",
+        "type": "object"
+      },
+      "GameStatsResponse": {
+        "properties": {
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/GameStatsDay"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          },
+          "windows": {
+            "items": {
+              "$ref": "#/components/schemas/GameStatsWindow"
+            },
+            "title": "Windows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "timezone",
+          "windows",
+          "days"
+        ],
+        "title": "GameStatsResponse",
+        "type": "object"
+      },
+      "GameStatsScore": {
+        "properties": {
+          "hands": {
+            "title": "Hands",
+            "type": "integer"
+          },
+          "sph": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sph"
+          },
+          "sph_margin": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sph Margin"
+          }
+        },
+        "required": [
+          "hands",
+          "sph",
+          "sph_margin"
+        ],
+        "title": "GameStatsScore",
+        "type": "object"
+      },
+      "GameStatsWindow": {
+        "properties": {
+          "account_players": {
+            "title": "Account Players",
+            "type": "integer"
+          },
+          "account_seats": {
+            "title": "Account Seats",
+            "type": "integer"
+          },
+          "called_ace_hands": {
+            "title": "Called Ace Hands",
+            "type": "integer"
+          },
+          "doubled_hands": {
+            "title": "Doubled Hands",
+            "type": "integer"
+          },
+          "doublers_hands": {
+            "title": "Doublers Hands",
+            "type": "integer"
+          },
+          "guest_seats": {
+            "title": "Guest Seats",
+            "type": "integer"
+          },
+          "hands": {
+            "title": "Hands",
+            "type": "integer"
+          },
+          "hands_per_session": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hands Per Session"
+          },
+          "jd_hands": {
+            "title": "Jd Hands",
+            "type": "integer"
+          },
+          "key": {
+            "enum": [
+              "24h",
+              "7d",
+              "30d"
+            ],
+            "title": "Key",
+            "type": "string"
+          },
+          "leasters_hands": {
+            "title": "Leasters Hands",
+            "type": "integer"
+          },
+          "leasters_played": {
+            "title": "Leasters Played",
+            "type": "integer"
+          },
+          "max_people_hands": {
+            "title": "Max People Hands",
+            "type": "integer"
+          },
+          "max_people_per_hand": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max People Per Hand"
+          },
+          "median_hands_per_session": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Hands Per Session"
+          },
+          "people_per_hand": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "People Per Hand"
+          },
+          "players": {
+            "title": "Players",
+            "type": "integer"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "vs_ai": {
+            "$ref": "#/components/schemas/GameStatsScore"
+          },
+          "with_people": {
+            "$ref": "#/components/schemas/GameStatsScore"
+          }
+        },
+        "required": [
+          "key",
+          "hands",
+          "account_seats",
+          "guest_seats",
+          "players",
+          "account_players",
+          "people_per_hand",
+          "max_people_per_hand",
+          "max_people_hands",
+          "called_ace_hands",
+          "jd_hands",
+          "doublers_hands",
+          "leasters_hands",
+          "leasters_played",
+          "doubled_hands",
+          "vs_ai",
+          "with_people",
+          "sessions",
+          "hands_per_session",
+          "median_hands_per_session"
+        ],
+        "title": "GameStatsWindow",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -4297,6 +4531,25 @@
           }
         },
         "summary": "Get Actions"
+      }
+    },
+    "/api/admin/game-stats": {
+      "get": {
+        "description": "Site-wide play over the last 24 hours, 7 days and 30 days, for\nadministrators.",
+        "operationId": "game_stats_api_admin_game_stats_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GameStatsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Game Stats"
       }
     },
     "/api/admin/review-queue": {

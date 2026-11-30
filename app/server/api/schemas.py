@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Dict, List, Literal, Optional, Tuple
 from uuid import UUID
 
@@ -536,6 +536,59 @@ class ReviewQueueResponse(BaseModel):
     # Reviews made by an AI model other than the one now deployed.
     other_model_reviews: int
     failures: List[ReviewQueueFailure]
+
+
+class GameStatsScore(BaseModel):
+    # People's seats in the hands counted, and their score per hand with
+    # a 95% margin (None under 20 hands).
+    hands: int
+    sph: Optional[float]
+    sph_margin: Optional[float]
+
+
+class GameStatsWindow(BaseModel):
+    key: Literal["24h", "7d", "30d"]
+    # Finished, scored hands with a person at the table.
+    hands: int
+    # People's seats in those hands, by whether the player has an account.
+    account_seats: int
+    guest_seats: int
+    players: int
+    account_players: int
+    # People seated per hand, on average and at most (None with no hands),
+    # and how many hands seated that most.
+    people_per_hand: Optional[float]
+    max_people_per_hand: Optional[int]
+    max_people_hands: int
+    # Hands by the table's partner rule and its all-pass rule.
+    called_ace_hands: int
+    jd_hands: int
+    doublers_hands: int
+    leasters_hands: int
+    # Leasters played out, and hands played at a doubled stake.
+    leasters_played: int
+    doubled_hands: int
+    vs_ai: GameStatsScore
+    with_people: GameStatsScore
+    # One player's hands at one table.
+    sessions: int
+    hands_per_session: Optional[float]
+    median_hands_per_session: Optional[float]
+
+
+class GameStatsDay(BaseModel):
+    day: date
+    hands: int
+    account_seats: int
+    guest_seats: int
+
+
+class GameStatsResponse(BaseModel):
+    # The zone days are counted in.
+    timezone: str
+    windows: List[GameStatsWindow]
+    # The last 30 days, oldest first, today last (so far).
+    days: List[GameStatsDay]
 
 
 class HandHistoryRow(BaseModel):

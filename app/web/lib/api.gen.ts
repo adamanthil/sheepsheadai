@@ -299,6 +299,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/game-stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Game Stats
+         * @description Site-wide play over the last 24 hours, 7 days and 30 days, for
+         *     administrators.
+         */
+        get: operations["game_stats_api_admin_game_stats_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/review-queue": {
         parameters: {
             query?: never;
@@ -1310,6 +1331,82 @@ export interface components {
              * Format: email
              */
             email: string;
+        };
+        /** GameStatsDay */
+        GameStatsDay: {
+            /** Account Seats */
+            account_seats: number;
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Guest Seats */
+            guest_seats: number;
+            /** Hands */
+            hands: number;
+        };
+        /** GameStatsResponse */
+        GameStatsResponse: {
+            /** Days */
+            days: components["schemas"]["GameStatsDay"][];
+            /** Timezone */
+            timezone: string;
+            /** Windows */
+            windows: components["schemas"]["GameStatsWindow"][];
+        };
+        /** GameStatsScore */
+        GameStatsScore: {
+            /** Hands */
+            hands: number;
+            /** Sph */
+            sph: number | null;
+            /** Sph Margin */
+            sph_margin: number | null;
+        };
+        /** GameStatsWindow */
+        GameStatsWindow: {
+            /** Account Players */
+            account_players: number;
+            /** Account Seats */
+            account_seats: number;
+            /** Called Ace Hands */
+            called_ace_hands: number;
+            /** Doubled Hands */
+            doubled_hands: number;
+            /** Doublers Hands */
+            doublers_hands: number;
+            /** Guest Seats */
+            guest_seats: number;
+            /** Hands */
+            hands: number;
+            /** Hands Per Session */
+            hands_per_session: number | null;
+            /** Jd Hands */
+            jd_hands: number;
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "24h" | "7d" | "30d";
+            /** Leasters Hands */
+            leasters_hands: number;
+            /** Leasters Played */
+            leasters_played: number;
+            /** Max People Hands */
+            max_people_hands: number;
+            /** Max People Per Hand */
+            max_people_per_hand: number | null;
+            /** Median Hands Per Session */
+            median_hands_per_session: number | null;
+            /** People Per Hand */
+            people_per_hand: number | null;
+            /** Players */
+            players: number;
+            /** Sessions */
+            sessions: number;
+            vs_ai: components["schemas"]["GameStatsScore"];
+            with_people: components["schemas"]["GameStatsScore"];
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -2408,6 +2505,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ActionsLookupResponse"];
+                };
+            };
+        };
+    };
+    game_stats_api_admin_game_stats_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GameStatsResponse"];
                 };
             };
         };

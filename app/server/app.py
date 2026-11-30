@@ -16,6 +16,7 @@ from starlette.types import ExceptionHandler
 
 from server.api import account as account_router
 from server.api import actions as actions_router
+from server.api import admin as admin_router
 from server.api import analyze as analyze_router
 from server.api import games as games_router
 from server.api import health as health_router
@@ -271,6 +272,7 @@ def create_app() -> FastAPI:
     app.include_router(account_router.router)
     app.include_router(stats_router.router)
     app.include_router(review_router.router)
+    app.include_router(admin_router.router)
     app.include_router(websocket_router.router)
 
     return app
