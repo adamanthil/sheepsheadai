@@ -94,8 +94,9 @@ async def test_game_stats_count_new_hands_in_every_window(db_app):
         assert (delta["called_ace_hands"], delta["jd_hands"]) == (1, 1)
         # Neither table plays doublers.
         assert (delta["leasters_hands"], delta["doublers_hands"]) == (2, 0)
+        # The five-person hand has no AI seat, so it is in neither split.
         assert a["vs_ai"]["hands"] - b["vs_ai"]["hands"] == 1
-        assert a["with_people"]["hands"] - b["with_people"]["hands"] == 5
+        assert a["with_people"]["hands"] - b["with_people"]["hands"] == 0
         # One session per person per table.
         assert delta["sessions"] == 6
         # Five is the most a hand can seat, so the five-person hand sets
@@ -113,6 +114,36 @@ async def test_game_stats_count_new_hands_in_every_window(db_app):
     # lands inside it.
     assert seats(after, "account_seats") - seats(before, "account_seats") == 1
     assert seats(after, "guest_seats") - seats(before, "guest_seats") == 5
+
+
+def _score_sum(split: dict) -> float:
+    return (split["sph"] or 0.0) * split["hands"]
+
+
+@needs_db
+async def test_game_stats_with_people_counts_hands_with_the_ai(db_app):
+    app, pool = db_app
+    admin = await _account(pool, uuid.uuid4(), admin=True)
+
+    async with _client(app) as client:
+        before = await _stats(client, admin)
+        # Two people and three AI seats: both people's seats count...
+        _, pair = await _play_hand(pool, 5, PARTNER_BY_CALLED_ACE, ai_seats=(3, 4, 5))
+        # ...and a hand of only people adds nothing.
+        await _play_hand(pool, 6, PARTNER_BY_CALLED_ACE)
+        after = await _stats(client, admin)
+
+    scores = await pool.fetch(
+        "SELECT score FROM game_player WHERE player_id = ANY($1::uuid[])",
+        list(pair.values()),
+    )
+    pair_total = sum(r["score"] for r in scores)
+    for key in ("24h", "7d", "30d"):
+        b, a = _window(before, key), _window(after, key)
+        assert a["vs_ai"]["hands"] == b["vs_ai"]["hands"]
+        assert a["with_people"]["hands"] - b["with_people"]["hands"] == 2
+        added = _score_sum(a["with_people"]) - _score_sum(b["with_people"])
+        assert added == pytest.approx(pair_total)
 
 
 @needs_db

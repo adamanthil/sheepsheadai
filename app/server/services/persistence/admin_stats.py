@@ -44,8 +44,11 @@ _WINDOWS_VALUES = ", ".join(
 # seats are left-joined to the windows, so an empty window counts zeros
 # (count(col) skips the NULL row) and averages NULL.
 #
-# The vs-AI test is the leaderboard's (PERSON_SEAT_SQL), but over only
-# the longest window's games: its own form reads every hand ever played.
+# Each hand is classed by its people's seats (PERSON_SEAT_SQL, the
+# leaderboard's test) over only the longest window's games: "vs the AI"
+# seats one person, "with people" two or more beside at least one AI
+# seat. A hand of only people is neither, as no score in it is won from
+# the AI.
 _WINDOW_STATS = f"""
     WITH win(ord, key, span) AS (
         VALUES {_WINDOWS_VALUES}
@@ -69,18 +72,21 @@ _WINDOW_STATS = f"""
           AND gp.player_id IS NOT NULL
           AND gp.score IS NOT NULL
     ),
-    vs_ai AS (
-        SELECT o.game_id FROM game_player o
+    company AS (
+        SELECT o.game_id,
+               count(*) FILTER (WHERE {PERSON_SEAT_SQL}) AS people,
+               count(*) AS seats
+        FROM game_player o
         WHERE o.game_id IN (SELECT game_id FROM seat)
-          AND {PERSON_SEAT_SQL}
         GROUP BY o.game_id
-        HAVING count(*) = 1
     ),
     windowed AS (
         SELECT w.ord, w.key, s.*,
-               (s.game_id IN (SELECT game_id FROM vs_ai)) AS vs_ai
+               (c.people = 1) AS vs_ai,
+               (c.people > 1 AND c.people < c.seats) AS with_people
         FROM win w
         LEFT JOIN seat s ON s.time_closed >= localtimestamp - w.span
+        LEFT JOIN company c ON c.game_id = s.game_id
     ),
     totals AS (
         SELECT ord, key,
@@ -105,9 +111,9 @@ _WINDOW_STATS = f"""
                count(game_id) FILTER (WHERE vs_ai)::int              AS vs_ai_seats,
                (avg(counted) FILTER (WHERE vs_ai))::float8           AS vs_ai_sph,
                (stddev_samp(counted) FILTER (WHERE vs_ai))::float8   AS vs_ai_sd,
-               count(game_id) FILTER (WHERE NOT vs_ai)::int          AS people_seats,
-               (avg(counted) FILTER (WHERE NOT vs_ai))::float8       AS people_sph,
-               (stddev_samp(counted) FILTER (WHERE NOT vs_ai))::float8
+               count(game_id) FILTER (WHERE with_people)::int        AS people_seats,
+               (avg(counted) FILTER (WHERE with_people))::float8     AS people_sph,
+               (stddev_samp(counted) FILTER (WHERE with_people))::float8
                                                                      AS people_sd
         FROM windowed
         GROUP BY ord, key

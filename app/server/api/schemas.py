@@ -539,8 +539,8 @@ class ReviewQueueResponse(BaseModel):
 
 
 class GameStatsScore(BaseModel):
-    # People's seats in the hands counted, and their score per hand with
-    # a 95% margin (None under 20 hands).
+    # People's seats in the hands counted (one per hand vs the AI), and
+    # their score per hand with a 95% margin (None under 20 seats).
     hands: int
     sph: Optional[float]
     sph_margin: Optional[float]
@@ -568,6 +568,8 @@ class GameStatsWindow(BaseModel):
     # Leasters played out, and hands played at a doubled stake.
     leasters_played: int
     doubled_hands: int
+    # Hands with one person and the AI, and hands with two or more people
+    # and at least one AI seat; hands of only people count in neither.
     vs_ai: GameStatsScore
     with_people: GameStatsScore
     # One player's hands at one table.

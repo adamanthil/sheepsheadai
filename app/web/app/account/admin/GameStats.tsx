@@ -201,7 +201,7 @@ function Periods({ windows }: { windows: GameStatsWindow[] }) {
           <span className={styles.sub}>
             With people:{" "}
             {w.with_people.sph == null ? "—" : signed(w.with_people.sph, 2)}{" "}
-            over {count(w.with_people.hands)}
+            over {counted(w.with_people.hands, "seat", "seats")}
           </span>
         </>
       ))}
