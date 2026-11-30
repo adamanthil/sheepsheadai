@@ -130,11 +130,10 @@ def sph_margin(hands: int, sd: Optional[float]) -> Optional[float]:
 # mid-hand leaves substitution flags on its row, which disqualify it.
 #
 # It comes in two equivalent forms, as gp's own seat is always a person's:
-# "no other seat is a person's" (VS_AI_SQL) is "exactly one seat is"
-# (VS_AI_GAMES_SQL). The per-row form suits one player's few thousand
-# rows; over every player the planner misjudges its anti-join and
-# rescans game per row (minutes at 100k hands), so the leaderboard
-# finds the games once instead.
+# "no other seat is a person's" (VS_AI_SQL) for one player's rows, and
+# "not in a hand shared with another person" (SHARED_GAMES_SQL) to rank
+# every player. Keep the latter a NOT IN: as IN over HAVING count(*) = 1,
+# the planner guesses the hand count and can pick a quadratic join.
 #
 # The substituted cards are an uncorrelated IN: a correlated EXISTS is
 # costed per seat, which inflates the ranking's cost into JIT.
@@ -154,11 +153,11 @@ VS_AI_SQL = f"""
           AND {PERSON_SEAT_SQL}
     )
 """
-VS_AI_GAMES_SQL = f"""
+SHARED_GAMES_SQL = f"""
     SELECT o.game_id FROM game_player o
     WHERE {PERSON_SEAT_SQL}
     GROUP BY o.game_id
-    HAVING count(*) = 1
+    HAVING count(*) > 1
 """
 
 # Extra conditions on the hands each board counts, over gp and g: the
@@ -171,7 +170,7 @@ _BOARD_SQL: dict[BoardKey, str] = {
 }
 _RANKING_BOARD_SQL: dict[BoardKey, str] = {
     **_BOARD_SQL,
-    "vs_ai": f" AND gp.game_id IN ({VS_AI_GAMES_SQL})",
+    "vs_ai": f" AND gp.game_id NOT IN ({SHARED_GAMES_SQL})",
 }
 
 

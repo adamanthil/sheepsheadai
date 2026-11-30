@@ -44,7 +44,7 @@ _WINDOWS_VALUES = ", ".join(
 # seats are left-joined to the windows, so an empty window counts zeros
 # (count(col) skips the NULL row) and averages NULL.
 #
-# The vs-AI test is the leaderboard's (VS_AI_GAMES_SQL), but over only
+# The vs-AI test is the leaderboard's (PERSON_SEAT_SQL), but over only
 # the longest window's games: its own form reads every hand ever played.
 _WINDOW_STATS = f"""
     WITH win(ord, key, span) AS (
