@@ -48,6 +48,22 @@ async def _stats(client, auth) -> dict:
     return r.json()
 
 
+# A window's fields that are counts, so zero rather than None when the
+# window is empty.
+_COUNTS = (
+    "hands",
+    "account_seats",
+    "guest_seats",
+    "players",
+    "account_players",
+    "called_ace_hands",
+    "jd_hands",
+    "doublers_hands",
+    "leasters_hands",
+    "sessions",
+)
+
+
 def _window(stats: dict, key: str) -> dict:
     return next(w for w in stats["windows"] if w["key"] == key)
 
@@ -71,7 +87,7 @@ async def test_game_stats_count_new_hands_in_every_window(db_app):
     assert len(after["days"]) == 30
     for key in ("24h", "7d", "30d"):
         b, a = _window(before, key), _window(after, key)
-        delta = {k: a[k] - b[k] for k in a if isinstance(a[k], int)}
+        delta = {k: a[k] - b[k] for k in _COUNTS}
         assert delta["hands"] == 2
         assert (delta["account_seats"], delta["guest_seats"]) == (1, 5)
         assert (delta["players"], delta["account_players"]) == (6, 1)
