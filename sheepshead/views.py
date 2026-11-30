@@ -8,7 +8,28 @@ it lives in the engine layer rather than in the app.
 
 from typing import Any, Dict
 
-from sheepshead.game import CARD_FULL_NAMES, DECK, UNDER_TOKEN, Player
+from sheepshead.game import (
+    CARD_FULL_NAMES,
+    DECK,
+    UNDER_TOKEN,
+    Game,
+    Player,
+    get_trick_points,
+)
+
+
+def table_trick_points(game: Game) -> list[int]:
+    """Each trick's points as the table can count them. During a hand that
+    is the cards face up in the trick: a leaster's blind, which rides on the
+    first trick, and a called under are face down, and their points would
+    tell a seat what the cards are worth before anyone may know. Once the
+    hand is over the engine's own totals stand."""
+    if game.is_done():
+        return list(game.trick_points)
+    return [
+        get_trick_points(trick) if index < game.current_trick else 0
+        for index, trick in enumerate(game.history)
+    ]
 
 
 def build_player_state(player: Player, score_multiplier: int = 1) -> Dict[str, Any]:
@@ -56,9 +77,8 @@ def build_player_state(player: Player, score_multiplier: int = 1) -> Dict[str, A
     last_trick_winner = (
         game.trick_winners[last_trick_index] if last_trick_index >= 0 else 0
     )
-    last_trick_points = (
-        game.trick_points[last_trick_index] if last_trick_index >= 0 else 0
-    )
+    trick_points = table_trick_points(game)
+    last_trick_points = trick_points[last_trick_index] if last_trick_index >= 0 else 0
 
     is_done = bool(game.is_done())
     final_payload = None
@@ -107,7 +127,7 @@ def build_player_state(player: Player, score_multiplier: int = 1) -> Dict[str, A
             getattr(game, "was_trick_just_completed", False)
         ),
         "leaders": game.leaders,
-        "trick_points": game.trick_points,
+        "trick_points": trick_points,
         "trick_winners": game.trick_winners,
         "hand": hand_cards,
         "blind": blind_cards,
