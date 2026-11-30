@@ -105,7 +105,7 @@ export default function RulesPanel({
           <div className={styles.desc}>
             {allPassMode === "doublers"
               ? "The hand is thrown in and redealt and every score counts double."
-              : "The hand is played with no picker. Take the fewest points. Blind goes on the first trick."}
+              : "The hand is played with no picker. Take the fewest points. Blind goes on the first trick. A tie goes to the tied player who took a trick earliest."}
           </div>
         )}
       </div>
