@@ -107,3 +107,22 @@ class TestFaceDownPoints:
         while not game.is_done():
             play_trick(game)
         assert view_of(game, 1)["trick_points"] == game.trick_points
+
+
+class TestLeasterBlindReveal:
+    def test_result_turns_the_blind_over(self):
+        game = leaster_game()
+        play_trick(game)
+        assert view_of(game, 1)["final"] is None
+        while not game.is_done():
+            play_trick(game)
+        for seat in range(1, 6):
+            final = view_of(game, seat)["final"]
+            assert sorted(final["blind"]) == sorted(BLIND)
+            assert final["blind_winner"] == game.trick_winners[0]
+
+    def test_a_picked_hand_reveals_no_blind(self):
+        game = under_called_game()
+        while not game.is_done():
+            play_trick(game)
+        assert "blind" not in view_of(game, 1)["final"]

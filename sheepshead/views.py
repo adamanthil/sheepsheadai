@@ -91,6 +91,10 @@ def build_player_state(player: Player, score_multiplier: int = 1) -> Dict[str, A
                 "winner": game.get_leaster_winner(),
                 "points_taken": game.points_taken,
                 "scores": scores,
+                # Face down all hand; turned over for the table now, with
+                # the seat whose first trick they went to.
+                "blind": sorted(game.blind, key=DECK.index),
+                "blind_winner": game.trick_winners[0],
             }
         else:
             final_payload = {

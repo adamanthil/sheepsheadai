@@ -383,6 +383,30 @@
   font-size: 12px;
 }
 
+/* A leaster's blind, turned over between hands, on the seat whose first
+   trick it went to: the two cards as text under the seat's points. */
+.seatBlind {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(var(--pc-w, 64px) * 0.04);
+  margin-top: calc(var(--pc-w, 64px) * 0.1);
+  padding-top: calc(var(--pc-w, 64px) * 0.08);
+  border-top: 1px solid var(--rule);
+  width: 76%;
+  font-family: var(--font-mono);
+  font-size: max(10px, calc(var(--pc-w, 64px) * 0.15));
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.seatBlindLabel {
+  font-family: var(--font-ui);
+  font-size: max(7px, calc(var(--pc-w, 64px) * 0.085));
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
 /* Callout bulletin */
 .callout {
   position: absolute;

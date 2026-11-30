@@ -84,6 +84,10 @@ export type FinalState = {
   defender_score?: number;
   scores?: number[];
   points_taken?: number[];
+  /** A leaster's blind, turned over once the hand is done, and the seat
+   * whose first trick it went to. */
+  blind?: string[];
+  blind_winner?: number;
 };
 
 /** The per-client game view received in WebSocket state messages. */

@@ -64,6 +64,8 @@ const finalState = z.looseObject({
   defender_score: z.number().optional(),
   scores: z.array(z.number()).optional(),
   points_taken: z.array(z.number()).optional(),
+  blind: z.array(z.string()).optional(),
+  blind_winner: z.number().optional(),
 });
 
 const gameView = z.looseObject({

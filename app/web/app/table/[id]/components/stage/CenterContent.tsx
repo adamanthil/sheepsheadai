@@ -1,5 +1,5 @@
 import React from "react";
-import { PlayingCard, ds } from "../../../../../lib/ds";
+import { CardText, PlayingCard, ds } from "../../../../../lib/ds";
 import type { FinalState } from "../../../../../lib/types";
 import { stakeBadgeText } from "../../lib/tableSelectors";
 import type { SeatView, StageProps } from "./types";
@@ -19,6 +19,10 @@ export function ResultTile({
   const points = result.points_taken?.[seat - 1] ?? 0;
   const score = result.scores?.[seat - 1] ?? 0;
   const winner = result.mode === "leaster" && result.winner === seat;
+  const blind =
+    result.mode === "leaster" && result.blind_winner === seat
+      ? (result.blind ?? [])
+      : [];
   return (
     <div
       className={`${styles.resultTile} ${winner ? styles.resultWinner : ""}`}
@@ -35,6 +39,15 @@ export function ResultTile({
         {score > 0 ? `+${score}` : score}
       </span>
       <span className={styles.resultPoints}>{points} pts</span>
+      {blind.length > 0 && (
+        <span
+          className={styles.seatBlind}
+          aria-label={`took the blind: ${blind.join(" ")}`}
+        >
+          <span className={styles.seatBlindLabel}>Blind</span>
+          <CardText>{blind.join(" ")}</CardText>
+        </span>
+      )}
     </div>
   );
 }
