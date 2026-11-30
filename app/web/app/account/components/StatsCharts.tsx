@@ -26,7 +26,7 @@ const DAY = new Intl.DateTimeFormat("en-US", {
 });
 
 /** Round tick values covering [lo, hi], about `count` of them. */
-function niceTicks(lo: number, hi: number, count = 4): number[] {
+export function niceTicks(lo: number, hi: number, count = 4): number[] {
   if (lo === hi) hi = lo + 1;
   const raw = (hi - lo) / count;
   const mag = 10 ** Math.floor(Math.log10(raw));

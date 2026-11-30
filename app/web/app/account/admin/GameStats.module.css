@@ -1,0 +1,361 @@
+/* Chart colours: see GameStats.tsx for the validation note. */
+.section {
+  --account: #167552;
+  --guest: #c47a28;
+  --split-a: var(--accent);
+  --split-b: var(--accent-soft);
+  margin-bottom: 56px;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---- the three windows ------------------------------------------------ */
+.periodCols,
+.metric {
+  display: grid;
+  grid-template-columns: 168px repeat(3, minmax(0, 1fr));
+  gap: 0 24px;
+}
+.periodCols {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--rule-strong);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+.periodCols .srOnly + span {
+  grid-column: 2;
+}
+.metric {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.metricHead {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--ink-soft);
+}
+.cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.big {
+  font-family: var(--font-display);
+  font-size: 34px;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.sub {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+/* Two shares of a whole. */
+.split {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+}
+.splitBar {
+  display: flex;
+  gap: 2px;
+  height: 10px;
+}
+.splitA,
+.splitB {
+  flex-basis: 0;
+  min-width: 3px;
+}
+.splitA {
+  background: var(--split-a);
+  border-radius: 4px 0 0 4px;
+}
+.splitB {
+  background: var(--split-b);
+  border-radius: 0 4px 4px 0;
+}
+.splitA:last-child {
+  border-radius: 4px;
+}
+.splitB:first-child {
+  border-radius: 4px;
+}
+.splitValues {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.splitValues strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.splitLegend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.splitLegend span,
+.dailyLegend span,
+.tip span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.splitLegend i,
+.dailyLegend i,
+.tip i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+.swatchA {
+  background: var(--split-a);
+}
+.swatchB {
+  background: var(--split-b);
+}
+.swatchAccount {
+  background: var(--account);
+}
+.swatchGuest {
+  background: var(--guest);
+}
+
+/* ---- hands per day ---------------------------------------------------- */
+.chartHead {
+  margin: 36px 0 10px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.daily {
+  margin: 0;
+}
+.dailyLegend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+  margin-bottom: 14px;
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+.dailyLegend strong {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.tableToggle {
+  margin-left: auto;
+  padding: 0;
+  border: none;
+  background: none;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  color: var(--ink-soft);
+  text-decoration: underline;
+  text-decoration-color: var(--rule-strong);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.tableToggle:hover {
+  color: var(--accent);
+}
+.dailyFrame {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  grid-template-rows: 220px auto;
+}
+.dailyTicks {
+  position: relative;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.dailyTicks span {
+  position: absolute;
+  right: 8px;
+  transform: translateY(50%);
+}
+.dailyPlot {
+  position: relative;
+}
+.gridline,
+.baseline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--rule);
+  opacity: 0.6;
+}
+.baseline {
+  background: var(--rule-strong);
+  opacity: 1;
+}
+.bars {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  gap: 3px;
+}
+.bar {
+  flex: 1;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 2px;
+  min-width: 0;
+  transition: opacity 0.1s;
+}
+.bar[data-dim] {
+  opacity: 0.45;
+}
+.segAccount,
+.segGuest {
+  flex: none;
+}
+.segAccount {
+  background: var(--account);
+}
+.segGuest {
+  background: var(--guest);
+}
+/* Round only the top of each stack. */
+.bar > :last-child {
+  border-radius: 4px 4px 0 0;
+}
+.tip {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  margin: 0 0 8px 10px;
+  background: var(--bg-card);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  box-shadow: var(--shadow-1);
+  font-size: 12px;
+  color: var(--ink-soft);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.tip[data-side="left"] {
+  transform: translateX(-100%);
+  margin-left: -10px;
+}
+.tip strong {
+  font-size: 13px;
+  color: var(--ink);
+}
+.tipNote {
+  color: var(--muted);
+}
+.hit {
+  position: absolute;
+  inset: 0;
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+.hit:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.dailyAxis {
+  grid-column: 2;
+  position: relative;
+  height: 22px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.dailyAxis span {
+  position: absolute;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.dailyTable {
+  width: 100%;
+  margin-top: 16px;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.dailyTable th,
+.dailyTable td {
+  padding: 6px 0;
+  text-align: right;
+  border-bottom: 1px solid var(--rule);
+}
+.dailyTable thead th {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border-bottom-color: var(--rule-strong);
+}
+.dailyTable th:first-child {
+  text-align: left;
+  font-weight: 400;
+  color: var(--ink-soft);
+}
+.dailyTable td {
+  font-family: var(--font-mono);
+}
+
+@media (max-width: 620px) {
+  .periodCols,
+  .metric {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px 12px;
+  }
+  .periodCols .srOnly + span {
+    grid-column: auto;
+  }
+  .metricHead {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+  .big {
+    font-size: 26px;
+  }
+  .splitCount {
+    display: none;
+  }
+  .bars {
+    gap: 2px;
+  }
+}

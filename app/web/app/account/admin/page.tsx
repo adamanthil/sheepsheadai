@@ -9,6 +9,7 @@ import { shortDateTime } from "../../../lib/format";
 import type { ReviewQueue } from "../../../lib/types";
 import { BigFigure, BigFigures } from "../components/BigFigures";
 import SectionHead from "../components/SectionHead";
+import GameStatsSection from "./GameStats";
 import styles from "./admin.module.css";
 
 // Seconds between refreshes while the page is open.
@@ -27,13 +28,21 @@ function age(since: string, now: number): string {
   return `${Math.round(minutes / 1440)} days`;
 }
 
-/** The admin area. For now, the state of the AI review queue. */
+/** The admin area: site-wide play over the last day, week and month,
+ * then the state of the AI review queue. */
 export default function AdminPage() {
   const { account } = useRequiredAccount((a) => a.is_admin);
 
   return (
     <AccountShell tab="admin" account={account} wide>
-      {account ? <Queue /> : <p className={accountStyles.note}>Loading…</p>}
+      {account ? (
+        <>
+          <GameStatsSection />
+          <Queue />
+        </>
+      ) : (
+        <p className={accountStyles.note}>Loading…</p>
+      )}
     </AccountShell>
   );
 }

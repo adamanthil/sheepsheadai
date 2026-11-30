@@ -13,6 +13,7 @@ import type {
   AccountMe,
   AccountReview,
   AccountSession,
+  GameStats,
   HandHistory,
   HandReview,
   ReviewQueue,
@@ -152,6 +153,9 @@ export const fetchAccountReview = () =>
 /** The AI review queue; administrators only. */
 export const fetchReviewQueue = () =>
   call<ReviewQueue>("/api/admin/review-queue");
+
+/** Site-wide play over the last day, week and month; administrators only. */
+export const fetchGameStats = () => call<GameStats>("/api/admin/game-stats");
 
 export async function usernameAvailable(username: string): Promise<boolean> {
   const data = await call<{ available: boolean }>(
