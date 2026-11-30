@@ -114,6 +114,15 @@ _HAND_STATS = f"""
 # interval would be too wide to mean anything.
 SPLIT_MARGIN_MIN_HANDS = 20
 
+
+def sph_margin(hands: int, sd: Optional[float]) -> Optional[float]:
+    """The 95% margin on a score/hand over ``hands`` hands with sample
+    standard deviation ``sd``; None below SPLIT_MARGIN_MIN_HANDS."""
+    if hands < SPLIT_MARGIN_MIN_HANDS or sd is None:
+        return None
+    return 1.96 * sd / math.sqrt(hands)
+
+
 # A hand gp played against the AI alone: every other seat was dealt to
 # the AI and the AI made every move in it. Seat ownership is fixed at the
 # deal (a human who leaves keeps the row), so a walkout doesn't turn a
@@ -126,7 +135,7 @@ SPLIT_MARGIN_MIN_HANDS = 20
 # rows; over every player the planner misjudges its anti-join and
 # rescans game per row (minutes at 100k hands), so the leaderboard
 # finds the games once instead.
-_PERSON_SEAT_SQL = """
+PERSON_SEAT_SQL = """
     (o.player_id IS NOT NULL
      OR o.is_substituted_pick
      OR EXISTS (
@@ -140,12 +149,12 @@ VS_AI_SQL = f"""
         SELECT 1 FROM game_player o
         WHERE o.game_id = gp.game_id
           AND o.game_player_id <> gp.game_player_id
-          AND {_PERSON_SEAT_SQL}
+          AND {PERSON_SEAT_SQL}
     )
 """
 VS_AI_GAMES_SQL = f"""
     SELECT o.game_id FROM game_player o
-    WHERE {_PERSON_SEAT_SQL}
+    WHERE {PERSON_SEAT_SQL}
     GROUP BY o.game_id
     HAVING count(*) = 1
 """
@@ -299,14 +308,10 @@ async def player_stats(
 def _split(row: Optional[asyncpg.Record]) -> dict:
     if row is None:
         return {"hands": 0, "sph": None, "sph_margin": None, "win_pct": None}
-    hands = row["hands"]
-    margin = None
-    if hands >= SPLIT_MARGIN_MIN_HANDS and row["sd"] is not None:
-        margin = 1.96 * row["sd"] / math.sqrt(hands)
     return {
-        "hands": hands,
+        "hands": row["hands"],
         "sph": row["sph"],
-        "sph_margin": margin,
+        "sph_margin": sph_margin(row["hands"], row["sd"]),
         "win_pct": row["win_pct"],
     }
 
