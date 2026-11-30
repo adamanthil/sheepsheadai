@@ -135,13 +135,15 @@ def sph_margin(hands: int, sd: Optional[float]) -> Optional[float]:
 # rows; over every player the planner misjudges its anti-join and
 # rescans game per row (minutes at 100k hands), so the leaderboard
 # finds the games once instead.
+#
+# The substituted cards are an uncorrelated IN: a correlated EXISTS is
+# costed per seat, which inflates the ranking's cost into JIT.
 PERSON_SEAT_SQL = """
     (o.player_id IS NOT NULL
      OR o.is_substituted_pick
-     OR EXISTS (
-         SELECT 1 FROM trick_card tc
-         WHERE tc.game_player_id = o.game_player_id
-           AND tc.is_substituted
+     OR o.game_player_id IN (
+         SELECT tc.game_player_id FROM trick_card tc
+         WHERE tc.is_substituted
      ))
 """
 VS_AI_SQL = f"""
