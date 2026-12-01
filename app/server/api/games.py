@@ -213,7 +213,13 @@ async def _announce_deal(table: Table, game: Game) -> None:
     schedule_ai_turns(table, initial_delay=FIRST_AI_MOVE_DELAY_SECONDS)
 
     pool = get_db_pool()
-    await ensure_game_table(pool, table.id, table.name, plays_doublers(table.rules))
+    await ensure_game_table(
+        pool,
+        table.id,
+        table.name,
+        plays_doublers(table.rules),
+        creator_player_id=table.creator_player_id,
+    )
     await persist_started_game(pool, table, game)
 
 

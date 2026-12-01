@@ -100,9 +100,10 @@ UNVERIFIED_ACCOUNT_TTL = "7 days"
 
 async def purge_expired_identities(pool: asyncpg.Pool) -> tuple[int, int]:
     """Delete expired sessions, spent email tokens, and stale unverified
-    accounts, then players left with no session, no recorded hands, and no
-    account (a player with hands keeps their row for the history; an
-    account holder signs back in). Returns (sessions deleted, players
+    accounts, then players left with no session, no recorded hands, no
+    account, and no recorded table they opened (a player with hands or a
+    table keeps their row for the history; an account holder signs back
+    in). Returns (sessions deleted, players
     deleted)."""
     async with pool.acquire() as conn:
         async with conn.transaction():
@@ -129,6 +130,8 @@ async def purge_expired_identities(pool: asyncpg.Pool) -> tuple[int, int]:
                       SELECT 1 FROM game_player gp WHERE gp.player_id = p.player_id)
                   AND NOT EXISTS (
                       SELECT 1 FROM account a WHERE a.player_id = p.player_id)
+                  AND NOT EXISTS (
+                      SELECT 1 FROM game_table t WHERE t.creator_player_id = p.player_id)
                 """
             )
     # asyncpg returns the command tag, e.g. "DELETE 3".
