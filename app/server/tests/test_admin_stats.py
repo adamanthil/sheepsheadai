@@ -97,6 +97,11 @@ async def test_game_stats_count_new_hands_in_every_window(db_app):
         # The five-person hand has no AI seat, so it is in neither split.
         assert a["vs_ai"]["hands"] - b["vs_ai"]["hands"] == 1
         assert a["with_people"]["hands"] - b["with_people"]["hands"] == 0
+        assert (
+            a["with_people_alone_equivalent"]["hands"]
+            - b["with_people_alone_equivalent"]["hands"]
+            == 0
+        )
         # One session per person per table.
         assert delta["sessions"] == 6
         # Five is the most a hand can seat, so the five-person hand sets
@@ -144,6 +149,13 @@ async def test_game_stats_with_people_counts_hands_with_the_ai(db_app):
         assert a["with_people"]["hands"] - b["with_people"]["hands"] == 2
         added = _score_sum(a["with_people"]) - _score_sum(b["with_people"])
         assert added == pytest.approx(pair_total)
+        # One hand, scaled to one person against four AI seats: the pair's
+        # total over the three AI seats they played, × 4.
+        eq_a = a["with_people_alone_equivalent"]
+        eq_b = b["with_people_alone_equivalent"]
+        assert eq_a["hands"] - eq_b["hands"] == 1
+        added_eq = _score_sum(eq_a) - _score_sum(eq_b)
+        assert added_eq == pytest.approx(pair_total * 4 / 3)
 
 
 @needs_db

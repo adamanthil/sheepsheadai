@@ -203,6 +203,17 @@ function Periods({ windows }: { windows: GameStatsWindow[] }) {
             {w.with_people.sph == null ? "—" : signed(w.with_people.sph, 2)}{" "}
             over {counted(w.with_people.hands, "seat", "seats")}
           </span>
+          <span className={styles.sub}>
+            As if alone:{" "}
+            {w.with_people_alone_equivalent.sph == null
+              ? "—"
+              : signed(w.with_people_alone_equivalent.sph, 2)}
+            {w.with_people_alone_equivalent.sph_margin != null
+              ? ` ± ${w.with_people_alone_equivalent.sph_margin.toFixed(2)}`
+              : ""}{" "}
+            over{" "}
+            {counted(w.with_people_alone_equivalent.hands, "hand", "hands")}
+          </span>
         </>
       ))}
 

@@ -2141,6 +2141,9 @@
           },
           "with_people": {
             "$ref": "#/components/schemas/GameStatsScore"
+          },
+          "with_people_alone_equivalent": {
+            "$ref": "#/components/schemas/GameStatsScore"
           }
         },
         "required": [
@@ -2161,6 +2164,7 @@
           "doubled_hands",
           "vs_ai",
           "with_people",
+          "with_people_alone_equivalent",
           "sessions",
           "hands_per_session",
           "median_hands_per_session"

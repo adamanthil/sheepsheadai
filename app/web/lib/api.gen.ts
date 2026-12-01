@@ -1407,6 +1407,7 @@ export interface components {
             sessions: number;
             vs_ai: components["schemas"]["GameStatsScore"];
             with_people: components["schemas"]["GameStatsScore"];
+            with_people_alone_equivalent: components["schemas"]["GameStatsScore"];
         };
         /** HTTPValidationError */
         HTTPValidationError: {

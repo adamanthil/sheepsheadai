@@ -49,6 +49,11 @@ _WINDOWS_VALUES = ", ".join(
 # seats one person, "with people" two or more beside at least one AI
 # seat. A hand of only people is neither, as no score in it is won from
 # the AI.
+#
+# "With people" is also given per hand as an alone-equivalent score: the
+# people's total × 4 / the AI's seats. A hand's scores sum to zero, so
+# that is what one person alone with the AI would score against AI seats
+# winning what these did, which makes it comparable with "vs the AI".
 _WINDOW_STATS = f"""
     WITH win(ord, key, span) AS (
         VALUES {_WINDOWS_VALUES}
@@ -81,7 +86,7 @@ _WINDOW_STATS = f"""
         GROUP BY o.game_id
     ),
     windowed AS (
-        SELECT w.ord, w.key, s.*,
+        SELECT w.ord, w.key, s.*, c.people, c.seats AS table_seats,
                (c.people = 1) AS vs_ai,
                (c.people > 1 AND c.people < c.seats) AS with_people
         FROM win w
@@ -118,6 +123,20 @@ _WINDOW_STATS = f"""
         FROM windowed
         GROUP BY ord, key
     ),
+    alone_equivalent AS (
+        SELECT key,
+               count(*)::int                      AS people_eq_hands,
+               avg(eq)::float8                    AS people_eq_sph,
+               stddev_samp(eq)::float8            AS people_eq_sd
+        FROM (
+            SELECT key,
+                   sum(counted) * 4.0 / (min(table_seats) - min(people)) AS eq
+            FROM windowed
+            WHERE with_people
+            GROUP BY key, game_id
+        ) h
+        GROUP BY key
+    ),
     -- An empty window leaves one group of zero hands, filtered out here.
     sessions AS (
         SELECT key,
@@ -152,6 +171,7 @@ _WINDOW_STATS = f"""
     FROM totals
     JOIN sessions USING (key)
     JOIN per_hand USING (key)
+    LEFT JOIN alone_equivalent USING (key)
     ORDER BY ord
 """
 
@@ -202,6 +222,9 @@ _SCORE_COLUMNS = {
     "people_seats",
     "people_sph",
     "people_sd",
+    "people_eq_hands",
+    "people_eq_sph",
+    "people_eq_sd",
 }
 
 
@@ -214,6 +237,9 @@ def _window(row: asyncpg.Record) -> dict:
         **{k: v for k, v in row.items() if k not in _SCORE_COLUMNS},
         "vs_ai": _score(row["vs_ai_seats"], row["vs_ai_sph"], row["vs_ai_sd"]),
         "with_people": _score(row["people_seats"], row["people_sph"], row["people_sd"]),
+        "with_people_alone_equivalent": _score(
+            row["people_eq_hands"] or 0, row["people_eq_sph"], row["people_eq_sd"]
+        ),
     }
 
 
