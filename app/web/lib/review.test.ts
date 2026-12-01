@@ -385,11 +385,22 @@ describe("trickViews", () => {
     winner: 1,
   });
 
-  it("offers the decision and three finishes where the cards differ", () => {
+  const after = (card: string, next: string) => {
+    const { plays, winner } = finish(card);
+    return {
+      plays: plays.map(([s, c]) => [s, s === 4 ? next : c]) as [
+        number,
+        string,
+      ][],
+      winner,
+    };
+  };
+
+  it("offers the decision and three finishes where each differs", () => {
     const views = trickViews(
       decision({
         actual_finish: finish("JC"),
-        chosen_finish: finish("JC"),
+        chosen_finish: after("JC", "9H"),
         model_finish: finish("KC"),
       }),
     );
@@ -400,6 +411,27 @@ describe("trickViews", () => {
       "AI’s card",
     ]);
     expect(views[0].finish).toBeNull();
+  });
+
+  it("drops the player's card under the AI where it went as it did", () => {
+    const views = trickViews(
+      decision({
+        actual_finish: finish("JC"),
+        chosen_finish: finish("JC"),
+        model_finish: finish("KC"),
+      }),
+    );
+    expect(views.map((v) => v.key)).toEqual(["decision", "actual", "model"]);
+  });
+
+  it("drops the AI's card where its finish was never kept", () => {
+    const views = trickViews(
+      decision({
+        actual_finish: finish("JC"),
+        chosen_finish: after("JC", "9H"),
+      }),
+    );
+    expect(views.map((v) => v.key)).toEqual(["decision", "actual", "chosen"]);
   });
 
   it("offers one AI finish where the player played the AI's card", () => {

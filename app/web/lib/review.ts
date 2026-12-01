@@ -49,9 +49,11 @@ export type TrickView = {
 
 /** The ways a decision's trick can be shown, the decision first. Empty
  * where there is nothing to switch between: a decision that is not a card
- * play, or a trick that was never finished. A decision reviewed before
- * the AI's finishes were kept shows only what happened; a player who
- * played the AI's card gets one AI finish, not the same one twice. */
+ * play, or a trick that was never finished. A finish is offered only where
+ * it shows something new: the player's card with the AI finishing is
+ * dropped where it went exactly as it really did (the seats after the
+ * player played as the AI would have), and the AI's card where its finish
+ * was never kept (reviews from before finishes were). */
 export function trickViews(
   decision: Pick<
     DecisionReview,
@@ -64,17 +66,28 @@ export function trickViews(
     { key: "decision", label: "At the decision", finish: null },
     { key: "actual", label: "What happened", finish: actual_finish },
   ];
+  if (chosen_finish && !sameFinish(chosen_finish, actual_finish)) {
+    views.push({
+      key: "chosen",
+      label: "Your card vs AI",
+      finish: chosen_finish,
+    });
+  }
   if (model_finish) {
-    if (chosen_finish) {
-      views.push({
-        key: "chosen",
-        label: "Your card vs AI",
-        finish: chosen_finish,
-      });
-    }
     views.push({ key: "model", label: "AI’s card", finish: model_finish });
   }
   return views;
+}
+
+function sameFinish(a: TrickFinish, b: TrickFinish): boolean {
+  return (
+    a.winner === b.winner &&
+    a.plays.length === b.plays.length &&
+    a.plays.every(([seat, card], i) => {
+      const [otherSeat, otherCard] = b.plays[i];
+      return seat === otherSeat && card === otherCard;
+    })
+  );
 }
 
 /** The same in plain text: "Pick", "A♣", "8♠ A♥". */
