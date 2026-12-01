@@ -7,7 +7,12 @@
  * "the AI". */
 import { isCardCode, parseCard, suitSymbol } from "./ds/cardUtils";
 import { signed } from "./format";
-import type { DecisionReview, HandHistoryRow, HandReview } from "./types";
+import type {
+  DecisionReview,
+  HandHistoryRow,
+  HandReview,
+  TrickFinish,
+} from "./types";
 
 /** "J♣" for "JC". */
 export function cardLabel(code: string): string {
@@ -32,6 +37,44 @@ export function actionCodes(action: string): string {
   return action.startsWith("CALL ") && action.endsWith(" UNDER")
     ? `${cards} under`
     : cards;
+}
+
+/** One way of showing a card play's trick: as it stood at the decision
+ * (no finish), or played to its last card. */
+export type TrickView = {
+  key: "decision" | "actual" | "chosen" | "model";
+  label: string;
+  finish: TrickFinish | null;
+};
+
+/** The ways a decision's trick can be shown, the decision first. Empty
+ * where there is nothing to switch between: a decision that is not a card
+ * play, or a trick that was never finished. A decision reviewed before
+ * the AI's finishes were kept shows only what happened; a player who
+ * played the AI's card gets one AI finish, not the same one twice. */
+export function trickViews(
+  decision: Pick<
+    DecisionReview,
+    "kind" | "actual_finish" | "chosen_finish" | "model_finish"
+  >,
+): TrickView[] {
+  const { actual_finish, chosen_finish, model_finish } = decision;
+  if (decision.kind !== "play" || !actual_finish) return [];
+  const views: TrickView[] = [
+    { key: "decision", label: "At the decision", finish: null },
+    { key: "actual", label: "What happened", finish: actual_finish },
+  ];
+  if (model_finish) {
+    if (chosen_finish) {
+      views.push({
+        key: "chosen",
+        label: "Your card vs AI",
+        finish: chosen_finish,
+      });
+    }
+    views.push({ key: "model", label: "AI’s card", finish: model_finish });
+  }
+  return views;
 }
 
 /** The same in plain text: "Pick", "A♣", "8♠ A♥". */

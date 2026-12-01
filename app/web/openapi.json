@@ -1743,6 +1743,16 @@
             "title": "Action",
             "type": "string"
           },
+          "actual_finish": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrickFinish"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "ai_action": {
             "title": "Ai Action",
             "type": "string"
@@ -1757,6 +1767,16 @@
               }
             ],
             "title": "Ai Score"
+          },
+          "chosen_finish": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrickFinish"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "chosen_score": {
             "anyOf": [
@@ -1808,6 +1828,16 @@
             ],
             "title": "Kind",
             "type": "string"
+          },
+          "model_finish": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrickFinish"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "oracle_score": {
             "anyOf": [
@@ -1898,7 +1928,10 @@
           "ai_score",
           "difference",
           "high_trump",
-          "partner_known"
+          "partner_known",
+          "actual_finish",
+          "chosen_finish",
+          "model_finish"
         ],
         "title": "DecisionReviewOut",
         "type": "object"
@@ -3900,6 +3933,37 @@
           "scoreSegments"
         ],
         "title": "TablePublic",
+        "type": "object"
+      },
+      "TrickFinish": {
+        "properties": {
+          "plays": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Plays",
+            "type": "array"
+          },
+          "winner": {
+            "title": "Winner",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "plays",
+          "winner"
+        ],
+        "title": "TrickFinish",
         "type": "object"
       },
       "UpdatePlayerRequest": {

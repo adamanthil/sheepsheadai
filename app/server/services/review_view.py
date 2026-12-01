@@ -4,7 +4,8 @@ The stored review (persistence.review_reads) says what the model made of
 each decision. This joins it to the recorded hand for what the page shows
 around that: the seats, the deal, and at each decision the bookkeeping a
 player keeps in their head, which is worked out from the record rather
-than stored (the high trump, and whether the partner had been shown).
+than stored (the high trump, whether the partner had been shown, and a
+card play's trick as it really went).
 """
 
 from __future__ import annotations
@@ -19,9 +20,9 @@ from server.services.hand_review import HandRecord
 from server.services.high_trump import high_trump, played_before
 from server.services.persistence import history as history_db
 from server.services.persistence import review_reads
-from server.services.persistence.hand_records import load_hands
+from server.services.persistence.hand_records import StoredHand, load_hands
 from server.services.review_bands import summarize
-from sheepshead.game import PARTNER_BY_CALLED_ACE
+from sheepshead.game import PARTNER_BY_CALLED_ACE, UNDER_TOKEN
 
 
 def partner_card(record: HandRecord) -> Optional[str]:
@@ -35,8 +36,28 @@ def partner_card(record: HandRecord) -> Optional[str]:
     return "JD"
 
 
-def _decision(stored: Dict[str, Any], record: HandRecord, seat: int) -> dict:
+def actual_finish(hand: StoredHand, trick: int) -> Optional[dict]:
+    """Trick ``trick`` as it was really played, as a TrickFinish; None if it
+    was not played to its end. The picker's under is shown as the under,
+    as it was on the table and is in the AI's finishes."""
+    record = hand.record
+    if trick >= len(record.tricks) or len(record.tricks[trick]) != 5:
+        return None
+    winner = hand.trick_winners[trick]
+    if winner is None:
+        return None
+    return {
+        "plays": [
+            (s, UNDER_TOKEN if card == record.under_card else card)
+            for s, card in record.tricks[trick]
+        ],
+        "winner": winner,
+    }
+
+
+def _decision(stored: Dict[str, Any], hand: StoredHand, seat: int) -> dict:
     """A stored decision, with what its seat could see of the hand then."""
+    record = hand.record
     table = [(s, card) for s, card in stored["table_cards"]]
     played = played_before(record.tricks, stored["trick_index"], table)
     # A picker's own bury is gone for good once the cards are down.
@@ -65,6 +86,13 @@ def _decision(stored: Dict[str, Any], record: HandRecord, seat: int) -> dict:
             "unseen": trump.unseen,
         },
         "partner_known": partner_card(record) in played,
+        "actual_finish": (
+            actual_finish(hand, stored["trick_index"])
+            if stored["kind"] == "play"
+            else None
+        ),
+        "chosen_finish": stored["chosen_finish"],
+        "model_finish": stored["model_finish"],
     }
 
 
@@ -81,14 +109,15 @@ async def hand_review_view(
     seats = await review_reads.hand_seats(pool, game_id)
     seat = next(s["position"] for s in seats if s["player_id"] == player_id)
     newer, older = await history_db.neighbours(pool, player_id, game_id)
-    records = await load_hands(pool, [game_id])
-    record = records[0].record if records else None
+    stored_hands = await load_hands(pool, [game_id])
+    stored_hand = stored_hands[0] if stored_hands else None
+    record = stored_hand.record if stored_hand is not None else None
 
     row = stored["row"] if stored is not None else None
     reviewed = row is not None and row["status"] == "reviewed"
     decisions: List[dict] = []
-    if stored is not None and reviewed and record is not None:
-        decisions = [_decision(d, record, seat) for d in stored["decisions"]]
+    if stored is not None and reviewed and stored_hand is not None:
+        decisions = [_decision(d, stored_hand, seat) for d in stored["decisions"]]
 
     return {
         "hand": hand,

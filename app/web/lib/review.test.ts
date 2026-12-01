@@ -13,6 +13,7 @@ import {
   shortAction,
   tone,
   totalTone,
+  trickViews,
 } from "./review";
 import type { DecisionReview, HandReview } from "./types";
 
@@ -41,6 +42,9 @@ function decision(over: Partial<DecisionReview>): DecisionReview {
     difference: -2.0,
     high_trump: { card: "JC", held: true, unseen: 2 },
     partner_known: false,
+    actual_finish: null,
+    chosen_finish: null,
+    model_finish: null,
     ...over,
   };
 }
@@ -366,5 +370,61 @@ describe("partnerLine", () => {
         decision({}),
       ),
     ).toMatchObject({ card: null, note: "none, the picker is alone" });
+  });
+});
+
+describe("trickViews", () => {
+  const finish = (card: string) => ({
+    plays: [
+      [5, "7H"],
+      [1, "JD"],
+      [2, "7S"],
+      [3, card],
+      [4, "8H"],
+    ] as [number, string][],
+    winner: 1,
+  });
+
+  it("offers the decision and three finishes where the cards differ", () => {
+    const views = trickViews(
+      decision({
+        actual_finish: finish("JC"),
+        chosen_finish: finish("JC"),
+        model_finish: finish("KC"),
+      }),
+    );
+    expect(views.map((v) => v.label)).toEqual([
+      "At the decision",
+      "What happened",
+      "Your card vs AI",
+      "AI’s card",
+    ]);
+    expect(views[0].finish).toBeNull();
+  });
+
+  it("offers one AI finish where the player played the AI's card", () => {
+    const views = trickViews(
+      decision({ actual_finish: finish("KC"), model_finish: finish("KC") }),
+    );
+    expect(views.map((v) => v.key)).toEqual(["decision", "actual", "model"]);
+  });
+
+  it("offers only what happened without the AI's finishes", () => {
+    const views = trickViews(decision({ actual_finish: finish("JC") }));
+    expect(views.map((v) => v.key)).toEqual(["decision", "actual"]);
+  });
+
+  it("offers nothing without a finished trick or off a card play", () => {
+    expect(trickViews(decision({}))).toEqual([]);
+    expect(trickViews(decision({ model_finish: finish("KC") }))).toEqual([]);
+    expect(
+      trickViews(
+        decision({
+          kind: "bury",
+          actual_finish: finish("JC"),
+          model_finish: finish("KC"),
+        }),
+      ),
+    ).toEqual([]);
   });
 });

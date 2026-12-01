@@ -341,6 +341,13 @@ class HighTrump(BaseModel):
     unseen: int
 
 
+class TrickFinish(BaseModel):
+    # [seat, card] plays in the order they were made, and the seat that
+    # took the trick.
+    plays: List[Tuple[int, str]]
+    winner: int
+
+
 class DecisionReviewOut(BaseModel):
     index: int
     kind: DecisionKind
@@ -371,6 +378,14 @@ class DecisionReviewOut(BaseModel):
     # The table could tell who the partner was by this decision: the card
     # that names them had been played.
     partner_known: bool
+    # Card plays only: the trick played to its end as it really went, from
+    # the player's card with the AI playing every seat after it, and from
+    # the AI's card the same way. chosen_finish is None where the player
+    # played the AI's card, and both AI finishes on reviews made before
+    # they were kept.
+    actual_finish: Optional[TrickFinish]
+    chosen_finish: Optional[TrickFinish]
+    model_finish: Optional[TrickFinish]
 
 
 class HandSeat(BaseModel):

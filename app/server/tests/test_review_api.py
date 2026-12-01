@@ -162,6 +162,16 @@ async def test_a_hand_review_lists_every_decision_of_the_seat(db_app, agent):
     assert not any(d["partner_known"] for d in decisions if d["kind"] != "play")
     known = [d["partner_known"] for d in plays]
     assert known == sorted(known)
+    # Each card play's trick, as it went (from the hand's own tricks) and
+    # as the AI would have finished it.
+    for d in plays:
+        actual = d["actual_finish"]
+        assert len(actual["plays"]) == 5 and actual["winner"] in range(1, 6)
+        assert actual["plays"][: len(d["table"])] == d["table"]
+        assert [2, d["action"].removeprefix("PLAY ")] in actual["plays"]
+        assert d["model_finish"] is not None
+        assert (d["chosen_finish"] is None) == (d["action"] == d["ai_action"])
+    assert not any(d["actual_finish"] for d in decisions if d["kind"] != "play")
     for d in decisions:
         assert (d["difference"] is None) == (d["standing"] in ("agreed", "forced"))
         assert d["policy"][0][0] == d["ai_action"]

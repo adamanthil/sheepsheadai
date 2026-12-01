@@ -101,6 +101,16 @@ test("the hand page shows each decision against the AI's", async ({ page }) => {
   ).toBeVisible();
   await expect(detail.getByText("The trick")).toBeVisible();
   await expect(detail.getByText("+1.4")).toBeVisible();
+  // The trick opens as it stood, and can be shown played out.
+  const views = detail.getByRole("group", { name: "Show the trick" });
+  await expect(
+    views.getByRole("button", { name: "At the decision" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await views.getByRole("button", { name: "Your card vs AI" }).click();
+  await expect(
+    views.getByRole("button", { name: "Your card vs AI" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(detail.getByLabel("Your turn")).toHaveCount(0);
   await expect(
     detail.getByRole("link", { name: /Open in Analyze AI/ }),
   ).toHaveCount(0);
@@ -111,6 +121,11 @@ test("the hand page shows each decision against the AI's", async ({ page }) => {
       name: "You led the Q♣. The AI leads the J♦.",
     }),
   ).toBeVisible();
+  // A decision reviewed before the AI's finishes were kept still shows
+  // what happened.
+  await expect(
+    detail.getByRole("group", { name: "Show the trick" }).getByRole("button"),
+  ).toHaveText(["At the decision", "What happened"]);
 
   // The way back lands on the AI comparison, not the results.
   await page.getByRole("link", { name: "← Hand history" }).click();

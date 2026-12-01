@@ -1,49 +1,58 @@
 import React from "react";
 import { PlayingCard, ds } from "../../../../lib/ds";
-import type { DecisionReview, HandSeat } from "../../../../lib/types";
+import type { HandSeat } from "../../../../lib/types";
 import styles from "./handReview.module.css";
 
-/** The trick a card was played to, as the player saw it: the five seats
- * in playing order, the cards already down, the player's own turn, and
- * the seats still to come.
+/** A trick a card was played to: the five seats in playing order, the
+ * cards down, and a gap for each seat still to play. At the decision the
+ * player's own gap is their turn; once the trick has been played out, the
+ * player's card is ringed and the card that took it given a firmer edge.
  *
- * A seat carries its role only where the table knew it. The picker is
- * always known. The partner is known once the card that names them has
- * been played, and to the partner themselves from the start. */
+ * A seat carries its role only where the table knew it at the decision.
+ * The picker is always known. The partner is known once the card that
+ * names them has been played, and to the partner themselves from the
+ * start. */
 export default function TrickRow({
-  decision,
+  plays,
   seat,
   seats,
+  partnerKnown,
+  winner = null,
 }: {
-  decision: DecisionReview;
+  /** [seat, card] plays in the order they were made. */
+  plays: [number, string][];
   seat: number;
   seats: HandSeat[];
+  partnerKnown: boolean;
+  /** The seat that took the trick, once it has been played out. */
+  winner?: number | null;
 }) {
-  const played = new Map(decision.table);
-  const lead = decision.table.length ? decision.table[0][0] : seat;
+  const played = new Map(plays);
+  const lead = plays.length ? plays[0][0] : seat;
   const order = [0, 1, 2, 3, 4].map((i) => ((lead - 1 + i) % 5) + 1);
 
   const roleOf = (n: number): string | null => {
     const role = seats.find((s) => s.seat === n)?.role;
     if (role === "picker") return "Picker";
-    if (role === "partner" && (decision.partner_known || n === seat))
-      return "Partner";
+    if (role === "partner" && (partnerKnown || n === seat)) return "Partner";
     return null;
   };
 
   return (
-    <ol
-      className={styles.trick}
-      aria-label="The trick so far, in playing order"
-    >
+    <ol className={styles.trick} aria-label="The trick, in playing order">
       {order.map((n) => {
         const card = played.get(n);
         const you = n === seat;
         const role = roleOf(n);
+        const mark = you
+          ? styles.trickMine
+          : n === winner
+            ? styles.trickWinner
+            : undefined;
         return (
           <li key={n} className={you ? styles.trickYou : undefined}>
             {card ? (
-              <PlayingCard code={card} largeIndex />
+              <PlayingCard code={card} largeIndex className={mark} />
             ) : (
               <span
                 className={`${styles.trickEmpty} ${you ? styles.trickTurn : ""}`}

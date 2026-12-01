@@ -61,6 +61,7 @@ async def hand_review(
                d.action, d.model_action, d.policy, d.is_forced,
                d.expected_score,
                d.oracle_score, d.chosen_score, d.model_score, d.difference,
+               d.chosen_finish, d.model_finish,
                {STANDING_SQL} AS standing
         FROM decision_review d
         WHERE d.game_player_id = $1
@@ -75,6 +76,8 @@ async def hand_review(
             | {
                 "table_cards": _decode(d["table_cards"]),
                 "policy": _decode(d["policy"]),
+                "chosen_finish": _decode(d["chosen_finish"]),
+                "model_finish": _decode(d["model_finish"]),
             }
             for d in decisions
         ],

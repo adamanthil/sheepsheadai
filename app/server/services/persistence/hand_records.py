@@ -47,11 +47,12 @@ WHERE $1::uuid[] IS NULL OR gp.game_id = ANY($1)
 
 PLAYS_SQL = """
 SELECT t.game_id, t.index AS trick, tc.index AS play, gp.position,
-       c.code AS card, tc.is_substituted
+       c.code AS card, tc.is_substituted, winner.position AS winner
 FROM trick t
 JOIN trick_card tc USING (trick_id)
 JOIN game_player gp USING (game_player_id)
 JOIN card c USING (card_id)
+LEFT JOIN game_player winner ON winner.game_player_id = t.winning_player_id
 WHERE $1::uuid[] IS NULL OR t.game_id = ANY($1)
 ORDER BY t.game_id, t.index, tc.index
 """
@@ -71,6 +72,8 @@ class StoredHand:
     substituted_pick: Set[int]
     # Seats with AI decisions that no flag accounts for (a call or a bury).
     unflagged_ai: Set[int]
+    # Per trick, the seat that took it (None where none was recorded).
+    trick_winners: List[Optional[int]]
 
 
 async def load_hands(
@@ -93,12 +96,15 @@ async def load_hands(
     for g in games:
         gid = g["game_id"]
         tricks: List[List[Tuple[int, str]]] = []
+        winners: List[Optional[int]] = []
         substituted_plays: Set[Tuple[int, int]] = set()
         flagged: Dict[int, int] = {}
         for p in plays_by_game.get(gid, []):
             while len(tricks) <= p["trick"]:
                 tricks.append([])
+                winners.append(None)
             tricks[p["trick"]].append((p["position"], p["card"]))
+            winners[p["trick"]] = p["winner"]
             if p["is_substituted"]:
                 substituted_plays.add((p["position"], p["trick"]))
                 flagged[p["position"]] = flagged.get(p["position"], 0) + 1
@@ -141,6 +147,7 @@ async def load_hands(
                 substituted_plays=substituted_plays,
                 substituted_pick=substituted_pick,
                 unflagged_ai=unflagged_ai,
+                trick_winners=winners,
             )
         )
     return hands

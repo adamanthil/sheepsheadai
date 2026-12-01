@@ -103,6 +103,9 @@ export const handReview: HandReview = {
       difference: null,
       high_trump: { card: "QC", held: true, unseen: 11 },
       partner_known: false,
+      actual_finish: null,
+      chosen_finish: null,
+      model_finish: null,
     },
     {
       index: 1,
@@ -124,6 +127,9 @@ export const handReview: HandReview = {
       difference: null,
       high_trump: { card: "QC", held: true, unseen: 10 },
       partner_known: false,
+      actual_finish: null,
+      chosen_finish: null,
+      model_finish: null,
     },
     {
       index: 2,
@@ -145,6 +151,18 @@ export const handReview: HandReview = {
       difference: -1.2,
       high_trump: { card: "QC", held: true, unseen: 10 },
       partner_known: false,
+      actual_finish: {
+        plays: [
+          [1, "QC"],
+          [2, "QH"],
+          [3, "8D"],
+          [4, "7D"],
+          [5, "9D"],
+        ],
+        winner: 1,
+      },
+      chosen_finish: null,
+      model_finish: null,
     },
     {
       index: 3,
@@ -169,6 +187,36 @@ export const handReview: HandReview = {
       difference: 1.4,
       high_trump: { card: "QD", held: true, unseen: 6 },
       partner_known: false,
+      actual_finish: {
+        plays: [
+          [4, "QH"],
+          [5, "10D"],
+          [1, "AD"],
+          [2, "KD"],
+          [3, "7D"],
+        ],
+        winner: 4,
+      },
+      chosen_finish: {
+        plays: [
+          [4, "QH"],
+          [5, "10D"],
+          [1, "AD"],
+          [2, "8D"],
+          [3, "7D"],
+        ],
+        winner: 4,
+      },
+      model_finish: {
+        plays: [
+          [4, "QH"],
+          [5, "10D"],
+          [1, "QD"],
+          [2, "8D"],
+          [3, "7D"],
+        ],
+        winner: 4,
+      },
     },
   ],
   ai_model: "fixture-model",

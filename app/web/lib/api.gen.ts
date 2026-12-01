@@ -1277,10 +1277,12 @@ export interface components {
         DecisionReviewOut: {
             /** Action */
             action: string;
+            actual_finish: components["schemas"]["TrickFinish"] | null;
             /** Ai Action */
             ai_action: string;
             /** Ai Score */
             ai_score: number | null;
+            chosen_finish: components["schemas"]["TrickFinish"] | null;
             /** Chosen Score */
             chosen_score: number | null;
             /** Difference */
@@ -1297,6 +1299,7 @@ export interface components {
              * @enum {string}
              */
             kind: "pick" | "call" | "under" | "bury" | "play";
+            model_finish: components["schemas"]["TrickFinish"] | null;
             /** Oracle Score */
             oracle_score: number | null;
             /** Partner Known */
@@ -2018,6 +2021,16 @@ export interface components {
              * @enum {string}
              */
             status: "open" | "playing" | "finished";
+        };
+        /** TrickFinish */
+        TrickFinish: {
+            /** Plays */
+            plays: [
+                number,
+                string
+            ][];
+            /** Winner */
+            winner: number;
         };
         /** UpdatePlayerRequest */
         UpdatePlayerRequest: {

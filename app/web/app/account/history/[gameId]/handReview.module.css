@@ -314,6 +314,10 @@
   display: none;
 }
 .detail {
+  /* One measure for everything in a decision, set by the trick and its
+     toggle, so the sections line up instead of each finding its own
+     width. */
+  --detail-measure: 440px;
   grid-column: 2;
   grid-row: 1 / -1;
   min-width: 0;
@@ -324,6 +328,9 @@
   padding: 24px;
   box-sizing: border-box;
 }
+.detail > * {
+  max-width: var(--detail-measure);
+}
 .detailHeadline {
   font-family: var(--font-display);
   font-weight: 400;
@@ -331,9 +338,18 @@
   line-height: 1.1;
   margin: 6px 0 20px;
 }
-/* The trick so far: five seats in playing order, each a small card (or
-   a gap where one has yet to be played) over its seat and, where the
-   table knew it, its role. */
+/* The trick and the toggle that plays it out, one above the other at the
+   full measure. A container, so a narrow detail can fold the toggle. */
+.trickBlock {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0 0 22px;
+}
+/* The trick: five seats in playing order, each a small card (or a gap
+   where one has yet to be played) over its seat and, where the table
+   knew it, its role. */
 .trick {
   --pc-w: 38px;
   display: grid;
@@ -341,8 +357,7 @@
   gap: 6px;
   list-style: none;
   padding: 0;
-  margin: 0 0 22px;
-  max-width: 380px;
+  margin: 0;
 }
 .trick li {
   display: flex;
@@ -373,6 +388,60 @@
 }
 .trickYou .trickSeat {
   color: var(--ink);
+}
+/* The player's card keeps the ink ring in every view, so the decision
+   stays the loudest thing in the row; the card that took the trick gets
+   only a firmer edge. Two classes, to outrank the card's own border. */
+.trick .trickMine {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 1px var(--ink);
+}
+.trick .trickWinner {
+  border-color: var(--rule-strong);
+}
+/* Which trick is shown: a quiet segmented toggle, the choice on a raised
+   chip. */
+.trickViews {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  background: var(--bg-page);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+}
+.trickView {
+  flex: 1 1 auto;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  padding: 7px 9px;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.trickView:hover {
+  color: var(--ink);
+}
+.trickView:focus-visible {
+  outline: 2px solid var(--accent-soft);
+  outline-offset: 1px;
+}
+.trickView[aria-pressed="true"] {
+  background: var(--bg-card);
+  border-color: var(--card-edge);
+  box-shadow: var(--shadow-1);
+  color: var(--ink);
+}
+/* Too narrow for four across: two by two. */
+@container (width < 420px) {
+  .trickViews {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .trick .trickRole {
   font-size: 9px;

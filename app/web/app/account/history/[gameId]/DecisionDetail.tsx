@@ -17,6 +17,7 @@ import {
   decisionVerdict,
   type PartnerLine,
   tone,
+  trickViews,
 } from "../../../../lib/review";
 import { signed } from "../../../../lib/format";
 import type { DecisionReview, HandSeat } from "../../../../lib/types";
@@ -75,6 +76,10 @@ export default function DecisionDetail({
       : action === decision.action,
   );
   const unlisted = decision.policy.length - likely.length;
+  // The trick as it stood, or played out one of the ways the review kept.
+  const views = trickViews(decision);
+  const [viewKey, setViewKey] = React.useState("decision");
+  const finish = views.find((v) => v.key === viewKey)?.finish ?? null;
 
   return (
     <>
@@ -88,7 +93,34 @@ export default function DecisionDetail({
       {decision.kind === "play" && (
         <>
           <div className={styles.sectionLabel}>The trick</div>
-          <TrickRow decision={decision} seat={seat} seats={seats} />
+          <div className={styles.trickBlock}>
+            <TrickRow
+              plays={finish ? finish.plays : decision.table}
+              seat={seat}
+              seats={seats}
+              partnerKnown={decision.partner_known}
+              winner={finish?.winner}
+            />
+            {views.length > 0 && (
+              <div
+                className={styles.trickViews}
+                role="group"
+                aria-label="Show the trick"
+              >
+                {views.map((v) => (
+                  <button
+                    key={v.key}
+                    type="button"
+                    className={styles.trickView}
+                    aria-pressed={v.key === viewKey}
+                    onClick={() => setViewKey(v.key)}
+                  >
+                    {v.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </>
       )}
 
