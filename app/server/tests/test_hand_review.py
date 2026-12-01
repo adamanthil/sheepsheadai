@@ -108,6 +108,28 @@ def test_a_hand_the_model_played_agrees_with_it_everywhere(agent):
     assert all(d.oracle_score is not None for d in review.decisions)
 
 
+def test_each_card_play_keeps_its_trick_played_out(agent):
+    record = play_hand(agent, seed=11, override=seat_one_picks)
+
+    decisions = review_hand(agent, record, seats=[1, 2, 3, 4, 5]).decisions
+
+    plays = [d for d in decisions if d.kind == "play"]
+    assert len(plays) == 30
+    for d in plays:
+        assert d.trick is not None and d.model_finish is not None
+        # The model played every seat, so its finish is what happened.
+        recorded = [
+            (seat, UNDER_TOKEN if card == record.under_card else card)
+            for seat, card in record.tricks[d.trick]
+        ]
+        assert d.model_finish.plays == recorded
+        assert d.model_finish.plays[: len(d.table)] == d.table
+        # Nothing of the seat's own to play out where it took the model's card.
+        assert d.chosen_finish is None
+    others = [d for d in decisions if d.kind != "play"]
+    assert all(d.model_finish is None for d in others)
+
+
 def test_the_picker_is_reviewed_through_call_and_bury(agent):
     record = play_hand(agent, seed=11, override=seat_one_picks)
     assert record.picker == 1
@@ -148,6 +170,12 @@ def test_a_different_choice_is_compared_after_both_branches(agent):
     assert d.kind == "play" and not d.forced
     assert d.action == d.policy[-1][0] and d.model_action == d.policy[0][0]
     assert d.chosen is not None and d.model is not None
+    # The trick played out from each card: the seat's own card, then the
+    # model's, in seat 3's place.
+    assert d.chosen_finish is not None and d.model_finish is not None
+    chosen = dict(d.chosen_finish.plays)
+    assert f"PLAY {chosen[3]}" == d.action
+    assert f"PLAY {dict(d.model_finish.plays)[3]}" == d.model_action
 
 
 def test_a_pick_the_model_would_pass_is_read_over_every_blind(agent):

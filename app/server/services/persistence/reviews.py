@@ -15,13 +15,19 @@ from uuid import UUID
 
 import asyncpg
 
-from server.services.hand_review import DecisionReview
+from server.services.hand_review import DecisionReview, TrickFinish
 from server.services.persistence.pool import Querier
 from server.services.review_bands import summarize
 
 # A hand is given up on after failing this many times for an unexpected
 # reason. A record the engine cannot follow fails at once: it never will.
 MAX_ATTEMPTS = 2
+
+
+def _finish_json(finish: Optional[TrickFinish]) -> Optional[str]:
+    if finish is None:
+        return None
+    return json.dumps({"plays": finish.plays, "winner": finish.winner})
 
 
 @dataclass(frozen=True)
@@ -118,9 +124,9 @@ async def store_review(
                 game_player_id, index, ai_model_id, kind, trick_index, hand,
                 table_cards, action, model_action, policy, is_forced,
                 expected_score, win_prob, oracle_score, chosen_score,
-                model_score)
+                model_score, chosen_finish, model_finish)
             VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10::jsonb,
-                    $11, $12, $13, $14, $15, $16)
+                    $11, $12, $13, $14, $15, $16, $17::jsonb, $18::jsonb)
             """,
             [
                 (
@@ -140,6 +146,8 @@ async def store_review(
                     d.oracle_score,
                     d.chosen.score if d.difference is not None and d.chosen else None,
                     d.model.score if d.difference is not None and d.model else None,
+                    _finish_json(d.chosen_finish),
+                    _finish_json(d.model_finish),
                 )
                 for d in decisions
             ],

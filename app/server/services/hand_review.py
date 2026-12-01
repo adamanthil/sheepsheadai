@@ -29,6 +29,10 @@ of the hand at that point, where the model has one: what the hand was
 worth with every card known, which moves at once when a play costs
 something the seat cannot yet see.
 
+Each card played also carries its trick played to the end by the model:
+from the seat's card, with the model playing every seat after it, and from
+the model's card the same way. (How it really went is in the record.)
+
 Every forward pass takes one turn at the server's inference gate, so a
 review running beside live tables never holds them up for longer than a
 single step.
@@ -99,6 +103,15 @@ class Readout:
     terminal: bool = False
 
 
+@dataclass(frozen=True)
+class TrickFinish:
+    """A trick played to its last card: the (seat, card) plays in the order
+    they were made, and the seat that took it."""
+
+    plays: List[Tuple[int, str]]
+    winner: int
+
+
 @dataclass
 class DecisionReview:
     seat: int
@@ -132,6 +145,12 @@ class DecisionReview:
     # Expected score at the decision with every card known (the oracle
     # critic); None for a model without one.
     oracle_score: Optional[float] = None
+    # Card plays only: the trick played to its end from the seat's card,
+    # with the model playing every seat after it, and from the model's card
+    # the same way. chosen_finish is None where the seat played the model's
+    # card: it would be model_finish again.
+    chosen_finish: Optional[TrickFinish] = None
+    model_finish: Optional[TrickFinish] = None
 
     @property
     def agreed(self) -> bool:
@@ -278,6 +297,16 @@ def _cards_on_table(game: Game) -> List[Tuple[int, str]]:
     ]
 
 
+def _finished_trick(game: Game, trick: int) -> TrickFinish:
+    """Trick ``trick`` of ``game``, which has been played to its last card."""
+    leader = game.leaders[trick]
+    seats = [((leader - 1 + k) % 5) + 1 for k in range(5)]
+    return TrickFinish(
+        plays=[(seat, game.history[trick][seat - 1]) for seat in seats],
+        winner=game.trick_winners[trick],
+    )
+
+
 class _Reviewer:
     def __init__(self, agent: PPOAgent, record: HandRecord) -> None:
         self.agent = agent
@@ -353,6 +382,30 @@ class _Reviewer:
             self.observe_trick_end(game)
         score = float(player.get_score())
         return Readout(win_prob=1.0 if score > 0 else 0.0, score=score, terminal=True)
+
+    def finish_trick(self, game: Game, seat: int, action_id: int) -> TrickFinish:
+        """The trick in progress once ``seat`` plays ``action_id`` and the
+        model plays every seat after it."""
+        memories = self.agent.snapshot_player_memories()
+        try:
+            game = copy.deepcopy(game)
+            trick = game.current_trick
+            game.players[seat - 1].act(action_id)
+            while game.current_trick == trick:
+                actor = find_actor(game)
+                if actor is None:
+                    raise ReplayError("no seat to act in an unfinished trick")
+                move, _, _ = self.agent.act(
+                    observation_for(actor, self.agent),
+                    valid_actions=actor.get_valid_action_ids(),
+                    player_id=actor.position,
+                    deterministic=True,
+                )
+                self.evaluations += 1
+                actor.act(move)
+            return _finished_trick(game, trick)
+        finally:
+            self.agent.restore_player_memories(memories)
 
     def pick_over_blinds(self, game: Game, seat: int) -> Readout:
         """PICK, averaged over every blind the seat cannot rule out."""
@@ -481,6 +534,10 @@ def review_hand(
             )
             if not review.agreed or (every_pick and kind == "pick"):
                 reviewer.compare(game, seat, review, chosen_ids, model_ids)
+            if kind == "play":
+                review.model_finish = reviewer.finish_trick(game, seat, model_ids[0])
+                if not review.agreed:
+                    review.chosen_finish = reviewer.finish_trick(game, seat, action_id)
             result.decisions.append(review)
             oracle_marks[seat].append((len(oracle_events[seat]), review))
         else:
