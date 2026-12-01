@@ -84,7 +84,9 @@ class LeagueConfig:
 
     generation_episodes: int = 1_000_000
     min_generations: int = 3
-    max_generations: int = 10
+    # 1.0 handed off after eight; generations past that are untested as a
+    # search prior.
+    max_generations: int = 8
     seed_copies: int = 4  # sample_table draws without replacement
     update_interval: int | None = None  # None = LeagueHyperparams
     save_interval: int = 50_000
@@ -102,9 +104,12 @@ class LeagueConfig:
     worker_device: str | None = None
     worker_compile: str | None = None
     # Handoff rule: continue while the duplicate h2h gain over the previous
-    # generation is >= h2h_min_gain with the CI lower bound above zero.
-    h2h_deals: int = 2_000  # per mode
-    h2h_min_gain: float = 0.02
+    # generation is >= h2h_min_gain with the CI lower bound above zero. The
+    # bar is search's yield over one 15-hour generation, which 1.0's
+    # iterations put between +0.002 and +0.013 (2.0 plan log, 12-01); the
+    # deals give an SE near 0.0045, enough to resolve it.
+    h2h_deals: int = 16_000  # per mode
+    h2h_min_gain: float = 0.01
     h2h_ci_z: float = 2.0
     # Absolute yardstick (recorded; the gen-2 review gate reads it).
     panel: list[str] = field(default_factory=lambda: panel_files("PANEL-A"))

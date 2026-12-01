@@ -922,8 +922,8 @@ and limited critic, with the recurrent oracle.
 Bootstrap about 8 hours, then two panel reads (1 hour); oracle dataset and the four
 gate fits about 4–6 hours (1.0's stage hours on this machine). League and corpus
 measured on 2.0 hybrid checkpoints on 11-29, CPU workers: each league generation
-about 16 hours (generation 1 about 21, with the shadow critic to 200k), three to ten
-generations (1.0 took eight); each policy iteration about 40 hours of corpus, then
+about 16 hours (generation 1 about 21, with the shadow critic to 200k), three to eight
+generations (1.0 took eight; the cap was ten until 12-01); each policy iteration about 40 hours of corpus, then
 distill, cert and the bidding phase, so 2 to 2.5 days (1.0 took six iterations);
 final about an hour and the exploitability audit. About three to four weeks, against
 the six planned from 1.0's hours.
@@ -1118,3 +1118,29 @@ read at the WRONG nodes (§7.1 there) has not been run.
     (only `search` and `program` differ, at the commits that say so), and two
     rehearsals to `PROGRAM FINISHED`, one keeping the candidate oracle and one
     adopting the control.
+- **2026-12-01.** League handoff rule changed at the generation-3 boundary of
+  `202611_recall_v2` (operator). The run to that point: bootstrap level with 1.0
+  (composite −0.223 against −0.230); generation 1 at +0.023 and generation 2 at +0.071,
+  each about 0.03 behind 1.0's re-read on the same deals (−0.033 ± 0.011, −0.027 ±
+  0.011), the generation-2 gap all on PANEL-B; conventions and memory ahead of 1.0 at
+  both boundaries. Generations take 13.5–19 hours against 1.0's 55.
+  - *Head-to-head bar +0.020 → +0.010.* The bar is search's yield at equal compute,
+    and +0.020 was set for a two-day generation. Over a 15-hour generation, 1.0's
+    iterations put that yield between +0.002 (realised, about +0.04 over five
+    iterations) and +0.007 (the design figure, +0.026 per 2.5 days); twice the design
+    figure gives +0.013. 2.0 has no measurement of its own before the handoff, so
+    +0.010 is a judgment inside that range, taken from the upper end so that an error
+    hands off early. The same bar still triggers the entropy step.
+  - *Deals 2,000 → 16,000 per mode.* At 2,000 the SE is about 0.012 and the 2-SE
+    condition alone asks for +0.025; at 16,000 it is about 0.0045. The read takes about
+    27 minutes instead of 3.5.
+  - *Cap 10 → 8.* More generations sharpen the prior that search starts from. 1.0
+    handed off after eight (median play logit spread 3.1) and iteration 1 still
+    installed +0.020 play-only; nine and ten are untested. The low-mass share at
+    convention nodes, the quantity §5.1 of the 1.0 design names, is not read at
+    boundaries in either run.
+  - *Handover.* The orchestrator that launched generation 3 was stopped during its
+    training; a waiter (`runs/202611_recall_v2/resume_after_gen3.sh`) relaunches it at
+    the boundary with `config_handover_gen3.json`. The three values are also the
+    program's defaults from this commit, cherry-picked onto the run's branch, so a
+    relaunch by run name keeps them. Generation 3's training hours are under-recorded.

@@ -5,13 +5,12 @@ recorded numbers (Training_Program_Redesign §5; pre-registered 2026-09-02).
 League phase — the marginal-value handoff rule. Continue policy gradient
 while the duplicate h2h gain over the previous generation is at least
 ``min_gain`` with the CI lower bound above zero; the bar is search's
-measured yield at equal compute (+0.026 per ~2.5-day iteration). Applied to
-the July retention run it passes generations 1, 2 and 5 and fails 3, 4, 6,
-7, 8 — exactly the generations that paid. The first failing generation
-(after the floor) fires the single play-target entropy step; a second
-failure hands off to search. A fresh-deal confirmation guards a noise miss
-(at 2,000 deals/mode the SE is ~0.012, so a true +0.02 passes about half
-the time).
+yield at equal compute. 1.0 set it at +0.02 for a two-day generation
+(+0.026 per ~2.5-day iteration); 2.0's generations take about 15 hours, so
+its program sets +0.01 (LeagueConfig). The first failing generation (after
+the floor) fires the single play-target entropy step; a second failure
+hands off to search. A fresh-deal confirmation guards a noise miss: a true
+gain at the bar passes one read about half the time.
 
 The handoff checkpoint is the last generation wholly at a SETTLED entropy
 target: E7 found the two deepest wrong-side lock-ins at the two transition
@@ -30,10 +29,10 @@ from typing import Optional, Sequence
 
 @dataclass(frozen=True)
 class HandoffRuleConfig:
-    min_gain: float = 0.02
+    min_gain: float = 0.01
     ci_z: float = 2.0
     min_generations: int = 3
-    max_generations: int = 10
+    max_generations: int = 8
 
 
 def gain_improving(edge: float, se: float, cfg: HandoffRuleConfig) -> bool:
