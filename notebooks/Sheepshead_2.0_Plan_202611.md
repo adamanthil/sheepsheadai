@@ -1113,7 +1113,7 @@ read at the WRONG nodes (§7.1 there) has not been run.
     included; read caches are keyed by generation or iteration index only; bidding,
     distill and the exploit audit restart from zero after a crash; the bootstrap's
     dispatch window overshoots (26 transitions per game assumed, about 34.5
-    measured); snapshots keep the rollout buffer (about 50 MB each).
+    measured).
   - *Verified on the final code:* both suites, lint and types, the golden check
     (only `search` and `program` differ, at the commits that say so), and two
     rehearsals to `PROGRAM FINISHED`, one keeping the candidate oracle and one
