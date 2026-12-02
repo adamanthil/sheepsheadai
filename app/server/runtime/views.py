@@ -10,7 +10,7 @@ import numpy as np
 
 from server.runtime.models import Table
 from server.runtime.scores import assign_score_columns
-from server.runtime.seats import GAME_SEATS, SEATS_PER_HAND
+from server.runtime.seats import GAME_SEATS
 from sheepshead.game import ACTION_IDS, Game
 from sheepshead.views import build_player_state
 
@@ -109,11 +109,11 @@ def record_hand_result(table: Table) -> None:
         return
 
     # A hand dealt outside deal_flow._deal (tests, mostly) has no columns yet.
-    if len(table.seat_columns) < SEATS_PER_HAND:
+    if any(place.column is None for place in table.lineup.values()):
         assign_score_columns(table)
     multiplier = int(table.score_multiplier)
     for i in GAME_SEATS:
-        column = table.seat_columns[i]
+        column = table.lineup[i].column or ""
         pscore = int(table.game.players[i - 1].get_score()) * multiplier
         table.running_scores[column] = table.running_scores.get(column, 0) + pscore
     table.results_counted = True
@@ -142,7 +142,7 @@ def record_hand_result(table: Table) -> None:
             entry["bySeat"][i] = {
                 "name": pub["seats"][i],
                 "id": pub["seatOccupants"][i],
-                "column": table.seat_columns[i],
+                "column": table.lineup[i].column,
                 "score": score,
             }
             entry["sum"] += score

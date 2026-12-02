@@ -85,6 +85,9 @@ class Place:
     # A mid-hand newcomer who takes the place over from the AI at the next
     # deal (runtime.seating.seat_queued_joiners); they watch until then.
     incoming: Optional[str] = None
+    # The score column the place's hands add to (runtime.scores); None
+    # until it is first dealt in.
+    column: Optional[str] = None
 
     @property
     def occupant_id(self) -> str:
@@ -187,8 +190,6 @@ class Table:
     # places and the rest in seat order at its first deal
     # (runtime.scores). Results-history entries name their block by index.
     score_segments: List[Dict[str, Any]] = field(default_factory=list)
-    # Seat -> score column of the hand in play (or the last one)
-    seat_columns: Dict[int, str] = field(default_factory=dict)
     # Pending disconnect replacement tasks keyed by human client_id
     disconnect_tasks: Dict[str, asyncio.Task] = field(default_factory=dict)
     # Last join/leave notice per player (monotonic), for the notice
@@ -332,7 +333,7 @@ class Table:
         # the seat's column they will leave behind at the next deal.
         running_by_seat = {}
         for i, occ in seats.items():
-            column = self.seat_columns.get(i)
+            column = self.lineup[i].column
             if humans[i] is not None and self.score_column_key(occ) != column:
                 column = None
             running_by_seat[i] = int(self.running_scores.get(column or "", 0))

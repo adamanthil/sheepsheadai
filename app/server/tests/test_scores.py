@@ -5,7 +5,7 @@ from __future__ import annotations
 from server.runtime.dealing import new_game_for_table
 from server.runtime.models import OwnerState, Table
 from server.runtime.places import come_back, forget, step_away
-from server.runtime.scores import assign_score_columns, rotate_score_columns
+from server.runtime.scores import assign_score_columns
 from server.runtime.seats import GAME_SEATS
 from server.runtime.views import record_hand_result
 from server.tests.table_setup import ai_table, sit
@@ -36,7 +36,6 @@ def _play_hand(table: Table) -> None:
 
 def _next_deal(table: Table) -> None:
     table.seat_the_deal(table.next_dealer())
-    rotate_score_columns(table)
     _deal(table)
 
 
@@ -93,7 +92,7 @@ def test_a_player_back_from_a_drop_keeps_their_block():
     _next_deal(table)
 
     assert len(table.score_segments) == 1
-    assert table.seat_columns[5] == "p-ann"
+    assert table.lineup[5].column == "p-ann"
 
 
 def test_a_newcomer_dealt_in_opens_a_new_block_from_zero():

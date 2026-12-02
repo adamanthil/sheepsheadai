@@ -16,7 +16,7 @@ from server.runtime.dealing import new_game_for_table, refresh_table_agent
 from server.runtime.models import ClientConn, Table
 from server.runtime.places import home_seat, pick_join_seat, take_over
 from server.runtime.rules import plays_doublers
-from server.runtime.scores import assign_score_columns, rotate_score_columns
+from server.runtime.scores import assign_score_columns
 from server.runtime.seating import (
     schedule_ai_replacement_for_disconnected_human,
     seat_queued_joiners,
@@ -103,7 +103,6 @@ def _seat_the_host(table: Table) -> ClientConn | None:
 def _pass_the_deal(table: Table) -> None:
     """Pass the deal to the left and seat the places for it."""
     table.seat_the_deal(table.next_dealer())
-    rotate_score_columns(table)
 
 
 def _deal(table: Table) -> Game:

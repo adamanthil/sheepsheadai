@@ -1,10 +1,10 @@
-"""Score columns: whose running total each seat's hand adds to.
+"""Score columns: whose running total each place's hands add to.
 
 Running scores count over a block of hands played by one set of players.
-A seat's column follows its occupant as the deal rotates the seats, and
-stays with the seat while the AI stands in for a player who dropped, timed
-out, or left -- their seat is kept, so their total carries on. Only a
-newcomer dealt into a seat starts a new block, from 0, at that deal; a
+A column belongs to a place, so it goes round the table with it, and
+stays with it while the AI stands in for a player who dropped, timed out,
+or left -- their place is kept, so their total carries on. Only a
+newcomer dealt into a place starts a new block, from 0, at that deal; a
 hand they took over mid-way stays in the block it was dealt in. Everyone
 carried into the new block keeps their place in the scores table, so a
 column can be read down across blocks; newcomers fill the places left.
@@ -17,42 +17,49 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
-from server.runtime.models import Table
-from server.runtime.seats import GAME_SEATS, seat_after
+from server.runtime.models import Place, Table
 
 
 def assign_score_columns(table: Table) -> None:
-    """Give each seat its score column for the hand being dealt, opening a
-    new block when someone new is dealt in. Call once the seats are final
-    for the deal (after the rotation). Caller holds ``table.state_lock``."""
-    columns: Dict[int, str] = {}
-    newcomer = not table.score_segments
-    for seat in GAME_SEATS:
-        occ = table.seats.get(seat) or ""
-        prev = table.seat_columns.get(seat)
-        if occ in table.clients:
-            columns[seat] = table.score_column_key(occ)
-            newcomer = newcomer or columns[seat] != prev
-        else:
-            columns[seat] = prev or occ
-    if newcomer:
-        columns = {seat: _fresh_column(table, seat) for seat in GAME_SEATS}
-        names = table.to_public_dict()["seats"]
-        # A column held for a player still at the table is theirs, even
-        # while the AI stands in for them.
-        humans = {table.score_column_key(cid) for cid in table.clients}
-        dealt = [
-            {
-                "id": columns[seat],
-                "name": names[seat] or f"Seat {seat}",
-                "ai": columns[seat] not in humans,
-            }
-            for seat in GAME_SEATS
-        ]
-        previous = table.score_segments[-1]["columns"] if table.score_segments else []
-        table.score_segments.append({"columns": _keep_places(previous, dealt)})
-        table.running_scores = {}
-    table.seat_columns = columns
+    """Give each place dealt in its score column for the hand, opening a
+    new block when someone new is dealt in. Call once the lineup is final
+    for the deal. Caller holds ``table.state_lock``."""
+    if _newcomer_dealt_in(table):
+        _open_block(table)
+    for place in table.lineup.values():
+        if place.column is None:
+            place.column = place.occupant_id
+
+
+def _newcomer_dealt_in(table: Table) -> bool:
+    """Whether a player is dealt into a place whose column isn't theirs."""
+    if not table.score_segments:
+        return True
+    return any(
+        place.occupant_id in table.clients
+        and table.score_column_key(place.occupant_id) != place.column
+        for place in table.lineup.values()
+    )
+
+
+def _open_block(table: Table) -> None:
+    """Start a new block of hands, every column from 0."""
+    for place in table.places:
+        place.column = _fresh_column(table, place)
+    # A column held for a player still at the table is theirs, even while
+    # the AI stands in for them.
+    humans = {table.score_column_key(cid) for cid in table.clients}
+    dealt = [
+        {
+            "id": place.column,
+            "name": table.occupant_name(place.occupant_id) or f"Seat {seat}",
+            "ai": place.column not in humans,
+        }
+        for seat, place in table.lineup.items()
+    ]
+    previous = table.score_segments[-1]["columns"] if table.score_segments else []
+    table.score_segments.append({"columns": _keep_places(previous, dealt)})
+    table.running_scores = {}
 
 
 def _keep_places(
@@ -72,18 +79,8 @@ def _keep_places(
     return [c if c is not None else next(rest) for c in places]
 
 
-def rotate_score_columns(table: Table) -> None:
-    """Move each seat's column down a seat with its occupant, as
-    deal_flow._pass_the_deal does, seat 1's into seat 5."""
-    old = dict(table.seat_columns)
-    table.seat_columns = {
-        i: old[seat_after(i)] for i in GAME_SEATS if seat_after(i) in old
-    }
-
-
-def _fresh_column(table: Table, seat: int) -> str:
-    """A seat's column in a new block: its player's own, or, for an AI
+def _fresh_column(table: Table, place: Place) -> str:
+    """A place's column in a new block: its player's own, or, for an AI
     standing in for a player still at the table, that player's."""
-    place = table.lineup[seat]
     owner = place.owner if place.owner in table.clients else None
     return table.score_column_key(owner or place.occupant_id)
