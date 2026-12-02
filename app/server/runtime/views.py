@@ -108,7 +108,7 @@ def record_hand_result(table: Table) -> None:
     if not table.game or table.results_counted:
         return
 
-    # A hand dealt outside games._deal (tests, mostly) has no columns yet.
+    # A hand dealt outside deal_flow._deal (tests, mostly) has no columns yet.
     if len(table.seat_columns) < SEATS_PER_HAND:
         assign_score_columns(table)
     multiplier = int(table.score_multiplier)

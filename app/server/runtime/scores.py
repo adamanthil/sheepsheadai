@@ -74,7 +74,7 @@ def _keep_places(
 
 def rotate_score_columns(table: Table) -> None:
     """Move each seat's column down a seat with its occupant, as
-    games._pass_the_deal does, seat 1's into seat 5."""
+    deal_flow._pass_the_deal does, seat 1's into seat 5."""
     old = dict(table.seat_columns)
     table.seat_columns = {
         i: old[seat_after(i)] for i in GAME_SEATS if seat_after(i) in old

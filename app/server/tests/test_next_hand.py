@@ -8,7 +8,7 @@ import httpx2
 import pytest
 from fastapi import Request
 
-import server.api.games as games
+import server.runtime.deal_flow as deal_flow
 import server.runtime.dealing as dealing
 from server.api.auth import PlayerIdentity, current_player
 from server.runtime.manager import tables
@@ -57,10 +57,10 @@ async def client(app, monkeypatch):
     async def noop(*args, **kwargs):
         return None
 
-    monkeypatch.setattr(games, "get_db_pool", lambda: object())
-    monkeypatch.setattr(games, "ensure_game_table", noop)
-    monkeypatch.setattr(games, "persist_started_game", noop)
-    monkeypatch.setattr(games, "schedule_ai_turns", lambda *a, **k: None)
+    monkeypatch.setattr(deal_flow, "get_db_pool", lambda: object())
+    monkeypatch.setattr(deal_flow, "ensure_game_table", noop)
+    monkeypatch.setattr(deal_flow, "persist_started_game", noop)
+    monkeypatch.setattr(deal_flow, "schedule_ai_turns", lambda *a, **k: None)
     monkeypatch.setattr(dealing, "build_table_agent", lambda s: object())
 
     def fake_player(request: Request) -> PlayerIdentity:

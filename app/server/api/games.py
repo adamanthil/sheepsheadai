@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import time
+from typing import Any, Coroutine
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
@@ -17,42 +18,26 @@ from server.api.schemas import (
 from server.api.tables import require_client, require_host
 from server.realtime.broadcast import (
     broadcast_table_state,
-    broadcast_table_update,
 )
-from server.realtime.chat import emit_bid_chat_message, post_presence_notice
+from server.realtime.chat import emit_bid_chat_message
 from server.runtime.ai_loop import schedule_ai_turns
 from server.runtime.ai_move import observe_human_decision, observe_trick_end
+from server.runtime.deal_flow import DealRefused, deal_first_hand, deal_next_hand
 from server.runtime.dealing import (
     hand_passed_out,
-    new_game_for_table,
     redeal_passed_out_hand,
-    refresh_table_agent,
 )
 from server.runtime.lifecycle import finish_hand, is_draining
 from server.runtime.manager import tables
-from server.runtime.models import ClientConn, Table
-from server.runtime.rules import plays_doublers
-from server.runtime.scores import assign_score_columns, rotate_score_columns
-from server.runtime.seating import (
-    home_seat,
-    pick_join_ai_seat,
-    schedule_ai_replacement_for_disconnected_human,
-    seat_queued_joiners,
-)
-from server.runtime.seats import GAME_SEATS, seat_after
-from server.runtime.timing import FIRST_AI_MOVE_DELAY_SECONDS
 from server.runtime.turn_timer import cancel_turn_timer
 from server.runtime.views import (
     get_actor_seat,
     get_valid_action_ids_for_seat,
 )
-from server.services.persistence.game_table import ensure_game_table
 from server.services.persistence.games import fire_game_hooks
-from server.services.persistence.hand_setup import persist_started_game
-from server.services.persistence.pool import get_db_pool
 from server.services.persistence.snapshots import capture_post_state, capture_pre_state
 from sheepshead.agent.observation import observation_for
-from sheepshead.game import ACTION_LOOKUP, Game
+from sheepshead.game import ACTION_LOOKUP
 
 router = APIRouter()
 
@@ -74,20 +59,7 @@ async def start_game(
         raise HTTPException(status_code=503, detail="server_restarting")
     require_host(table, req.client_id, identity)
 
-    async with table.state_lock:
-        # Status is re-checked under the lock so a double-submit cannot
-        # build two Games for one table.
-        if table.status != "open":
-            raise HTTPException(status_code=400, detail="already_started")
-        _require_full_table(table)
-        # The first deal waits for the host to sit down.
-        if not table.host_client_id or all(
-            table.seats[i] != table.host_client_id for i in GAME_SEATS
-        ):
-            raise HTTPException(status_code=400, detail="host_not_seated")
-        game = _deal(table)
-
-    await _announce_deal(table, game)
+    await _deal_or_refuse(deal_first_hand(table))
     return table.to_public_dict()
 
 
@@ -118,110 +90,20 @@ async def next_hand(
         raise HTTPException(status_code=503, detail="server_restarting")
     require_host(table, req.client_id, identity)
 
-    async with table.state_lock:
-        if table.settling:
-            raise HTTPException(status_code=409, detail="table_closing")
-        # Mid-hand this would throw away a live deal unrecorded, letting a
-        # host erase a losing hand. Also what a double-submit sees.
-        if table.hand_in_play:
-            raise HTTPException(status_code=409, detail="hand_in_progress")
-        # Only a hand finish_hand has recorded is followed by another.
-        if table.status != "finished" or table.game is None:
-            raise HTTPException(status_code=400, detail="no_hand_finished")
-        host = _seat_the_host(table)
-        joiners = seat_queued_joiners(table)
-        _require_full_table(table)
-        _pass_the_deal(table)
-        game = _deal(table)
-
-    # Seated by this request rather than a reconnect: if the socket
-    # doesn't come back, the AI takes the seat again after the usual grace.
-    if host is not None and not host.connected:
-        schedule_ai_replacement_for_disconnected_human(table, host.client_id)
-    for conn, _ in joiners:
-        await post_presence_notice(table, conn, "took a seat", toast=False)
-    await _announce_deal(table, game)
+    await _deal_or_refuse(deal_next_hand(table))
     return table.to_public_dict()
 
 
-def _seat_the_host(table: Table) -> ClientConn | None:
-    """Sit an unseated host back down and return them, or None if the host
-    is already seated or every seat is held by another human (the hand is
-    then dealt with the host watching).
-
-    Their own seat if the AI holds it for them, else the first AI seat not
-    held for someone else. Caller holds ``state_lock``.
-    """
-    host = table.clients.get(table.host_client_id or "")
-    if host is None or host.seat is not None:
-        return None
-    seat = home_seat(table, host) or pick_join_ai_seat(table)
-    if seat is None:
-        return None
-    ai = table.seats[seat]
-    table.seats[seat] = host.client_id
-    host.seat = seat
-    host.home_occupant = None
-    host.timeout_strikes = 0
-    # The AI they displaced is the one that stands in for them next time.
-    if ai is not None:
-        table.reserved_ai_by_human[host.client_id] = ai
-    return host
+# A refusal is a 400 unless the request raced the table's own state.
+_CONFLICTS = {"table_closing", "hand_in_progress"}
 
 
-def _require_full_table(table: Table) -> None:
-    """Refuse a deal unless every seat is filled."""
-    if not all(table.seats[i] for i in GAME_SEATS):
-        raise HTTPException(status_code=400, detail="not_enough_players")
-
-
-def _pass_the_deal(table: Table) -> None:
-    """Rotate every occupant down a seat, seat 1's into seat 5.
-
-    The dealer is always seat 5, so this passes the deal to the left.
-    """
-    old = {i: table.seats[i] for i in GAME_SEATS}
-    for i in GAME_SEATS:
-        occ = old[seat_after(i)]
-        table.seats[i] = occ
-        if occ and occ in table.clients:
-            table.clients[occ].seat = i
-    rotate_score_columns(table)
-
-
-def _deal(table: Table) -> Game:
-    """Deal a fresh hand at the table. Caller holds ``state_lock``."""
-    game = new_game_for_table(table)
-    table.game = game
-    table.status = "playing"
-    table.ever_dealt = True
-    table.hand_finished_at = None
-    table.results_counted = False
-    # A fresh hand is played for the base stake; only a passed-out
-    # doublers deal raises it, and only until that hand is played out.
-    table.doublings = 0
-    table.pass_out_count = 0
-    assign_score_columns(table)
-
-    refresh_table_agent(table)
-    return game
-
-
-async def _announce_deal(table: Table, game: Game) -> None:
-    """Show everyone the new hand, set the AI moving, and record it."""
-    await broadcast_table_update(table)
-    await broadcast_table_state(table)
-    schedule_ai_turns(table, initial_delay=FIRST_AI_MOVE_DELAY_SECONDS)
-
-    pool = get_db_pool()
-    await ensure_game_table(
-        pool,
-        table.id,
-        table.name,
-        plays_doublers(table.rules),
-        creator_player_id=table.creator_player_id,
-    )
-    await persist_started_game(pool, table, game)
+async def _deal_or_refuse(deal: Coroutine[Any, Any, None]) -> None:
+    try:
+        await deal
+    except DealRefused as refused:
+        status = 409 if refused.reason in _CONFLICTS else 400
+        raise HTTPException(status_code=status, detail=refused.reason)
 
 
 @router.post("/api/tables/{table_id}/action", response_model=OkResponse)
