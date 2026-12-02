@@ -112,7 +112,8 @@ def _remove(table: Table, place: Place) -> None:
         place.retired = True
         return
     table.places.remove(place)
-    if table.status == "open" or place is table.dealer:
+    if table.status == "open":
+        # Before the first deal: seat the places again without it.
         seat_the_deal(table, table.places[-1])
 
 
