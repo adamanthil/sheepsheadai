@@ -15,7 +15,7 @@ from server.api.auth import PlayerIdentity, current_player
 from server.runtime.dealing import new_game_for_table
 from server.runtime.manager import tables
 from server.runtime.models import OwnerState, Table
-from server.runtime.places import step_away, take_over
+from server.runtime.places import step_away, take_over, time_out
 from server.runtime.seats import GAME_SEATS
 from server.services.persistence.sessions import hash_token
 from server.tests.table_setup import ai_table, by_seat, sit
@@ -102,7 +102,7 @@ async def test_timed_out_player_may_only_take_back_their_own_seat(client):
     table, _, spectator = _table_in_play()
     # The turn timer moved them out of the seat ai4 now holds.
     take_over(table, table.lineup[4], "spectator")
-    step_away(table, "spectator", OwnerState.TIMED_OUT)
+    time_out(table, "spectator")
     headers = {"x-test-player": str(spectator)}
 
     elsewhere = await client.post(
@@ -120,25 +120,27 @@ async def test_timed_out_player_may_only_take_back_their_own_seat(client):
     )
     assert home.status_code == 200
     assert table.seats[4] == "spectator"
+    # Back for good: dealt in again from the next deal.
     assert table.lineup[4].owner_state is OwnerState.PLAYING
+    assert table.lineup[4].sits_out is None
 
 
-async def test_timed_out_player_whose_seat_was_taken_may_take_any_ai_seat(client):
+async def test_nobody_else_takes_a_timed_out_players_seat(client):
     table, _, spectator = _table_in_play()
-    # The turn timer moved them out, and someone else has since taken
-    # their seat over.
+    # The turn timer moved them out; the AI plays seat 4 for them.
     take_over(table, table.lineup[4], "spectator")
-    step_away(table, "spectator", OwnerState.TIMED_OUT)
-    sit(table, 4, "other")
+    time_out(table, "spectator")
+    other = uuid.uuid4()
+    sit(table, None, "other", player_id=str(other))
 
     r = await client.post(
         "/api/tables/t/seat",
-        json={"client_id": "spectator", "seat": 1},
-        headers={"x-test-player": str(spectator)},
+        json={"client_id": "other", "seat": 4},
+        headers={"x-test-player": str(other)},
     )
 
-    assert r.status_code == 200
-    assert table.seats[1] == "spectator"
+    assert (r.status_code, r.json()["detail"]) == (409, "seat_owned_by_player")
+    assert table.place_of("spectator") is table.lineup[4]
 
 
 def _with_human_dealt_ai_seat(table: Table) -> None:
@@ -236,7 +238,7 @@ async def test_timed_out_owner_may_take_back_their_human_dealt_seat(client):
     table, seated, _ = _table_in_play()
     table.game_player_is_ai = {1: True, 2: False, 3: True, 4: True, 5: True}
     # The turn timer moved the seat-2 human out; ai2 now plays their row.
-    step_away(table, "seated", OwnerState.TIMED_OUT)
+    time_out(table, "seated")
 
     r = await client.post(
         "/api/tables/t/seat",

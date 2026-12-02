@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 
 from fastapi import WebSocket
 
-from server.runtime.lineup import deal_lineup, next_dealer
+from server.runtime.lineup import Lineup, deal_lineup
 from server.runtime.occupants import Occupant, opening_ai_occupant
 from server.runtime.rules import MAX_STACKED_DOUBLINGS
 from server.runtime.seats import GAME_SEATS, SEATS_PER_HAND
@@ -63,8 +63,17 @@ class OwnerState(StrEnum):
     # Their connection dropped: the AI plays it until they reconnect, when
     # it is theirs again at once.
     DROPPED = "dropped"
-    # The turn timer moved them out: the AI plays it, and it is the one
-    # place they may take back -- unless a newcomer takes it over first.
+    # Out of this hand: dealt out, or moved out by the turn timer. The AI
+    # plays it if it is in the hand.
+    SITTING_OUT = "sitting_out"
+
+
+class SitOut(StrEnum):
+    """Why an owner is dealt out of the hands to come."""
+
+    # They asked to be (Deal me out).
+    CHOSEN = "chosen"
+    # The turn timer moved them out; they may take their seat back.
     TIMED_OUT = "timed_out"
 
 
@@ -82,6 +91,9 @@ class Place:
     # The client the place belongs to, if any.
     owner: Optional[str] = None
     owner_state: OwnerState = OwnerState.PLAYING
+    # Set while the owner is dealt out of the hands to come. A place stays
+    # its owner's while they sit out: nobody else may take it over.
+    sits_out: Optional[SitOut] = None
     # A mid-hand newcomer who takes the place over from the AI at the next
     # deal (runtime.seating.seat_queued_joiners); they watch until then.
     incoming: Optional[str] = None
@@ -101,10 +113,18 @@ class Place:
         return self.occupant_id == self.ai.id
 
     @property
-    def held_for_owner(self) -> bool:
-        """The AI plays it for an owner who may come straight back to it:
-        nobody else may take it over."""
-        return self.owner is not None and self.owner_state is not OwnerState.TIMED_OUT
+    def reclaimable(self) -> bool:
+        """The AI plays the owner's own hand for them, and they may take it
+        back mid-hand: their connection dropped, or the turn timer moved
+        them out."""
+        return (
+            self.owner is not None
+            and self.ai_plays
+            and (
+                self.owner_state is OwnerState.DROPPED
+                or self.sits_out is SitOut.TIMED_OUT
+            )
+        )
 
 
 def _opening_places() -> List[Place]:
@@ -227,20 +247,49 @@ class Table:
 
     def __post_init__(self) -> None:
         if not self.lineup:
-            self.seat_the_deal(self.dealer or self.places[-1])
+            ring = self.places
+            lineup = deal_lineup(len(ring), ring.index(self.dealer or ring[-1]))
+            self.dealer = ring[lineup.dealer]
+            self.lineup = {s: ring[i] for s, i in zip(GAME_SEATS, lineup.seats)}
 
-    def seat_the_deal(self, dealer: Place) -> None:
-        """Seat the places for a deal by ``dealer`` (runtime.lineup)."""
+    def plays_next_deal(self, place: Place) -> bool:
+        """Whether a player will be dealt into ``place`` next deal: it is
+        theirs, they haven't asked to sit out, and they aren't away."""
+        return (
+            place.owner in self.clients
+            and place.sits_out is None
+            and place.owner_state is not OwnerState.DROPPED
+        )
+
+    def deal_roles(self) -> tuple[list[Place], list[Place]]:
+        """The places the AI plays for an absent owner next deal (filling
+        the hand up to five), and the places left out of it altogether.
+
+        An AI place always plays. A player who is dealt out or away has the
+        AI stand in for them only when fewer than five would play without
+        it, the first such places in deal order.
+        """
+        absent = [
+            p
+            for p in self.places
+            if p.owner is not None and not self.plays_next_deal(p)
+        ]
+        short = SEATS_PER_HAND - (len(self.places) - len(absent))
+        return absent[: max(0, short)], absent[max(0, short) :]
+
+    def lineup_for(self, dealer: Place) -> Lineup:
+        """Who would play which seat next deal, were ``dealer`` to deal."""
         ring = self.places
-        lineup = deal_lineup(len(ring), ring.index(dealer))
-        self.dealer = ring[lineup.dealer]
-        self.lineup = {seat: ring[i] for seat, i in zip(GAME_SEATS, lineup.seats)}
+        _, out = self.deal_roles()
+        return deal_lineup(
+            len(ring), ring.index(dealer), out={ring.index(p) for p in out}
+        )
 
-    def next_dealer(self) -> Place:
-        """The place the deal passes to after this hand."""
+    def upcoming_dealer(self) -> Place:
+        """The place the next deal passes to: the next one in play."""
         ring = self.places
         dealer = self.dealer or ring[-1]
-        return ring[next_dealer(len(ring), ring.index(dealer))]
+        return ring[self.lineup_for(ring[(ring.index(dealer) + 1) % len(ring)]).dealer]
 
     @property
     def seats(self) -> Mapping[int, str]:
@@ -284,13 +333,19 @@ class Table:
         holds it. While a hand is in play, the AI must also hold the seat's
         own row -- a seat dealt to a human stays with the AI until the hand
         ends, so nobody finishes (and is credited for) someone else's hand.
-        Only its owner may take it back (seating.may_reclaim_seat).
+        Only its owner may take it back (places.may_reclaim_seat).
 
         A hand whose deal was never persisted has no row owners recorded;
         its seats count as AI-dealt, since nothing about it reaches stats.
         """
         place = self.lineup.get(seat)
         if place is None or not place.ai_plays:
+            return False
+        # Before the first deal any AI seat is free; after it, a player's
+        # place stays theirs while they are away or sit out.
+        if self.status == "open":
+            return True
+        if place.owner is not None:
             return False
         if not self.hand_in_play:
             return True
@@ -334,11 +389,16 @@ class Table:
         # the column they will leave behind at the next deal.
         if human is not None and self.score_column_key(occ) != column:
             column = None
+        owner = self.clients.get(place.owner or "")
         return {
             "place": number,
             "occupantId": occ,
             "name": self.occupant_name(occ) or f"Place {number}",
             "isAI": place.ai_plays,
+            "ownerId": owner.client_id if owner else None,
+            "ownerName": owner.display_name if owner else None,
+            "state": self.place_state(place),
+            "dealtOutNext": place.sits_out is not None,
             # Humans only: a place the AI took over shows no badge.
             "account": human.account_username if human else None,
             "seat": seat,
@@ -346,6 +406,22 @@ class Table:
             "leavingAfterHand": bool(human and human.leave_after_hand),
             "total": int(self.running_scores.get(column or "", 0)),
         }
+
+    def place_state(self, place: Place) -> str:
+        """Where ``place`` stands this hand (PlacePublic.state)."""
+        if self.seat_of_place(place) is not None:
+            if place.owner is not None and place.ai_plays:
+                return "ai_playing"
+            return "dealing" if place is self.dealer else "dealt"
+        if place is self.dealer:
+            return "dealing"
+        if place.owner is not None and place.owner_state is not OwnerState.PLAYING:
+            return "watching"
+        return "sitting_out"
+
+    def place_number(self, place: Optional[Place]) -> Optional[int]:
+        """``place``'s position in deal order, from 1."""
+        return self.places.index(place) + 1 if place in self.places else None
 
     def to_public_dict(self) -> Dict[str, Any]:
         host = self.clients.get(self.host_client_id or "")
@@ -361,6 +437,8 @@ class Table:
                 self.public_place(number, place)
                 for number, place in enumerate(self.places, start=1)
             ],
+            "dealer": self.place_number(self.dealer),
+            "nextDealer": self.place_number(self.upcoming_dealer()),
             "closingAfterHand": self.close_after_hand,
             "host": host.display_name if host else None,
             "hostAccount": host.account_username if host else None,

@@ -510,6 +510,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tables/{table_id}/deal_out": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Deal Me Out
+         * @description Sit out from the next deal on, or be dealt back in (runtime.places).
+         *
+         *     A player keeps their place while they sit out, and the AI plays it
+         *     only when fewer than five would play without it. Someone without a
+         *     place gives up their wait for a seat, or asks for one at the next deal.
+         */
+        post: operations["deal_me_out_api_tables__table_id__deal_out_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tables/{table_id}/join": {
         parameters: {
             query?: never;
@@ -1212,6 +1236,8 @@ export interface components {
         CreateTableResponse: {
             /** Closingafterhand */
             closingAfterHand: boolean;
+            /** Dealer */
+            dealer?: number | null;
             /** Host */
             host: string | null;
             /** Hostaccount */
@@ -1222,6 +1248,8 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+            /** Nextdealer */
+            nextDealer?: number | null;
             /**
              * Passoutcount
              * @default 0
@@ -1246,6 +1274,16 @@ export interface components {
              * @enum {string}
              */
             status: "open" | "playing" | "finished";
+        };
+        /** DealOutRequest */
+        DealOutRequest: {
+            /** Client Id */
+            client_id: string;
+            /**
+             * On
+             * @default true
+             */
+            on: boolean;
         };
         /** DecisionReviewOut */
         DecisionReviewOut: {
@@ -1655,6 +1693,11 @@ export interface components {
         PlacePublic: {
             /** Account */
             account?: string | null;
+            /**
+             * Dealtoutnext
+             * @default false
+             */
+            dealtOutNext: boolean;
             /** Isai */
             isAI: boolean;
             /** Leavingafterhand */
@@ -1663,10 +1706,19 @@ export interface components {
             name: string;
             /** Occupantid */
             occupantId: string;
+            /** Ownerid */
+            ownerId?: string | null;
+            /** Ownername */
+            ownerName?: string | null;
             /** Place */
             place: number;
             /** Seat */
             seat?: number | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "dealt" | "dealing" | "sitting_out" | "watching" | "ai_playing";
             /** Takeable */
             takeable: boolean;
             /** Total */
@@ -1961,6 +2013,8 @@ export interface components {
         TablePublic: {
             /** Closingafterhand */
             closingAfterHand: boolean;
+            /** Dealer */
+            dealer?: number | null;
             /** Host */
             host: string | null;
             /** Hostaccount */
@@ -1969,6 +2023,8 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+            /** Nextdealer */
+            nextDealer?: number | null;
             /**
              * Passoutcount
              * @default 0
@@ -2855,6 +2911,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["AfterHandRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deal_me_out_api_tables__table_id__deal_out_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                table_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DealOutRequest"];
             };
         };
         responses: {

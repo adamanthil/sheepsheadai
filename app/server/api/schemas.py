@@ -677,6 +677,12 @@ class AfterHandRequest(BaseModel):
     on: bool = True
 
 
+class DealOutRequest(BaseModel):
+    client_id: str
+    # True sits out from the next deal on; False deals back in.
+    on: bool = True
+
+
 class CloseTableRequest(BaseModel):
     client_id: str
 
@@ -709,6 +715,15 @@ class PlacePublic(BaseModel):
     occupantId: str
     name: str
     isAI: bool
+    # The player it belongs to, who may be away or sitting out while the
+    # AI plays it (or while it sits the hand out).
+    ownerId: Optional[str] = None
+    ownerName: Optional[str] = None
+    # Where it stands this hand: dealt in, dealing, sitting out in turn,
+    # watching (its player dealt out or away), or the AI playing for them.
+    state: Literal["dealt", "dealing", "sitting_out", "watching", "ai_playing"]
+    # Its player has asked to sit out from the next deal on.
+    dealtOutNext: bool = False
     # Verified account username of the player playing it, for the badge.
     account: Optional[str] = None
     # The seat it plays this hand.
@@ -732,6 +747,9 @@ class TablePublic(BaseModel):
     passOutCount: int = 0
     # Every place at the table, in deal order.
     places: List[PlacePublic]
+    # The place number dealing this hand, and the one the deal passes to.
+    dealer: Optional[int] = None
+    nextDealer: Optional[int] = None
     closingAfterHand: bool
     host: Optional[str]
     # Verified account username of the host, as a place's account, or None.

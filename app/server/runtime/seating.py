@@ -27,7 +27,7 @@ def seat_queued_joiners(table: Table) -> list[tuple[ClientConn, int]]:
             continue
         seat = (
             pick_join_seat(table)
-            if promised.held_for_owner
+            if promised.owner is not None
             else table.seat_of_place(promised)
         )
         if seat is None:

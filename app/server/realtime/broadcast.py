@@ -7,7 +7,7 @@ from typing import Any, Dict, Optional
 
 from fastapi import WebSocketDisconnect
 
-from server.runtime.models import ClientConn, OwnerState, Table
+from server.runtime.models import ClientConn, Table
 from server.runtime.views import (
     build_spectator_state,
     get_actor_seat,
@@ -117,7 +117,7 @@ async def broadcast_table_state(table: Table) -> None:
             # which is the one seat they may take back.
             "homeOccupant": (
                 place.ai.id
-                if place and not seat and place.owner_state is OwnerState.TIMED_OUT
+                if place and place.reclaimable and table.seat_of_place(place)
                 else None
             ),
             # A mid-hand newcomer: the AI they take over from at the next deal.

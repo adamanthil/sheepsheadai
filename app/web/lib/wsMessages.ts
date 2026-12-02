@@ -39,6 +39,16 @@ const looseTable = z.looseObject({
       occupantId: z.string(),
       name: z.string(),
       isAI: z.boolean(),
+      ownerId: z.string().nullable().optional(),
+      ownerName: z.string().nullable().optional(),
+      state: z.enum([
+        "dealt",
+        "dealing",
+        "sitting_out",
+        "watching",
+        "ai_playing",
+      ]),
+      dealtOutNext: z.boolean().default(false),
       account: z.string().nullable().optional(),
       seat: z.number().nullable().optional(),
       takeable: z.boolean(),
@@ -46,6 +56,8 @@ const looseTable = z.looseObject({
       total: z.number(),
     }),
   ),
+  dealer: z.number().nullable().optional(),
+  nextDealer: z.number().nullable().optional(),
   closingAfterHand: z.boolean(),
 });
 

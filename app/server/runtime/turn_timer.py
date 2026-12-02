@@ -27,8 +27,8 @@ from server.realtime.chat import (
 )
 from server.runtime.ai_move import ai_act_for_seat
 from server.runtime.dealing import redeal_passed_out_hand
-from server.runtime.models import ClientConn, OwnerState, Table
-from server.runtime.places import step_away
+from server.runtime.models import ClientConn, Table
+from server.runtime.places import time_out
 from server.runtime.tasks import spawn
 from server.runtime.timing import MAX_TIMEOUT_STRIKES
 from server.runtime.views import get_actor_seat
@@ -133,7 +133,7 @@ async def _expire(
 
 async def _move_to_spectator(table: Table, conn: ClientConn, seat: int) -> None:
     async with table.state_lock:
-        if step_away(table, conn.client_id, OwnerState.TIMED_OUT) is None:
+        if time_out(table, conn.client_id) is None:
             return
         conn.timeout_strikes = 0
     msg_dict = await add_chat_message(

@@ -1574,6 +1574,17 @@
             "title": "Closingafterhand",
             "type": "boolean"
           },
+          "dealer": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dealer"
+          },
           "host": {
             "anyOf": [
               {
@@ -1607,6 +1618,17 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "nextDealer": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextdealer"
           },
           "passOutCount": {
             "default": 0,
@@ -1666,6 +1688,24 @@
           "host_key"
         ],
         "title": "CreateTableResponse",
+        "type": "object"
+      },
+      "DealOutRequest": {
+        "properties": {
+          "client_id": {
+            "title": "Client Id",
+            "type": "string"
+          },
+          "on": {
+            "default": true,
+            "title": "On",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "client_id"
+        ],
+        "title": "DealOutRequest",
         "type": "object"
       },
       "DecisionReviewOut": {
@@ -2962,6 +3002,11 @@
             ],
             "title": "Account"
           },
+          "dealtOutNext": {
+            "default": false,
+            "title": "Dealtoutnext",
+            "type": "boolean"
+          },
           "isAI": {
             "title": "Isai",
             "type": "boolean"
@@ -2978,6 +3023,28 @@
             "title": "Occupantid",
             "type": "string"
           },
+          "ownerId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ownerid"
+          },
+          "ownerName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ownername"
+          },
           "place": {
             "title": "Place",
             "type": "integer"
@@ -2993,6 +3060,17 @@
             ],
             "title": "Seat"
           },
+          "state": {
+            "enum": [
+              "dealt",
+              "dealing",
+              "sitting_out",
+              "watching",
+              "ai_playing"
+            ],
+            "title": "State",
+            "type": "string"
+          },
           "takeable": {
             "title": "Takeable",
             "type": "boolean"
@@ -3007,6 +3085,7 @@
           "occupantId",
           "name",
           "isAI",
+          "state",
           "takeable",
           "leavingAfterHand",
           "total"
@@ -3774,6 +3853,17 @@
             "title": "Closingafterhand",
             "type": "boolean"
           },
+          "dealer": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dealer"
+          },
           "host": {
             "anyOf": [
               {
@@ -3803,6 +3893,17 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "nextDealer": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextdealer"
           },
           "passOutCount": {
             "default": 0,
@@ -5032,6 +5133,56 @@
           }
         },
         "summary": "Close After Hand"
+      }
+    },
+    "/api/tables/{table_id}/deal_out": {
+      "post": {
+        "description": "Sit out from the next deal on, or be dealt back in (runtime.places).\n\nA player keeps their place while they sit out, and the AI plays it\nonly when fewer than five would play without it. Someone without a\nplace gives up their wait for a seat, or asks for one at the next deal.",
+        "operationId": "deal_me_out_api_tables__table_id__deal_out_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "table_id",
+            "required": true,
+            "schema": {
+              "title": "Table Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DealOutRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Deal Me Out"
       }
     },
     "/api/tables/{table_id}/join": {

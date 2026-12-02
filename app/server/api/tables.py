@@ -20,6 +20,7 @@ from server.api.schemas import (
     CloseTableRequest,
     CreateTableRequest,
     CreateTableResponse,
+    DealOutRequest,
     JoinTableRequest,
     JoinTableResponse,
     KickRequest,
@@ -54,8 +55,10 @@ from server.runtime.manager import (
     prune_table_state,
     tables,
 )
-from server.runtime.models import ClientConn, OwnerState, Table
+from server.runtime.models import ClientConn, Table
 from server.runtime.places import (
+    PlaceRefused,
+    deal_out,
     forget,
     home_seat,
     lowest_ai_seat,
@@ -277,11 +280,10 @@ async def choose_seat(
             ):
                 raise HTTPException(status_code=409, detail="seat_owned_by_player")
 
-        # A player the turn timer moved out may only take back their own
-        # seat, like a reconnect; if someone has taken it since, any seat.
-        if own is not None and own.owner_state is OwnerState.TIMED_OUT:
-            if own is not place:
-                raise HTTPException(status_code=409, detail="not_your_seat")
+        # A player whose place the AI plays for them may only take that one
+        # back, like a reconnect.
+        if own is not None and own.ai_plays and own is not place:
+            raise HTTPException(status_code=409, detail="not_your_seat")
 
         # Moving between seats before the deal: the AI the player took
         # their old seat from sits back down in it.
@@ -373,6 +375,37 @@ async def leave_after_hand(
             raise HTTPException(status_code=400, detail="not_seated")
         conn.leave_after_hand = req.on
     await broadcast_table_update(table)
+    return {"ok": True}
+
+
+@router.post("/api/tables/{table_id}/deal_out", response_model=OkResponse)
+@limiter.limit(GAME_ACTIONS)
+async def deal_me_out(
+    request: Request,
+    table_id: str,
+    req: DealOutRequest,
+    identity: PlayerIdentity = Depends(current_player),
+):
+    """Sit out from the next deal on, or be dealt back in (runtime.places).
+
+    A player keeps their place while they sit out, and the AI plays it
+    only when fewer than five would play without it. Someone without a
+    place gives up their wait for a seat, or asks for one at the next deal.
+    """
+    try:
+        table = tables.get_table(table_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="table_not_found")
+
+    conn = require_client(table, req.client_id, identity)
+    async with table.state_lock:
+        try:
+            deal_out(table, conn.client_id, req.on)
+        except PlaceRefused as refused:
+            raise HTTPException(status_code=409, detail=refused.reason)
+    await broadcast_table_update(table)
+    # A spectator's view says whether they are waiting for a seat.
+    await broadcast_table_state(table)
     return {"ok": True}
 
 

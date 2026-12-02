@@ -13,7 +13,7 @@ import server.runtime.dealing as dealing
 from server.api.auth import PlayerIdentity, current_player
 from server.runtime.manager import tables
 from server.runtime.models import ClientConn, OwnerState, Table
-from server.runtime.places import give_back, step_away
+from server.runtime.places import give_back, step_away, time_out
 from server.runtime.seats import GAME_SEATS
 from server.tests.table_setup import ai_table, sit
 
@@ -140,7 +140,7 @@ async def test_a_host_moved_out_by_the_turn_clock_is_sat_back_down(client):
     table = _table("finished")
     host = table.clients["host"]
     host.sockets.add(_Socket())  # type: ignore[arg-type]  # connected
-    step_away(table, "host", OwnerState.TIMED_OUT)
+    time_out(table, "host")
     host.timeout_strikes = 3
 
     r = await _next_hand(client, table)
