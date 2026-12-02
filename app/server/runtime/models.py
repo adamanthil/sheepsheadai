@@ -433,6 +433,42 @@ class Table:
             "total": int(self.running_scores.get(column or "", 0)),
         }
 
+    def stands_in_for(self, place: Place) -> Optional[ClientConn]:
+        """The player whose place the AI plays this hand while they are
+        dealt out or away, if they have played it before (the hand counts
+        toward their running total)."""
+        owner = self.clients.get(place.owner or "")
+        if owner is None or not place.ai_plays:
+            return None
+        if place.column != self.score_column_key(owner.client_id):
+            return None
+        return owner
+
+    def sit_outs(self) -> List[Tuple[str, Optional[int], str]]:
+        """Everyone at the table not playing a seat this hand, as (client
+        id, place number or None, reason) -- the reasons of game_sit_out."""
+        out: List[Tuple[str, Optional[int], str]] = []
+        for place in self.live_places:
+            owner = place.owner
+            if owner not in self.clients or self.seat_of(owner) is not None:
+                continue
+            if (
+                place.owner_state is OwnerState.DROPPED
+                or place.sits_out is SitOut.TIMED_OUT
+            ):
+                reason = "away"
+            elif place.sits_out is SitOut.CHOSEN:
+                reason = "dealt_out"
+            elif place is self.dealer:
+                reason = "dealing"
+            else:
+                reason = "rotation"
+            out.append((owner, place.number, reason))
+        for client_id, conn in self.clients.items():
+            if conn.connected and self.place_of(client_id) is None:
+                out.append((client_id, None, "watching"))
+        return out
+
     def place_state(self, place: Place) -> str:
         """Where ``place`` stands this hand (PlacePublic.state)."""
         if place.retired:

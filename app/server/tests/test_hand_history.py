@@ -186,8 +186,9 @@ async def test_history_pages_newest_first(db_app, monkeypatch):
             blind,
         )
         await pool.execute(
-            "INSERT INTO game_player (game_id, player_id, name, position, "
-            "starting_hand_id, is_picker, score) VALUES ($1, $2, 'p', 1, $3, false, $4)",
+            "INSERT INTO game_player (game_id, player_id, name, position, place, "
+            "starting_hand_id, is_picker, score) "
+            "VALUES ($1, $2, 'p', 1, 1, $3, false, $4)",
             gid,
             pid,
             blind,

@@ -19,7 +19,7 @@ from server.services.persistence.pool import DB_UNAVAILABLE, get_ai_player_id
 from sheepshead.game import DECK_IDS, Game
 
 if TYPE_CHECKING:
-    from server.runtime.models import Table
+    from server.runtime.models import ClientConn, Table
 
 logger = logging.getLogger(__name__)
 
@@ -52,13 +52,18 @@ async def persist_started_game(
                 # game row (decision fields all NULL at deal time)
                 is_called_partner = int(table.rules.get("partnerMode", 1)) == 1
                 is_double = bool(table.rules.get("doubleOnTheBump", True))
+                dealer = table.clients.get(
+                    table.dealer.owner or "" if table.dealer else ""
+                )
                 await conn.execute(
                     """
                     INSERT INTO game (
                         game_id, game_table_id, is_double_on_the_bump, is_called_partner,
                         score_multiplier, blind_id, time_created, time_closed,
-                        is_alone, is_leaster, called_card_id, under_card_id, bury_id
-                    ) VALUES ($1, $2, $3, $4, $5, $6, now(), NULL, NULL, NULL, NULL, NULL, NULL)
+                        is_alone, is_leaster, called_card_id, under_card_id, bury_id,
+                        table_size, dealer_player_id
+                    ) VALUES ($1, $2, $3, $4, $5, $6, now(), NULL, NULL, NULL, NULL,
+                              NULL, NULL, $7, $8)
                     """,
                     UUID(game_id),
                     UUID(table.id),
@@ -66,12 +71,16 @@ async def persist_started_game(
                     is_called_partner,
                     int(table.score_multiplier),
                     blind_id,
+                    table.size,
+                    _player_uuid(dealer),
                 )
 
                 # game_player rows
                 new_gp_ids: Dict[int, int] = {}
                 new_gp_is_ai: Dict[int, bool] = {}
                 for seat in GAME_SEATS:
+                    place = table.lineup[seat]
+                    stand_in_for = table.stands_in_for(place)
                     occ_id = table.seats.get(seat)
                     occ = table.occupants.get(occ_id) if occ_id else None
                     is_ai = bool(occ and occ.is_ai)
@@ -121,8 +130,9 @@ async def persist_started_game(
                         """
                         INSERT INTO game_player (
                             game_id, player_id, ai_player_id, name, position,
-                            starting_hand_id, is_picker, is_partner, score
-                        ) VALUES ($1, $2, $3, $4, $5, $6, NULL, NULL, NULL)
+                            starting_hand_id, is_picker, is_partner, score,
+                            place, stand_in_for_player_id
+                        ) VALUES ($1, $2, $3, $4, $5, $6, NULL, NULL, NULL, $7, $8)
                         RETURNING game_player_id
                         """,
                         UUID(game_id),
@@ -131,9 +141,25 @@ async def persist_started_game(
                         display_name,
                         seat,
                         starting_hand_id,
+                        place.number,
+                        _player_uuid(stand_in_for),
                     )
                     new_gp_ids[seat] = gp_id
                     new_gp_is_ai[seat] = is_ai
+
+                # Everyone at the table who isn't playing a seat, and why.
+                sit_outs = [
+                    (UUID(game_id), player, number, reason)
+                    for client_id, number, reason in table.sit_outs()
+                    if (player := _player_uuid(table.clients[client_id]))
+                ]
+                await conn.executemany(
+                    """
+                    INSERT INTO game_sit_out (game_id, player_id, place, reason)
+                    VALUES ($1, $2, $3, $4)
+                    """,
+                    sit_outs,
+                )
 
         # Only update table state after the transaction commits successfully.
         table.current_game_id = game_id
@@ -150,6 +176,10 @@ async def persist_started_game(
             table.id,
             extra={"table_id": table.id, "game_id": game_id},
         )
+
+
+def _player_uuid(conn: Optional["ClientConn"]) -> Optional[UUID]:
+    return UUID(conn.player_id) if conn is not None and conn.player_id else None
 
 
 # ---------------------------------------------------------------------------

@@ -115,11 +115,11 @@ class Seeder:
         )
         await self.pool.execute(
             """
-            INSERT INTO game_player (game_id, player_id, name, position,
+            INSERT INTO game_player (game_id, player_id, name, position, place,
                                      starting_hand_id, is_picker, is_partner,
                                      score, ai_actions, ai_actions_excused,
                                      is_substituted_pick)
-            SELECT g, $2, 'p', $10, h, pk, pt, sc, ai, ex, sub
+            SELECT g, $2, 'p', $10, $10, h, pk, pt, sc, ai, ex, sub
             FROM unnest($1::uuid[], $3::bigint[], $4::bool[], $9::bool[],
                         $5::smallint[], $6::smallint[], $7::smallint[],
                         $8::bool[])
@@ -141,8 +141,9 @@ class Seeder:
             if at is not None:
                 await self.pool.execute(
                     "INSERT INTO game_player (game_id, ai_player_id, name, "
-                    "position, starting_hand_id, is_picker) VALUES ($1, "
-                    "(SELECT min(ai_player_id) FROM ai_player), 'ai', $2, $3, true)",
+                    "position, place, starting_hand_id, is_picker) VALUES ($1, "
+                    "(SELECT min(ai_player_id) FROM ai_player), 'ai', $2, $2, $3, "
+                    "true)",
                     game,
                     at,
                     self.cardset,
@@ -153,7 +154,7 @@ class Seeder:
             for position in range(2, 2 + count):
                 await self.pool.execute(
                     "INSERT INTO game_player (game_id, player_id, name, position, "
-                    "starting_hand_id) VALUES ($1, $2, 'o', $3, $4)",
+                    "place, starting_hand_id) VALUES ($1, $2, 'o', $3, $3, $4)",
                     game,
                     await self.player(),
                     position,
@@ -170,9 +171,9 @@ class Seeder:
     async def ai_row(self, game: uuid.UUID, kind: str) -> None:
         gp_id = await self.pool.fetchval(
             "INSERT INTO game_player (game_id, ai_player_id, name, position, "
-            "starting_hand_id, is_substituted_pick) "
+            "place, starting_hand_id, is_substituted_pick) "
             "VALUES ($1, (SELECT min(ai_player_id) FROM ai_player), 'ai', 5, "
-            "$2, $3) RETURNING game_player_id",
+            "5, $2, $3) RETURNING game_player_id",
             game,
             self.cardset,
             kind == "human_bid",

@@ -71,8 +71,8 @@ async def _hand_for(conn, pid: uuid.UUID) -> None:
         cardset,
     )
     await conn.execute(
-        "INSERT INTO game_player (game_id, player_id, name, position, "
-        "starting_hand_id) VALUES ($1, $2, 'p', 1, $3)",
+        "INSERT INTO game_player (game_id, player_id, name, position, place, "
+        "starting_hand_id) VALUES ($1, $2, 'p', 1, 1, $3)",
         game_id,
         pid,
         cardset,
