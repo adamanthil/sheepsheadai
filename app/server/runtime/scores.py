@@ -21,22 +21,26 @@ from server.runtime.models import Place, Table
 
 
 def assign_score_columns(table: Table) -> None:
-    """Give each place dealt in its score column for the hand, opening a
-    new block when someone new is dealt in. Call once the lineup is final
+    """Give each place its score column for the hand, opening a new block
+    when someone takes over an AI's place. Call once the lineup is final
     for the deal. Caller holds ``table.state_lock``."""
     if _newcomer_dealt_in(table):
         _open_block(table)
-    for place in table.lineup.values():
-        if place.column is None:
-            place.column = place.occupant_id
+    lineup = set(table.lineup.values())
+    for place in table.live_places:
+        if place.column is None and (place in lineup or place.owner is not None):
+            _join_block(table, place)
 
 
 def _newcomer_dealt_in(table: Table) -> bool:
-    """Whether a player is dealt into a place whose column isn't theirs."""
+    """Whether a player is dealt into a place whose column was someone
+    else's: taking over an AI. A new place has no column yet; its player
+    joins the block (_join_block) without restarting it."""
     if not table.score_segments:
         return True
     return any(
         place.occupant_id in table.clients
+        and place.column is not None
         and table.score_column_key(place.occupant_id) != place.column
         for place in table.lineup.values()
     )
@@ -44,31 +48,49 @@ def _newcomer_dealt_in(table: Table) -> bool:
 
 def _open_block(table: Table) -> None:
     """Start a new block of hands, every column from 0."""
-    for place in table.places:
+    ring = table.live_places
+    first = table.lineup[min(table.lineup)]
+    k = ring.index(first) if first in ring else 0
+    # Seat 1's place first, then on round the table.
+    ordered = ring[k:] + ring[:k]
+    for place in ordered:
         place.column = _fresh_column(table, place)
-    # A column held for a player still at the table is theirs, even while
-    # the AI stands in for them.
-    humans = {table.score_column_key(cid) for cid in table.clients}
-    dealt = [
-        {
-            "id": place.column,
-            "name": table.occupant_name(place.occupant_id) or f"Seat {seat}",
-            "ai": place.column not in humans,
-        }
-        for seat, place in table.lineup.items()
-    ]
+    dealt = [_column_entry(table, place) for place in ordered]
     previous = table.score_segments[-1]["columns"] if table.score_segments else []
     table.score_segments.append({"columns": _keep_places(previous, dealt)})
     table.running_scores = {}
+
+
+def _join_block(table: Table, place: Place) -> None:
+    """A place at the table for its first deal in this block, a newcomer's
+    new place: its column joins the block from 0, beside everyone else's
+    running totals. Its earlier hands show it wasn't there yet."""
+    place.column = table.score_column_key(place.occupant_id)
+    columns = table.score_segments[-1]["columns"]
+    if all(c["id"] != place.column for c in columns):
+        columns.append(_column_entry(table, place))
+
+
+def _column_entry(table: Table, place: Place) -> Dict[str, Any]:
+    # A column held for a player still at the table is theirs, even while
+    # the AI stands in for them.
+    humans = {table.score_column_key(cid) for cid in table.clients}
+    owner = place.owner if place.owner in table.clients else None
+    name = table.occupant_name(owner or place.occupant_id)
+    return {
+        "id": place.column,
+        "name": name or f"Place {place.number}",
+        "ai": place.column not in humans,
+    }
 
 
 def _keep_places(
     previous: List[Dict[str, Any]], dealt: List[Dict[str, Any]]
 ) -> List[Dict[str, Any]]:
     """The new block's columns: each one carried over from ``previous`` at
-    its old position, the rest in ``dealt``'s (seat) order in the places
-    left. The deal rotates the seats every hand, so seat order alone would
-    move a returning player to a different column."""
+    its old position, the rest in ``dealt``'s order (round the table from
+    seat 1) in the places left. The deal moves everyone round every hand,
+    so that order alone would move a returning player to another column."""
     by_id = {c["id"]: c for c in dealt}
     places: List[Dict[str, Any] | None] = [
         by_id.pop(c["id"], None) for c in previous[: len(dealt)]

@@ -16,7 +16,7 @@ from server.runtime.dealing import new_game_for_table, refresh_table_agent
 from server.runtime.models import ClientConn, SitOut, Table
 from server.runtime.places import (
     pass_the_deal,
-    pick_join_seat,
+    seat_newcomer,
     seat_the_deal,
     take_over,
 )
@@ -48,7 +48,8 @@ async def deal_first_hand(table: Table) -> None:
         # build two Games for one table.
         if table.status != "open":
             raise DealRefused("already_started")
-        if table.seat_of(table.host_client_id) is None:
+        # Past five the first dealer sits out, host or not.
+        if table.place_of(table.host_client_id) is None:
             raise DealRefused("host_not_seated")
         seat_the_deal(table, table.dealer or table.places[-1])
         game = _deal(table)
@@ -100,13 +101,12 @@ def _seat_the_host(table: Table) -> ClientConn | None:
         return None
     place = table.place_of(host.client_id)
     if place is None:
-        seat = pick_join_seat(table)
-        if seat is None:
+        if not seat_newcomer(table, host.client_id, queue=False):
             return None
-        place = table.lineup[seat]
     elif place.sits_out is SitOut.CHOSEN:
         return None
-    take_over(table, place, host.client_id)
+    else:
+        take_over(table, place, host.client_id)
     host.timeout_strikes = 0
     return host
 

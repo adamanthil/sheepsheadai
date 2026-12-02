@@ -29,6 +29,7 @@ from server.api.schemas import (
     RulesUpdateResponse,
     SeatRequest,
     TablePublic,
+    TableSizeRequest,
     UpdateTableRulesRequest,
 )
 from server.config import get_settings
@@ -58,12 +59,15 @@ from server.runtime.manager import (
 from server.runtime.models import ClientConn, Table
 from server.runtime.places import (
     PlaceRefused,
+    add_place,
     deal_out,
     forget,
+    has_room,
     home_seat,
     lowest_ai_seat,
     may_reclaim_seat,
     pick_join_seat,
+    seat_newcomer,
     take_over,
 )
 from server.runtime.seating import (
@@ -211,24 +215,28 @@ async def join_table(request: Request, table_id: str, req: JoinTableRequest):
                 table.creator_player_id = str(player_uuid)
 
         if table.status == "playing":
-            # Mid-hand, a newcomer watches the hand through and takes over
-            # from an AI at the next deal (or sooner, with Take seat now).
-            # With every AI seat holding a human's hand, they just watch.
-            ai_seat = pick_join_seat(table)
-            if ai_seat is not None:
-                table.lineup[ai_seat].incoming = client_id
+            # Mid-hand, a newcomer watches the hand through and is dealt in
+            # at the next deal: over an AI (or sooner, with Take seat now),
+            # or in a new place if the table has room.
+            seat_newcomer(table, client_id, queue=True)
             await post_presence_notice(table, conn, "joined and is watching")
         else:
-            # Every seat holds an AI or a human: the host sits at 5, anyone
-            # else takes over the lowest AI seat.
-            seat_to_take = (
-                DEALER_SEAT
-                if table.host_client_id == client_id
-                and table.lineup[DEALER_SEAT].ai_plays
-                else lowest_ai_seat(table)
-            )
+            # Before the first deal the host sits at 5 and anyone else takes
+            # over the lowest AI seat; between hands, the first nobody holds.
+            # With no AI seat, a table with room gives them a new place.
+            if table.status != "open":
+                seat_to_take = pick_join_seat(table)
+            elif (
+                table.host_client_id == client_id and table.lineup[DEALER_SEAT].ai_plays
+            ):
+                seat_to_take = DEALER_SEAT
+            else:
+                seat_to_take = lowest_ai_seat(table)
             if seat_to_take is not None:
                 await seat_over_ai(table, seat_to_take, client_id)
+            elif has_room(table):
+                add_place(table, client_id)
+                await post_presence_notice(table, conn, "joined the table")
             else:
                 await post_presence_notice(table, conn, "joined the table")
 
@@ -320,12 +328,39 @@ async def update_table_rules(
 
     require_host(table, req.client_id, identity)
 
+    size = req.rules.tableSize
+    if size is not None and size < len(table.live_places):
+        raise HTTPException(status_code=409, detail="table_too_full")
     if not table.rules:
         table.rules = {}
     table.rules.update(req.rules.model_dump(exclude_none=True))
     await broadcast_table_update(table)
 
     return {"status": "success", "rules": table.rules}
+
+
+@router.post("/api/tables/{table_id}/size", response_model=OkResponse)
+@limiter.limit(HOST_ACTIONS)
+async def set_table_size(
+    request: Request,
+    table_id: str,
+    req: TableSizeRequest,
+    identity: PlayerIdentity = Depends(current_player),
+):
+    """Host changes how many may sit at the table, mid-game too: never
+    below the places already taken."""
+    try:
+        table = tables.get_table(table_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="table_not_found")
+
+    require_host(table, req.client_id, identity)
+    async with table.state_lock:
+        if req.size < len(table.live_places):
+            raise HTTPException(status_code=409, detail="table_too_full")
+        table.rules = {**table.rules, "tableSize": req.size}
+    await broadcast_table_update(table)
+    return {"ok": True}
 
 
 @router.post("/api/tables/{table_id}/close", response_model=OkResponse)

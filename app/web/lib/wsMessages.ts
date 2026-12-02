@@ -11,6 +11,9 @@ const rules = z.looseObject({
   doubleOnTheBump: z.boolean(),
   partnerMode: z.union([z.literal(0), z.literal(1)]),
   allPassMode: z.enum(["leasters", "doublers"]),
+  tableSize: z
+    .union([z.literal(5), z.literal(6), z.literal(7), z.literal(8)])
+    .default(5),
 });
 
 const looseTable = z.looseObject({
@@ -47,6 +50,8 @@ const looseTable = z.looseObject({
         "sitting_out",
         "watching",
         "ai_playing",
+        "joining",
+        "left",
       ]),
       dealtOutNext: z.boolean().default(false),
       account: z.string().nullable().optional(),
@@ -56,6 +61,7 @@ const looseTable = z.looseObject({
       total: z.number(),
     }),
   ),
+  tableSize: z.number().default(5),
   dealer: z.number().nullable().optional(),
   nextDealer: z.number().nullable().optional(),
   closingAfterHand: z.boolean(),

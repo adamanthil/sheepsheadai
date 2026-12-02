@@ -15,7 +15,7 @@ from fastapi import WebSocket
 
 from server.runtime.lineup import Lineup, deal_lineup
 from server.runtime.occupants import Occupant, opening_ai_occupant
-from server.runtime.rules import MAX_STACKED_DOUBLINGS
+from server.runtime.rules import MAX_STACKED_DOUBLINGS, table_size
 from server.runtime.seats import GAME_SEATS, SEATS_PER_HAND
 from sheepshead.agent.ppo import PPOAgent
 from sheepshead.game import Game
@@ -88,6 +88,9 @@ class Place:
     """
 
     ai: Occupant
+    # The place's number at the table, 1-8: kept while the place is, and
+    # given to a later one once it is gone. Deal order is the ring's.
+    number: int = 0
     # The client the place belongs to, if any.
     owner: Optional[str] = None
     owner_state: OwnerState = OwnerState.PLAYING
@@ -100,6 +103,9 @@ class Place:
     # The score column the place's hands add to (runtime.scores); None
     # until it is first dealt in.
     column: Optional[str] = None
+    # Its player left a table of more than five: it goes once the hand it
+    # is in is over (runtime.places.forget).
+    retired: bool = False
 
     @property
     def occupant_id(self) -> str:
@@ -128,7 +134,9 @@ class Place:
 
 
 def _opening_places() -> List[Place]:
-    return [Place(ai=opening_ai_occupant(i)) for i in range(SEATS_PER_HAND)]
+    return [
+        Place(ai=opening_ai_occupant(i), number=i + 1) for i in range(SEATS_PER_HAND)
+    ]
 
 
 @dataclass
@@ -246,6 +254,8 @@ class Table:
     close_after_hand: bool = False
 
     def __post_init__(self) -> None:
+        for number, place in enumerate(self.places, start=1):
+            place.number = place.number or number
         if not self.lineup:
             ring = self.places
             lineup = deal_lineup(len(ring), ring.index(self.dealer or ring[-1]))
@@ -269,17 +279,17 @@ class Table:
         AI stand in for them only when fewer than five would play without
         it, the first such places in deal order.
         """
+        live = self.live_places
         absent = [
-            p
-            for p in self.places
-            if p.owner is not None and not self.plays_next_deal(p)
+            p for p in live if p.owner is not None and not self.plays_next_deal(p)
         ]
-        short = SEATS_PER_HAND - (len(self.places) - len(absent))
+        short = SEATS_PER_HAND - (len(live) - len(absent))
         return absent[: max(0, short)], absent[max(0, short) :]
 
     def lineup_for(self, dealer: Place) -> Lineup:
-        """Who would play which seat next deal, were ``dealer`` to deal."""
-        ring = self.places
+        """Who would play which seat next deal, were ``dealer`` (a place
+        still at the table) to deal."""
+        ring = self.live_places
         _, out = self.deal_roles()
         return deal_lineup(
             len(ring), ring.index(dealer), out={ring.index(p) for p in out}
@@ -289,7 +299,23 @@ class Table:
         """The place the next deal passes to: the next one in play."""
         ring = self.places
         dealer = self.dealer or ring[-1]
-        return ring[self.lineup_for(ring[(ring.index(dealer) + 1) % len(ring)]).dealer]
+        k = ring.index(dealer)
+        candidate = next(
+            p
+            for p in (ring[(k + step) % len(ring)] for step in range(1, len(ring) + 1))
+            if not p.retired
+        )
+        return self.live_places[self.lineup_for(candidate).dealer]
+
+    @property
+    def live_places(self) -> List[Place]:
+        """The places still at the table, in deal order."""
+        return [p for p in self.places if not p.retired]
+
+    @property
+    def size(self) -> int:
+        """How many places the table may have (rules.tableSize)."""
+        return table_size(self.rules)
 
     @property
     def seats(self) -> Mapping[int, str]:
@@ -380,7 +406,7 @@ class Table:
         occ = self.occupants.get(occ_id)
         return occ.display_name if occ else None
 
-    def public_place(self, number: int, place: Place) -> Dict[str, Any]:
+    def public_place(self, place: Place) -> Dict[str, Any]:
         occ = place.occupant_id
         human = self.clients.get(occ)
         seat = self.seat_of_place(place)
@@ -391,9 +417,9 @@ class Table:
             column = None
         owner = self.clients.get(place.owner or "")
         return {
-            "place": number,
+            "place": place.number,
             "occupantId": occ,
-            "name": self.occupant_name(occ) or f"Place {number}",
+            "name": self.occupant_name(occ) or f"Place {place.number}",
             "isAI": place.ai_plays,
             "ownerId": owner.client_id if owner else None,
             "ownerName": owner.display_name if owner else None,
@@ -409,6 +435,8 @@ class Table:
 
     def place_state(self, place: Place) -> str:
         """Where ``place`` stands this hand (PlacePublic.state)."""
+        if place.retired:
+            return "left"
         if self.seat_of_place(place) is not None:
             if place.owner is not None and place.ai_plays:
                 return "ai_playing"
@@ -417,11 +445,9 @@ class Table:
             return "dealing"
         if place.owner is not None and place.owner_state is not OwnerState.PLAYING:
             return "watching"
+        if place.owner is not None and place.column is None:
+            return "joining"
         return "sitting_out"
-
-    def place_number(self, place: Optional[Place]) -> Optional[int]:
-        """``place``'s position in deal order, from 1."""
-        return self.places.index(place) + 1 if place in self.places else None
 
     def to_public_dict(self) -> Dict[str, Any]:
         host = self.clients.get(self.host_client_id or "")
@@ -433,12 +459,10 @@ class Table:
             "rules": self.rules,
             "scoreMultiplier": self.score_multiplier,
             "passOutCount": self.pass_out_count,
-            "places": [
-                self.public_place(number, place)
-                for number, place in enumerate(self.places, start=1)
-            ],
-            "dealer": self.place_number(self.dealer),
-            "nextDealer": self.place_number(self.upcoming_dealer()),
+            "places": [self.public_place(place) for place in self.places],
+            "tableSize": self.size,
+            "dealer": self.dealer.number if self.dealer else None,
+            "nextDealer": self.upcoming_dealer().number,
             "closingAfterHand": self.close_after_hand,
             "host": host.display_name if host else None,
             "hostAccount": host.account_username if host else None,

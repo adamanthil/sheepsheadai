@@ -134,6 +134,7 @@ describe("getYourRole", () => {
           allPassMode: "leasters",
           doubleOnTheBump: true,
           partnerMode: 0,
+          tableSize: 5,
         },
       },
     });

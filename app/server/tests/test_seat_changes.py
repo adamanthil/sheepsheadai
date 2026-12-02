@@ -190,9 +190,12 @@ async def test_mid_hand_joiner_watches_queued_for_an_ai_dealt_seat(client, monke
     assert [table.seats[i] for i in (1, 3, 4, 5)] == ["ai1", "ai3", "ai4", "ai5"]
 
 
-async def test_mid_hand_joiner_watches_when_every_ai_seat_is_human_dealt(
+async def test_mid_hand_joiner_waits_for_the_deal_when_no_ai_seat_is_free_now(
     client, monkeypatch
 ):
+    # Every AI seat's hand this deal was a human's, so none can be taken
+    # over mid-hand; the newcomer still has the first AI place nobody holds
+    # from the next deal.
     table, _, _ = _table_in_play()
     _with_human_dealt_ai_seat(table)
     table.game_player_is_ai = {i: False for i in GAME_SEATS}
@@ -201,7 +204,8 @@ async def test_mid_hand_joiner_watches_when_every_ai_seat_is_human_dealt(
 
     cid = joined["client_id"]
     assert table.seat_of(cid) is None
-    assert all(place.incoming is None for place in table.places)
+    assert table.lineup[1].incoming == cid
+    assert not by_seat(table.to_public_dict(), "takeable")[1]
     assert [table.seats[i] for i in (1, 3, 4, 5)] == ["ai1", "ai3", "ai4", "ai5"]
 
 

@@ -1673,6 +1673,11 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "tableSize": {
+            "default": 5,
+            "title": "Tablesize",
+            "type": "integer"
           }
         },
         "required": [
@@ -3066,7 +3071,9 @@
               "dealing",
               "sitting_out",
               "watching",
-              "ai_playing"
+              "ai_playing",
+              "joining",
+              "left"
             ],
             "title": "State",
             "type": "string"
@@ -3695,6 +3702,17 @@
             ],
             "title": "Partnermode",
             "type": "integer"
+          },
+          "tableSize": {
+            "default": 5,
+            "enum": [
+              5,
+              6,
+              7,
+              8
+            ],
+            "title": "Tablesize",
+            "type": "integer"
           }
         },
         "title": "RulesInput",
@@ -3744,6 +3762,23 @@
               }
             ],
             "title": "Partnermode"
+          },
+          "tableSize": {
+            "anyOf": [
+              {
+                "enum": [
+                  5,
+                  6,
+                  7,
+                  8
+                ],
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tablesize"
           }
         },
         "title": "RulesUpdate",
@@ -3948,6 +3983,11 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "tableSize": {
+            "default": 5,
+            "title": "Tablesize",
+            "type": "integer"
           }
         },
         "required": [
@@ -3962,6 +4002,30 @@
           "scoreSegments"
         ],
         "title": "TablePublic",
+        "type": "object"
+      },
+      "TableSizeRequest": {
+        "properties": {
+          "client_id": {
+            "title": "Client Id",
+            "type": "string"
+          },
+          "size": {
+            "enum": [
+              5,
+              6,
+              7,
+              8
+            ],
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "client_id",
+          "size"
+        ],
+        "title": "TableSizeRequest",
         "type": "object"
       },
       "TrickFinish": {
@@ -5530,6 +5594,56 @@
           }
         },
         "summary": "Choose Seat"
+      }
+    },
+    "/api/tables/{table_id}/size": {
+      "post": {
+        "description": "Host changes how many may sit at the table, mid-game too: never\nbelow the places already taken.",
+        "operationId": "set_table_size_api_tables__table_id__size_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "table_id",
+            "required": true,
+            "schema": {
+              "title": "Table Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TableSizeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Table Size"
       }
     },
     "/api/tables/{table_id}/start": {

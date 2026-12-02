@@ -20,6 +20,20 @@ ALL_PASS_DOUBLERS = "doublers"
 MAX_STACKED_DOUBLINGS = 3
 
 
+# How many may sit at a table: five play each hand, and past five the
+# dealer and those to their right sit it out (runtime.lineup).
+MIN_TABLE_SIZE = 5
+MAX_TABLE_SIZE = 8
+
+
+def table_size(rules: Optional[Mapping[str, Any]]) -> int:
+    """How many places the table may have; five unless the host chose more."""
+    size = (rules or {}).get("tableSize", MIN_TABLE_SIZE)
+    if not isinstance(size, int) or isinstance(size, bool):
+        return MIN_TABLE_SIZE
+    return min(max(size, MIN_TABLE_SIZE), MAX_TABLE_SIZE)
+
+
 def all_pass_mode(rules: Optional[Mapping[str, Any]]) -> str:
     """What a table does when all five players pass.
 

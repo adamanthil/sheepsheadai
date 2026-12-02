@@ -143,6 +143,16 @@ def record_hand_result(table: Table) -> None:
                 "score": score,
             }
             entry["sum"] += score
+        dealt = set(table.lineup.values())
+        # Who dealt, who sat the hand out, and whose seat the AI played for
+        # them: the scores mark those hands.
+        entry["dealer"] = table.dealer.column if table.dealer else None
+        entry["out"] = [
+            p.column for p in table.live_places if p not in dealt and p.column
+        ]
+        entry["standIns"] = [
+            p.column for p in dealt if p.owner is not None and p.ai_plays
+        ]
         table.results_history.append(entry)
     except Exception:
         logging.exception("failed to record results history for table %s", table.id)

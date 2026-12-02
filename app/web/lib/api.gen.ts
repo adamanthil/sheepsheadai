@@ -676,6 +676,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tables/{table_id}/size": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Table Size
+         * @description Host changes how many may sit at the table, mid-game too: never
+         *     below the places already taken.
+         */
+        post: operations["set_table_size_api_tables__table_id__size_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tables/{table_id}/start": {
         parameters: {
             query?: never;
@@ -1274,6 +1295,11 @@ export interface components {
              * @enum {string}
              */
             status: "open" | "playing" | "finished";
+            /**
+             * Tablesize
+             * @default 5
+             */
+            tableSize: number;
         };
         /** DealOutRequest */
         DealOutRequest: {
@@ -1718,7 +1744,7 @@ export interface components {
              * State
              * @enum {string}
              */
-            state: "dealt" | "dealing" | "sitting_out" | "watching" | "ai_playing";
+            state: "dealt" | "dealing" | "sitting_out" | "watching" | "ai_playing" | "joining" | "left";
             /** Takeable */
             takeable: boolean;
             /** Total */
@@ -1959,6 +1985,12 @@ export interface components {
              * @enum {integer}
              */
             partnerMode: 0 | 1;
+            /**
+             * Tablesize
+             * @default 5
+             * @enum {integer}
+             */
+            tableSize: 5 | 6 | 7 | 8;
         };
         /**
          * RulesUpdate
@@ -1971,6 +2003,8 @@ export interface components {
             doubleOnTheBump?: boolean | null;
             /** Partnermode */
             partnerMode?: (0 | 1) | null;
+            /** Tablesize */
+            tableSize?: (5 | 6 | 7 | 8) | null;
         };
         /** RulesUpdateResponse */
         RulesUpdateResponse: {
@@ -2049,6 +2083,21 @@ export interface components {
              * @enum {string}
              */
             status: "open" | "playing" | "finished";
+            /**
+             * Tablesize
+             * @default 5
+             */
+            tableSize: number;
+        };
+        /** TableSizeRequest */
+        TableSizeRequest: {
+            /** Client Id */
+            client_id: string;
+            /**
+             * Size
+             * @enum {integer}
+             */
+            size: 5 | 6 | 7 | 8;
         };
         /** TrickFinish */
         TrickFinish: {
@@ -3201,6 +3250,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TablePublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_table_size_api_tables__table_id__size_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                table_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TableSizeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkResponse"];
                 };
             };
             /** @description Validation Error */

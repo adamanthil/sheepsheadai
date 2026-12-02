@@ -19,9 +19,11 @@ from server.runtime.places import (
     PlaceRefused,
     deal_out,
     pass_the_deal,
+    seat_the_deal,
     step_away,
     time_out,
 )
+from server.runtime.scores import assign_score_columns
 from server.runtime.views import record_hand_result
 from server.tests.table_setup import ai_table, by_seat, sit
 from sheepshead.game import turns
@@ -199,7 +201,7 @@ def test_no_seat_to_ask_for_at_a_full_table():
     with pytest.raises(PlaceRefused) as refused:
         deal_out(table, "late", False)
 
-    assert refused.value.reason == "no_seat_free"
+    assert refused.value.reason == "table_full"
 
 
 def _ring_table(owners: list[str]) -> Table:
@@ -213,6 +215,7 @@ def _ring_table(owners: list[str]) -> Table:
         sit(table, None, owner)
         place.owner = owner
     pass_the_deal(table)
+    assign_score_columns(table)  # everyone has been dealt in
     return table
 
 
@@ -262,3 +265,16 @@ def test_timing_out_after_choosing_to_sit_out_stays_a_choice():
 
     place = table.place_of("g1")
     assert place is not None and place.sits_out is SitOut.CHOSEN
+
+
+def test_a_player_away_before_ever_playing_leaves_a_plain_ai_seat():
+    table = ai_table("t", "first deal")
+    sit(table, 5, "host").sockets.add(_Socket())  # type: ignore[arg-type]
+    table.host_client_id = "host"
+    sit(table, 2, "gone")
+    step_away(table, "gone", OwnerState.DROPPED)
+
+    seat_the_deal(table, table.dealer or table.places[-1])
+
+    assert table.place_of("gone") is None
+    assert table.lineup[2].owner is None
