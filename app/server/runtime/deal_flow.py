@@ -21,7 +21,6 @@ from server.runtime.seating import (
     schedule_ai_replacement_for_disconnected_human,
     seat_queued_joiners,
 )
-from server.runtime.seats import GAME_SEATS, seat_after
 from server.runtime.timing import FIRST_AI_MOVE_DELAY_SECONDS
 from server.services.persistence.game_table import ensure_game_table
 from server.services.persistence.hand_setup import persist_started_game
@@ -102,12 +101,8 @@ def _seat_the_host(table: Table) -> ClientConn | None:
 
 
 def _pass_the_deal(table: Table) -> None:
-    """Move every place down a seat, seat 1's into seat 5.
-
-    The dealer is always seat 5, so this passes the deal to the left.
-    """
-    old = dict(table.lineup)
-    table.lineup = {i: old[seat_after(i)] for i in GAME_SEATS}
+    """Pass the deal to the left and seat the places for it."""
+    table.seat_the_deal(table.next_dealer())
     rotate_score_columns(table)
 
 

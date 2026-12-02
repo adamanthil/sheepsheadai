@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 
 from fastapi import WebSocket
 
+from server.runtime.lineup import deal_lineup, next_dealer
 from server.runtime.occupants import Occupant, opening_ai_occupant
 from server.runtime.rules import MAX_STACKED_DOUBLINGS
 from server.runtime.seats import GAME_SEATS, SEATS_PER_HAND
@@ -67,13 +68,14 @@ class OwnerState(StrEnum):
     TIMED_OUT = "timed_out"
 
 
-@dataclass
+@dataclass(eq=False)
 class Place:
     """A spot at the table: a person's, or the AI's.
 
     Each place has its own AI, which plays it whenever no human does: an
     AI place, or a person's while they are away. Places stay put as the
     deal goes round; the lineup says which seat each one has this hand.
+    Compared by identity: two places are never the same place.
     """
 
     ai: Occupant
@@ -131,9 +133,13 @@ class Table:
     banned_player_ids: Set[str] = field(default_factory=set)
     # One-time key handed to the creator; cleared once used to take host.
     host_key: Optional[str] = field(default_factory=lambda: secrets.token_urlsafe(16))
-    # The table's places. A table opens with an AI in each; players take
+    # The table's places, in deal order: the deal passes from each to the
+    # next (runtime.lineup). A table opens with an AI in each; players take
     # them over.
     places: List[Place] = field(default_factory=_opening_places)
+    # The place dealing the hand in play, or the next one before the first
+    # deal; the last place by default, so places 1-5 open in seats 1-5.
+    dealer: Optional[Place] = None
     # Game seat -> the place playing it this hand (or, before the first
     # deal, the place that will).
     lineup: Dict[int, Place] = field(default_factory=dict)
@@ -220,7 +226,20 @@ class Table:
 
     def __post_init__(self) -> None:
         if not self.lineup:
-            self.lineup = dict(zip(GAME_SEATS, self.places))
+            self.seat_the_deal(self.dealer or self.places[-1])
+
+    def seat_the_deal(self, dealer: Place) -> None:
+        """Seat the places for a deal by ``dealer`` (runtime.lineup)."""
+        ring = self.places
+        lineup = deal_lineup(len(ring), ring.index(dealer))
+        self.dealer = ring[lineup.dealer]
+        self.lineup = {seat: ring[i] for seat, i in zip(GAME_SEATS, lineup.seats)}
+
+    def next_dealer(self) -> Place:
+        """The place the deal passes to after this hand."""
+        ring = self.places
+        dealer = self.dealer or ring[-1]
+        return ring[next_dealer(len(ring), ring.index(dealer))]
 
     @property
     def seats(self) -> Mapping[int, str]:

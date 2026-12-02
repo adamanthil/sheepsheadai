@@ -6,7 +6,7 @@ from server.runtime.dealing import new_game_for_table
 from server.runtime.models import OwnerState, Table
 from server.runtime.places import come_back, forget, step_away
 from server.runtime.scores import assign_score_columns, rotate_score_columns
-from server.runtime.seats import GAME_SEATS, seat_after
+from server.runtime.seats import GAME_SEATS
 from server.runtime.views import record_hand_result
 from server.tests.table_setup import ai_table, sit
 from sheepshead.game import turns
@@ -35,8 +35,7 @@ def _play_hand(table: Table) -> None:
 
 
 def _next_deal(table: Table) -> None:
-    old = dict(table.lineup)
-    table.lineup = {i: old[seat_after(i)] for i in GAME_SEATS}
+    table.seat_the_deal(table.next_dealer())
     rotate_score_columns(table)
     _deal(table)
 
