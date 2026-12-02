@@ -18,7 +18,7 @@ import { relSeat } from "./seatLayout";
 import { getSeatRole, type InterludeMode, type TablePhase } from "./phase";
 import type { CallOption, SeatView } from "../components/stage/types";
 import { GAME_SEATS, SEATS_PER_HAND } from "../../../../lib/seats";
-import { placeAtSeat } from "../../../../lib/places";
+import { placeAtSeat, type PlaceView } from "../../../../lib/places";
 
 export type PhaseLabelKind =
   "pick" | "bury" | "call" | "under" | "setup" | "play" | "done";
@@ -149,7 +149,12 @@ export function buildSeats(
     leaving: !!placeAtSeat(table, absSeat)?.leavingAfterHand,
     dealer: absSeat === DEALER_SEAT,
     typing: typing.includes(occupantOfSeat(absSeat, table) ?? ""),
+    standingInFor: standingInFor(placeAtSeat(table, absSeat)),
   }));
+}
+
+function standingInFor(place: PlaceView | undefined): string | null {
+  return place?.state === "ai_playing" ? (place.ownerName ?? null) : null;
 }
 
 export function computeDisplayCards(

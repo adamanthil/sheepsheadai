@@ -103,15 +103,20 @@ export function RingChip({
       <div className={styles.chipText}>
         <div
           className={`${styles.chipName} ${compact ? styles.chipNameSm : ""}`}
-          title={
-            seat.leaving ? `${seat.name} · leaving after this hand` : seat.name
-          }
+          title={[
+            seat.name,
+            seat.standingInFor && `playing for ${seat.standingInFor}`,
+            seat.leaving && "leaving after this hand",
+          ]
+            .filter(Boolean)
+            .join(" · ")}
         >
           {seat.name}
         </div>
         {!compact && (
           <div className={ds.overline} style={{ fontSize: 9 }}>
             Seat {seat.absSeat}
+            {seat.standingInFor && ` · for ${seat.standingInFor}`}
             {seat.leaving && " · leaving"}
           </div>
         )}

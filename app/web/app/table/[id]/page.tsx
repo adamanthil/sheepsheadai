@@ -57,7 +57,13 @@ import SpectatorBar from "./components/SpectatorBar";
 import RightRail from "./components/RightRail";
 import { ChatPanel } from "../../components/chat";
 import MobileLogScreen from "./components/MobileLogScreen";
-import { placeAtSeat } from "../../../lib/places";
+import {
+  ownPlace,
+  placeAtSeat,
+  placeName,
+  placeNumbered,
+  placesSittingOut,
+} from "../../../lib/places";
 
 const TOTAL_TRICKS = 6;
 
@@ -120,6 +126,7 @@ export default function TablePage() {
     closeTable,
     setCloseAfterHand,
     setLeaveAfterHand,
+    setDealOut,
     leaveTable,
     nextHand,
     takeSeat,
@@ -281,6 +288,7 @@ export default function TablePage() {
   const view = lastState.view;
   const table = lastState.table;
   const yourSeat = lastState.yourSeat;
+  const myPlace = ownPlace(table, clientId);
   // Spectators (yourSeat null) watch the ring from seat 1's point of view.
   const viewSeat = yourSeat ?? 1;
   const started = playStartedFn(lastState);
@@ -479,6 +487,8 @@ export default function TablePage() {
       secondsLeft={secondsLeft}
       homeOccupant={lastState.homeOccupant}
       queuedOccupant={lastState.queuedOccupant}
+      ownPlace={myPlace}
+      onDealOut={setDealOut}
       waitingNote={watchingBetween ? waitingForDeal(table) : undefined}
       lastTrick={watchingBetween ? mobLastTrick : undefined}
     />
@@ -557,6 +567,30 @@ export default function TablePage() {
     onLeave: leaveNow,
     onLeaveAfterHand: chooseAfterHand(setLeaveChoice, setLeaveAfterHand),
   };
+  // Your own place, if you have one: you may sit out from the next deal
+  // on while someone else is still dealt in.
+  const dealOut = myPlace
+    ? {
+        seated: yourSeat !== null,
+        dealtOutNext: myPlace.dealtOutNext,
+        lastIn: !table.places.some(
+          (p) => p !== myPlace && p.ownerId && !p.dealtOutNext,
+        ),
+        onDealOut: (on: boolean) => void setDealOut(on),
+      }
+    : null;
+  const dealerPlace = placeNumbered(table, table.dealer);
+  const nextDealerPlace = placeNumbered(table, table.nextDealer);
+  const thisHand =
+    table.status !== "open" && dealerPlace && nextDealerPlace
+      ? {
+          dealer: placeName(dealerPlace),
+          sittingOut: placesSittingOut(table)
+            .filter((p) => p !== dealerPlace)
+            .map(placeName),
+          nextDealer: placeName(nextDealerPlace),
+        }
+      : null;
   const close = isHost
     ? {
         handInPlay,
@@ -575,6 +609,7 @@ export default function TablePage() {
       isMobile={isMobile}
       leave={leave}
       close={close}
+      dealOut={dealOut}
       onShowScores={() => setShowScores(true)}
       onShowQuickReference={() => setShowQuickReference(true)}
       onShowChat={() => setShowMobileLog(true)}
@@ -640,6 +675,8 @@ export default function TablePage() {
             onShowScores={() => setShowScores(true)}
             leave={leave}
             close={close}
+            dealOut={dealOut}
+            thisHand={thisHand}
             onClose={() => setShowMenu(false)}
           />
         )}

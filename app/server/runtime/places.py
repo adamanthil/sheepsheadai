@@ -74,9 +74,10 @@ def step_away(table: Table, client_id: str, state: OwnerState) -> Optional[int]:
 def time_out(table: Table, client_id: str) -> Optional[int]:
     """The turn timer moves ``client_id`` out: the AI plays their hand,
     and they are dealt out from the next deal until they come back. Their
-    place stays theirs. Returns the seat, or None if they weren't playing."""
+    place stays theirs. One who already chose to sit out stays out by
+    choice. Returns the seat, or None if they weren't playing."""
     seat = step_away(table, client_id, OwnerState.SITTING_OUT)
-    if seat is not None:
+    if seat is not None and table.lineup[seat].sits_out is None:
         table.lineup[seat].sits_out = SitOut.TIMED_OUT
     return seat
 

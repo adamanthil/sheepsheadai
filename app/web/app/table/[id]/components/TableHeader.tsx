@@ -12,6 +12,17 @@ export interface LeaveControls {
   onLeaveAfterHand: (on: boolean) => void;
 }
 
+/** Deal me out: sit out from the next deal on, keeping your place. */
+export interface DealOutControls {
+  /** You play a seat this hand. */
+  seated: boolean;
+  /** You sit out from the next deal on. */
+  dealtOutNext: boolean;
+  /** Nobody else is dealt in, so you may not sit out. */
+  lastIn: boolean;
+  onDealOut: (on: boolean) => void;
+}
+
 /** The host's Close table: mid-hand, it can wait for the hand's end. */
 export interface CloseControls {
   /** A hand is being played, so the table can close once it ends. */
@@ -32,6 +43,8 @@ interface TableHeaderProps {
   leave: LeaveControls;
   /** Host only. */
   close: CloseControls | null;
+  /** Only with a place of your own. */
+  dealOut: DealOutControls | null;
   onShowScores: () => void;
   onShowQuickReference: () => void;
   /** Mobile: chat and the menu live behind header buttons. */
@@ -77,13 +90,17 @@ function MobileHeader({
   handNumber,
   leave,
   close,
+  dealOut,
   onShowQuickReference,
   onShowChat,
   chatUnread,
   onShowMenu,
 }: TableHeaderProps) {
   // Something set to happen when the hand ends is flagged on the menu.
-  const armed = leave.leavingAfterHand || !!close?.closingAfterHand;
+  const armed =
+    leave.leavingAfterHand ||
+    !!close?.closingAfterHand ||
+    !!(dealOut?.seated && dealOut.dealtOutNext);
   return (
     <div className={styles.mob}>
       <div className={styles.mobLeft}>
@@ -126,6 +143,7 @@ function DesktopHeader({
   handNumber,
   leave,
   close,
+  dealOut,
   onShowScores,
   onShowQuickReference,
 }: TableHeaderProps) {
@@ -154,6 +172,7 @@ function DesktopHeader({
           <button type="button" className={styles.link} onClick={onShowScores}>
             Scores
           </button>
+          {dealOut?.seated && <DesktopDealOut dealOut={dealOut} />}
           {close && <DesktopClose close={close} />}
           <DesktopLeave leave={leave} />
         </div>
@@ -219,6 +238,36 @@ function DesktopLeave({ leave }: { leave: LeaveControls }) {
       }
     >
       Leave
+    </button>
+  );
+}
+
+// While you play a seat: once asked for, sitting out can be undone until
+// the next deal. Out of the hand, the spectator bar deals you back in.
+function DesktopDealOut({ dealOut }: { dealOut: DealOutControls }) {
+  if (dealOut.dealtOutNext) {
+    return (
+      <span className={styles.choiceRow}>
+        <span className={styles.armed}>Sitting out next hand</span>
+        <button
+          type="button"
+          className={styles.link}
+          onClick={() => dealOut.onDealOut(false)}
+        >
+          Undo
+        </button>
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className={styles.link}
+      onClick={() => dealOut.onDealOut(true)}
+      disabled={dealOut.lastIn}
+      title={dealOut.lastIn ? "Someone has to stay in" : undefined}
+    >
+      Deal me out
     </button>
   );
 }

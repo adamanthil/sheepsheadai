@@ -251,3 +251,14 @@ def test_the_turn_timer_deals_a_player_out():
     assert place is not None and place.sits_out is SitOut.TIMED_OUT
     pass_the_deal(table)
     assert table.seat_of("g1") is None
+
+
+def test_timing_out_after_choosing_to_sit_out_stays_a_choice():
+    table = _finished_table()
+    table.status = "playing"
+    deal_out(table, "g1", True)
+
+    time_out(table, "g1")
+
+    place = table.place_of("g1")
+    assert place is not None and place.sits_out is SitOut.CHOSEN

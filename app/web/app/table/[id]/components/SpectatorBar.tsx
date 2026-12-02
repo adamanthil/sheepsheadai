@@ -6,7 +6,7 @@ import { formatClock } from "../lib/tableSelectors";
 import { isAiSeat, isTakeableSeat, nameForSeat } from "../utils/seatMath";
 import styles from "./SpectatorBar.module.css";
 import { GAME_SEATS } from "../../../../lib/seats";
-import { placeOf } from "../../../../lib/places";
+import { placeOf, type PlaceView } from "../../../../lib/places";
 
 /** Time left on the acting player's turn clock, red for the last 5s. */
 function TurnClock({ secondsLeft }: { secondsLeft: number | null }) {
@@ -33,6 +33,11 @@ interface SpectatorBarProps {
   /** Set for a newcomer who joined mid-hand: the AI they take over from
    * when the next hand is dealt. */
   queuedOccupant?: string | null;
+  /** Your own place, while it sits this hand out or the AI plays it. */
+  ownPlace?: PlaceView;
+  /** Sit out from the next deal on, or be dealt back in; without a place,
+   * give up the wait for a seat. Resolves false when refused. */
+  onDealOut: (on: boolean) => Promise<boolean>;
   /** Between hands: what the table waits on, in place of "Watching". */
   waitingNote?: string;
   /** Between hands on mobile: the last-trick button, whose usual line
@@ -45,11 +50,14 @@ interface SpectatorBarProps {
  * stands. A player the turn clock moved out is offered only their own seat
  * back while its AI still holds it (the server enforces both rules). A
  * newcomer who joined mid-hand is told whose seat they get at the next
- * deal, with Take seat now as the quieter option. Between hands it also
- * says what the table waits on, standing in for the hand-over bar. */
+ * deal, with Take seat now and Just watch as the quieter options. A
+ * player sitting out is told why, with the way back in (or out). Between
+ * hands it also says what the table waits on, standing in for the
+ * hand-over bar. */
 export default function SpectatorBar(props: SpectatorBarProps) {
   // Held on success: the bar goes away when the seat's state arrives.
   const taking = useBusy();
+  const dealing = useBusy();
   const [pressed, setPressed] = useState<number | null>(null);
   const seatOf = (occ: string | null | undefined) =>
     placeOf(props.table, occ)?.seat ?? undefined;
@@ -62,14 +70,32 @@ export default function SpectatorBar(props: SpectatorBarProps) {
     queuedSeat === undefined || props.waitingNote !== undefined
       ? []
       : [queuedSeat].filter((s) => isTakeableSeat(s, props.table));
+  // Your own place's AI stands in for you, or it sits the hand out.
+  const own = homeSeat === undefined ? props.ownPlace : undefined;
   const aiSeats =
     homeSeat !== undefined
       ? [homeSeat]
-      : queuedSeat !== undefined
-        ? queuedSeats
-        : GAME_SEATS.filter(
-            (s) => isAiSeat(s, props.table) && isTakeableSeat(s, props.table),
-          );
+      : own
+        ? []
+        : queuedSeat !== undefined
+          ? queuedSeats
+          : GAME_SEATS.filter(
+              (s) => isAiSeat(s, props.table) && isTakeableSeat(s, props.table),
+            );
+  const sitting = own ? sittingOut(own) : null;
+  const dealChoice =
+    sitting?.choice ??
+    (queuedSeat !== undefined ? { label: "Just watch", out: true } : null);
+  const dealButton = dealChoice && (
+    <button
+      className={`${ds.btn} ${dealChoice.out ? ds.btnGhost : ds.btnAccent} ${dealing.busy ? ds.btnBusy : ""}`}
+      onClick={() => void dealing.run(() => props.onDealOut(dealChoice.out))}
+      disabled={dealing.busy}
+      aria-busy={dealing.busy}
+    >
+      {dealChoice.label}
+    </button>
+  );
   const queuedNote = queuedSeat !== undefined && (
     <span className={styles.helper}>
       You take over from {nameForSeat(queuedSeat, props.table)} next hand
@@ -77,6 +103,7 @@ export default function SpectatorBar(props: SpectatorBarProps) {
   );
   const status =
     props.waitingNote ??
+    sitting?.status ??
     (props.actorName
       ? `Watching · waiting for ${props.actorName}…`
       : "Watching");
@@ -112,6 +139,7 @@ export default function SpectatorBar(props: SpectatorBarProps) {
         <div className={styles.mobRow}>
           {queuedNote}
           {seatButtons}
+          {dealButton}
         </div>
       </div>
     );
@@ -125,12 +153,40 @@ export default function SpectatorBar(props: SpectatorBarProps) {
       </span>
       <div className={styles.deskRight}>
         {queuedNote}
-        {seatButtons.length || queuedNote ? (
+        {seatButtons.length || queuedNote || dealButton ? (
           seatButtons
         ) : (
           <span className={styles.helper}>No seats to take over this hand</span>
         )}
+        {dealButton}
       </div>
     </div>
   );
+}
+
+/** Why your own place is out of this hand, and the one choice to offer. */
+function sittingOut(own: PlaceView): {
+  status: string;
+  choice: { label: string; out: boolean };
+} {
+  if (own.dealtOutNext) {
+    return {
+      status:
+        own.state === "ai_playing"
+          ? "Watching · AI plays your seat"
+          : "Watching",
+      choice: { label: "Deal me back in", out: false },
+    };
+  }
+  if (own.state === "watching" || own.state === "ai_playing") {
+    return {
+      status: "Back in next hand",
+      choice: { label: "Stay out", out: true },
+    };
+  }
+  return {
+    status:
+      own.state === "dealing" ? "You're dealing · sitting out" : "Sitting out",
+    choice: { label: "Deal me out", out: true },
+  };
 }

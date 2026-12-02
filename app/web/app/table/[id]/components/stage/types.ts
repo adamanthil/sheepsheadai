@@ -24,6 +24,8 @@ export interface SeatView {
   dealer: boolean;
   /** Typing a chat message right now. */
   typing: boolean;
+  /** The AI plays this seat for a player sitting out or away: their name. */
+  standingInFor: string | null;
 }
 
 export interface CallOption {

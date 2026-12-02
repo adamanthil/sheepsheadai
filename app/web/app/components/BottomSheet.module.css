@@ -121,3 +121,14 @@ button.row:focus-visible {
   justify-content: center;
   text-align: center;
 }
+/* A few lines of information, above the sheet's actions. */
+.info {
+  display: grid;
+  gap: 4px;
+  padding: 6px 20px 10px;
+  font-size: 14px;
+  color: var(--ink);
+}
+.info b {
+  font-weight: 600;
+}
