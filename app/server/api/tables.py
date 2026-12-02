@@ -220,6 +220,8 @@ async def join_table(request: Request, table_id: str, req: JoinTableRequest):
             # or in a new place if the table has room.
             seat_newcomer(table, client_id, queue=True)
             await post_presence_notice(table, conn, "joined and is watching")
+            # The others see a new place, or a seat spoken for.
+            await broadcast_table_update(table)
         else:
             # Before the first deal the host sits at 5 and anyone else takes
             # over the lowest AI seat; between hands, the first nobody holds.
@@ -237,6 +239,7 @@ async def join_table(request: Request, table_id: str, req: JoinTableRequest):
             elif has_room(table):
                 add_place(table, client_id)
                 await post_presence_notice(table, conn, "joined the table")
+                await broadcast_table_update(table)
             else:
                 await post_presence_notice(table, conn, "joined the table")
 
