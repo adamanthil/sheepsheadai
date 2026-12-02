@@ -1227,15 +1227,13 @@ export interface components {
              * @default 0
              */
             passOutCount: number;
+            /** Places */
+            places: components["schemas"]["PlacePublic"][];
             /** Resultshistory */
             resultsHistory: {
                 [key: string]: unknown;
             }[];
             rules: components["schemas"]["RulesInput"];
-            /** Runningbyseat */
-            runningBySeat: {
-                [key: string]: number;
-            };
             /**
              * Scoremultiplier
              * @default 1
@@ -1243,30 +1241,6 @@ export interface components {
             scoreMultiplier: number;
             /** Scoresegments */
             scoreSegments: components["schemas"]["ScoreSegment"][];
-            /** Seataccount */
-            seatAccount: {
-                [key: string]: string | null;
-            };
-            /** Seatisai */
-            seatIsAI: {
-                [key: string]: boolean;
-            };
-            /** Seatleavingafterhand */
-            seatLeavingAfterHand: {
-                [key: string]: boolean;
-            };
-            /** Seatoccupants */
-            seatOccupants: {
-                [key: string]: string | null;
-            };
-            /** Seattakeable */
-            seatTakeable: {
-                [key: string]: boolean;
-            };
-            /** Seats */
-            seats: {
-                [key: string]: string | null;
-            };
             /**
              * Status
              * @enum {string}
@@ -1674,6 +1648,30 @@ export interface components {
             /** Ok */
             ok: boolean;
         };
+        /**
+         * PlacePublic
+         * @description A place at the table: whose it is this hand and where it sits.
+         */
+        PlacePublic: {
+            /** Account */
+            account?: string | null;
+            /** Isai */
+            isAI: boolean;
+            /** Leavingafterhand */
+            leavingAfterHand: boolean;
+            /** Name */
+            name: string;
+            /** Occupantid */
+            occupantId: string;
+            /** Place */
+            place: number;
+            /** Seat */
+            seat?: number | null;
+            /** Takeable */
+            takeable: boolean;
+            /** Total */
+            total: number;
+        };
         /** PlayerPublic */
         PlayerPublic: {
             /** Name */
@@ -1976,15 +1974,13 @@ export interface components {
              * @default 0
              */
             passOutCount: number;
+            /** Places */
+            places: components["schemas"]["PlacePublic"][];
             /** Resultshistory */
             resultsHistory: {
                 [key: string]: unknown;
             }[];
             rules: components["schemas"]["RulesInput"];
-            /** Runningbyseat */
-            runningBySeat: {
-                [key: string]: number;
-            };
             /**
              * Scoremultiplier
              * @default 1
@@ -1992,30 +1988,6 @@ export interface components {
             scoreMultiplier: number;
             /** Scoresegments */
             scoreSegments: components["schemas"]["ScoreSegment"][];
-            /** Seataccount */
-            seatAccount: {
-                [key: string]: string | null;
-            };
-            /** Seatisai */
-            seatIsAI: {
-                [key: string]: boolean;
-            };
-            /** Seatleavingafterhand */
-            seatLeavingAfterHand: {
-                [key: string]: boolean;
-            };
-            /** Seatoccupants */
-            seatOccupants: {
-                [key: string]: string | null;
-            };
-            /** Seattakeable */
-            seatTakeable: {
-                [key: string]: boolean;
-            };
-            /** Seats */
-            seats: {
-                [key: string]: string | null;
-            };
             /**
              * Status
              * @enum {string}

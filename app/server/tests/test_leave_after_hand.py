@@ -18,7 +18,7 @@ from server.runtime.lifecycle import finish_hand
 from server.runtime.manager import tables
 from server.runtime.models import ClientConn, Table
 from server.runtime.places import give_back
-from server.tests.table_setup import ai_table, sit
+from server.tests.table_setup import ai_table, by_seat, sit
 
 
 class _RecordingSocket:
@@ -85,7 +85,7 @@ async def test_guest_leaves_when_the_hand_ends(client):
         headers=_as(guest),
     )
     assert r.status_code == 200, r.text
-    assert table.to_public_dict()["seatLeavingAfterHand"][2] is True
+    assert by_seat(table.to_public_dict(), "leavingAfterHand")[2] is True
     # Nothing happens until the hand is over.
     assert table.seats[2] == "guest"
 

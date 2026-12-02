@@ -1613,6 +1613,13 @@
             "title": "Passoutcount",
             "type": "integer"
           },
+          "places": {
+            "items": {
+              "$ref": "#/components/schemas/PlacePublic"
+            },
+            "title": "Places",
+            "type": "array"
+          },
           "resultsHistory": {
             "items": {
               "additionalProperties": true,
@@ -1623,13 +1630,6 @@
           },
           "rules": {
             "$ref": "#/components/schemas/RulesInput"
-          },
-          "runningBySeat": {
-            "additionalProperties": {
-              "type": "integer"
-            },
-            "title": "Runningbyseat",
-            "type": "object"
           },
           "scoreMultiplier": {
             "default": 1,
@@ -1642,69 +1642,6 @@
             },
             "title": "Scoresegments",
             "type": "array"
-          },
-          "seatAccount": {
-            "additionalProperties": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "title": "Seataccount",
-            "type": "object"
-          },
-          "seatIsAI": {
-            "additionalProperties": {
-              "type": "boolean"
-            },
-            "title": "Seatisai",
-            "type": "object"
-          },
-          "seatLeavingAfterHand": {
-            "additionalProperties": {
-              "type": "boolean"
-            },
-            "title": "Seatleavingafterhand",
-            "type": "object"
-          },
-          "seatOccupants": {
-            "additionalProperties": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "title": "Seatoccupants",
-            "type": "object"
-          },
-          "seatTakeable": {
-            "additionalProperties": {
-              "type": "boolean"
-            },
-            "title": "Seattakeable",
-            "type": "object"
-          },
-          "seats": {
-            "additionalProperties": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "title": "Seats",
-            "type": "object"
           },
           "status": {
             "enum": [
@@ -1721,13 +1658,7 @@
           "name",
           "status",
           "rules",
-          "seats",
-          "runningBySeat",
-          "seatOccupants",
-          "seatIsAI",
-          "seatAccount",
-          "seatTakeable",
-          "seatLeavingAfterHand",
+          "places",
           "closingAfterHand",
           "host",
           "resultsHistory",
@@ -3017,6 +2948,72 @@
         "title": "OkResponse",
         "type": "object"
       },
+      "PlacePublic": {
+        "description": "A place at the table: whose it is this hand and where it sits.",
+        "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account"
+          },
+          "isAI": {
+            "title": "Isai",
+            "type": "boolean"
+          },
+          "leavingAfterHand": {
+            "title": "Leavingafterhand",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "occupantId": {
+            "title": "Occupantid",
+            "type": "string"
+          },
+          "place": {
+            "title": "Place",
+            "type": "integer"
+          },
+          "seat": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seat"
+          },
+          "takeable": {
+            "title": "Takeable",
+            "type": "boolean"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "place",
+          "occupantId",
+          "name",
+          "isAI",
+          "takeable",
+          "leavingAfterHand",
+          "total"
+        ],
+        "title": "PlacePublic",
+        "type": "object"
+      },
       "PlayerPublic": {
         "properties": {
           "name": {
@@ -3812,6 +3809,13 @@
             "title": "Passoutcount",
             "type": "integer"
           },
+          "places": {
+            "items": {
+              "$ref": "#/components/schemas/PlacePublic"
+            },
+            "title": "Places",
+            "type": "array"
+          },
           "resultsHistory": {
             "items": {
               "additionalProperties": true,
@@ -3822,13 +3826,6 @@
           },
           "rules": {
             "$ref": "#/components/schemas/RulesInput"
-          },
-          "runningBySeat": {
-            "additionalProperties": {
-              "type": "integer"
-            },
-            "title": "Runningbyseat",
-            "type": "object"
           },
           "scoreMultiplier": {
             "default": 1,
@@ -3841,69 +3838,6 @@
             },
             "title": "Scoresegments",
             "type": "array"
-          },
-          "seatAccount": {
-            "additionalProperties": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "title": "Seataccount",
-            "type": "object"
-          },
-          "seatIsAI": {
-            "additionalProperties": {
-              "type": "boolean"
-            },
-            "title": "Seatisai",
-            "type": "object"
-          },
-          "seatLeavingAfterHand": {
-            "additionalProperties": {
-              "type": "boolean"
-            },
-            "title": "Seatleavingafterhand",
-            "type": "object"
-          },
-          "seatOccupants": {
-            "additionalProperties": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "title": "Seatoccupants",
-            "type": "object"
-          },
-          "seatTakeable": {
-            "additionalProperties": {
-              "type": "boolean"
-            },
-            "title": "Seattakeable",
-            "type": "object"
-          },
-          "seats": {
-            "additionalProperties": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "title": "Seats",
-            "type": "object"
           },
           "status": {
             "enum": [
@@ -3920,13 +3854,7 @@
           "name",
           "status",
           "rules",
-          "seats",
-          "runningBySeat",
-          "seatOccupants",
-          "seatIsAI",
-          "seatAccount",
-          "seatTakeable",
-          "seatLeavingAfterHand",
+          "places",
           "closingAfterHand",
           "host",
           "resultsHistory",

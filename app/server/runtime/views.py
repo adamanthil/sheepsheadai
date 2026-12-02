@@ -129,19 +129,16 @@ def record_hand_result(table: Table) -> None:
             "bySeat": {},
             "sum": 0,
         }
-        pub = table.to_public_dict()
         game = table.game
         # Who picked, so the scores card can mark the hands they were set.
         entry["picker"] = (
-            None
-            if game.is_leaster or not game.picker
-            else pub["seatOccupants"][game.picker]
+            None if game.is_leaster or not game.picker else table.seats[game.picker]
         )
         for i in GAME_SEATS:
             score = int(table.game.players[i - 1].get_score()) * multiplier
             entry["bySeat"][i] = {
-                "name": pub["seats"][i],
-                "id": pub["seatOccupants"][i],
+                "name": table.occupant_name(table.seats[i]),
+                "id": table.seats[i],
                 "column": table.lineup[i].column,
                 "score": score,
             }

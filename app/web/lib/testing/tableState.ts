@@ -1,4 +1,20 @@
+import type { PlaceView } from "../places";
 import type { GameView, TableStateMsg, TableView } from "../types";
+
+/** Five human places, the one named `names[i]` in seat i + 1. */
+export function placesNamed(names: string[]): PlaceView[] {
+  return names.map((name, i) => ({
+    place: i + 1,
+    occupantId: `c${i + 1}`,
+    name,
+    isAI: false,
+    account: null,
+    seat: i + 1,
+    takeable: false,
+    leavingAfterHand: false,
+    total: 0,
+  }));
+}
 
 type Overrides = Partial<Omit<TableStateMsg, "view" | "table">> & {
   view?: Partial<GameView>;
@@ -30,14 +46,8 @@ export function tableState(overrides: Overrides = {}): TableStateMsg {
       rules: { allPassMode: "leasters", doubleOnTheBump: true, partnerMode: 1 },
       scoreMultiplier: 1,
       passOutCount: 0,
-      runningBySeat: {},
-      seatIsAI: {},
-      seatAccount: {},
-      seatTakeable: {},
-      seatLeavingAfterHand: {},
       closingAfterHand: false,
-      seatOccupants: {},
-      seats: { "1": "You", "2": "Ann", "3": "Bo", "4": "Cy", "5": "Di" },
+      places: placesNamed(["You", "Ann", "Bo", "Cy", "Di"]),
       ...table,
     },
     view: {

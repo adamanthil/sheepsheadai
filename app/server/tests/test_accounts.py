@@ -318,6 +318,7 @@ async def test_password_reset_signs_out_everywhere(client, outbox):
 
 async def test_badge_shows_only_once_verified_and_without_rejoin(client, outbox):
     from server.runtime.manager import tables
+    from server.tests.table_setup import by_seat
 
     created = await client.post("/api/tables", json={"name": "badge"})
     table_id = created.json()["id"]
@@ -329,11 +330,11 @@ async def test_badge_shows_only_once_verified_and_without_rejoin(client, outbox)
     ).json()
     token = joined["session_token"]
     seat = next(
-        s
-        for s, occ in joined["table"]["seatOccupants"].items()
-        if occ == joined["client_id"]
+        p["seat"]
+        for p in joined["table"]["places"]
+        if p["occupantId"] == joined["client_id"]
     )
-    assert joined["table"]["seatAccount"][seat] is None
+    assert by_seat(joined["table"], "account")[seat] is None
     assert joined["table"]["hostAccount"] is None
 
     username, email = _fresh()
@@ -348,22 +349,20 @@ async def test_badge_shows_only_once_verified_and_without_rejoin(client, outbox)
         json={"display_name": "Bea"},
         headers=_bearer(token),
     )
-    assert again.json()["table"]["seatAccount"][seat] is None
+    assert by_seat(again.json()["table"], "account")[seat] is None
     assert again.json()["table"]["hostAccount"] is None
 
     await client.post(
         "/api/account/verify", json={"token": await _emailed_token(outbox)}
     )
     table = tables.get_table(table_id).to_public_dict()
-    assert table["seatAccount"][int(seat)] == username
+    assert by_seat(table, "account")[seat] == username
     # The seat keeps showing the in-game name, not the username.
-    assert table["seats"][int(seat)] == "Bea"
+    assert by_seat(table, "name")[seat] == "Bea"
     # Bea hosts, so the lobby names the host's account too.
     assert (table["host"], table["hostAccount"]) == ("Bea", username)
     # An AI seat never carries a badge.
-    assert all(
-        table["seatAccount"][s] is None for s, ai in table["seatIsAI"].items() if ai
-    )
+    assert all(p["account"] is None for p in table["places"] if p["isAI"])
 
 
 async def test_password_change_keeps_this_session_and_ends_the_rest(client, outbox):

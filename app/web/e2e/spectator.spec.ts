@@ -7,6 +7,7 @@ import {
 } from "@playwright/test";
 import { createTable } from "./helpers";
 import type { TablePublic } from "../lib/types";
+import { placeAtSeat, placeOf } from "../lib/places";
 
 // A client with no seat watches the public view, and may take over a seat
 // mid-hand only if the AI was dealt it: a seat dealt to a human stays with
@@ -106,18 +107,16 @@ test("a seat dealt to a human is not offered when they drop", async ({
     return tables.find((t) => t.id === tableId)!;
   };
   const before = await publicTable();
-  const seat = Object.keys(before.seatOccupants).find(
-    (s) => before.seatOccupants[s] === humans[0].joined.client_id,
-  )!;
+  const seat = placeOf(before, humans[0].joined.client_id)!.seat;
   humans[0].ws.close();
   await expect
-    .poll(async () => (await publicTable()).seatIsAI[seat], {
+    .poll(async () => placeAtSeat(await publicTable(), seat)?.isAI, {
       timeout: 30_000,
     })
     .toBe(true);
-  const after = await publicTable();
-  expect(after.seatTakeable[seat]).toBe(false);
-  const aiName = after.seats[seat]!;
+  const after = placeAtSeat(await publicTable(), seat)!;
+  expect(after.takeable).toBe(false);
+  const aiName = after.name;
   // The spectator has the same table_update: the AI's name is in the ring.
   await expect(spectator.getByText(aiName).first()).toBeVisible();
   await expect(

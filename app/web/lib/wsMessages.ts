@@ -33,14 +33,20 @@ const looseTable = z.looseObject({
   rules,
   scoreMultiplier: z.number(),
   passOutCount: z.number(),
-  runningBySeat: z.record(z.string(), z.number()),
-  seatIsAI: z.record(z.string(), z.boolean()),
-  seatAccount: z.record(z.string(), z.string().nullable()),
-  seatTakeable: z.record(z.string(), z.boolean()),
-  seatLeavingAfterHand: z.record(z.string(), z.boolean()),
+  places: z.array(
+    z.object({
+      place: z.number(),
+      occupantId: z.string(),
+      name: z.string(),
+      isAI: z.boolean(),
+      account: z.string().nullable().optional(),
+      seat: z.number().nullable().optional(),
+      takeable: z.boolean(),
+      leavingAfterHand: z.boolean(),
+      total: z.number(),
+    }),
+  ),
   closingAfterHand: z.boolean(),
-  seatOccupants: z.record(z.string(), z.string().nullable()),
-  seats: z.record(z.string(), z.string().nullable()),
 });
 
 const chatMessage = z.looseObject({

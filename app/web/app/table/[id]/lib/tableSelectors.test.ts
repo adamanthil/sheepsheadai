@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { tableState } from "../../../../lib/testing/tableState";
+import { placesNamed, tableState } from "../../../../lib/testing/tableState";
 import {
   buildCallOptions,
   computeContext,
@@ -245,7 +245,7 @@ describe("scoreBlocks", () => {
 describe("resultLine", () => {
   const table = tableState({
     table: {
-      seats: { "1": "Ann", "2": "Bob", "3": "Cy", "4": "Di", "5": "Ed" },
+      places: placesNamed(["Ann", "Bob", "Cy", "Di", "Ed"]),
     },
   }).table;
 

@@ -2,7 +2,7 @@ import React from "react";
 import { SeatAvatar, ds } from "../../../../lib/ds";
 import type { TableView } from "../../../../lib/types";
 import { handsInCurrentBlock } from "../lib/tableSelectors";
-import { GAME_SEATS } from "../../../../lib/seats";
+import { seatedPlaces } from "../../../../lib/places";
 
 interface ScoreboardProps {
   table: TableView;
@@ -12,31 +12,24 @@ interface ScoreboardProps {
   seatControls?: (seat: number) => React.ReactNode;
 }
 
-/** Running totals per seat, sourced from table.runningBySeat. */
+/** Running totals of the places dealt in, in seat order. */
 export default function Scoreboard({
   table,
   yourSeat,
   compact,
   seatControls,
 }: ScoreboardProps) {
-  const running = (table.runningBySeat || {}) as Record<string, number>;
-  const seatIsAI = (table.seatIsAI || {}) as Record<string, boolean>;
-  const seatAccount = (table.seatAccount || {}) as Record<
-    string,
-    string | null
-  >;
   // Running scores restart when a new player is dealt in.
   const handCount = handsInCurrentBlock(table);
 
-  const rows = GAME_SEATS.map((seat) => ({
-    seat,
-    name: table.seats?.[String(seat)] || `Seat ${seat}`,
-    pts: running[String(seat)] ?? 0,
-    isAI: !!seatIsAI[String(seat)],
-    account: seatAccount[String(seat)] ?? null,
-    you: seat === yourSeat,
-    seated: !!table.seats?.[String(seat)],
-  })).filter((r) => r.seated);
+  const rows = seatedPlaces(table).map((p) => ({
+    seat: p.seat as number,
+    name: p.name,
+    pts: p.total,
+    isAI: p.isAI,
+    account: p.account ?? null,
+    you: p.seat === yourSeat,
+  }));
 
   return (
     <div>

@@ -11,7 +11,7 @@ import { useTypingSignal } from "../../../lib/hooks/useTypingSignal";
 import { useChatUnread } from "../../../lib/hooks/useChatUnread";
 import { ds, useIsMobile, useMediaQuery } from "../../../lib/ds";
 import styles from "./page.module.css";
-import { isAiSeat, nameForSeat } from "./utils/seatMath";
+import { isAiSeat, nameForSeat, occupantOfSeat } from "./utils/seatMath";
 import { RemovePlayerButton } from "../../components/RemovePlayerButton";
 import type { ChatMessage } from "../../../lib/types";
 import {
@@ -57,6 +57,7 @@ import SpectatorBar from "./components/SpectatorBar";
 import RightRail from "./components/RightRail";
 import { ChatPanel } from "../../components/chat";
 import MobileLogScreen from "./components/MobileLogScreen";
+import { placeAtSeat } from "../../../lib/places";
 
 const TOTAL_TRICKS = 6;
 
@@ -164,9 +165,8 @@ export default function TablePage() {
   // are made, ahead of the server's table_update; a refusal puts the
   // server's value back, with the reason shown. A choice is dropped once
   // the server agrees, so later changes from the server show as they come.
-  const serverLeaving =
-    !!lastState?.yourSeat &&
-    !!lastState.table.seatLeavingAfterHand[String(lastState.yourSeat)];
+  const serverLeaving = !!placeAtSeat(lastState?.table, lastState?.yourSeat)
+    ?.leavingAfterHand;
   const serverClosing = !!lastState?.table.closingAfterHand;
   const [leaveChoice, setLeaveChoice] = useState<boolean | null>(null);
   const [closeChoice, setCloseChoice] = useState<boolean | null>(null);
@@ -322,10 +322,7 @@ export default function TablePage() {
   const seatControls = (seat: number) =>
     isAiSeat(seat, table)
       ? null
-      : removeControl(
-          table.seatOccupants[String(seat)],
-          nameForSeat(seat, table),
-        );
+      : removeControl(occupantOfSeat(seat, table), nameForSeat(seat, table));
   // Anyone can mute another player's chat for themselves; the host can
   // also remove them.
   const authorActions = (msg: ChatMessage) => {

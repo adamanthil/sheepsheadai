@@ -325,19 +325,29 @@ class Table:
         occ = self.occupants.get(occ_id)
         return occ.display_name if occ else None
 
-    def to_public_dict(self) -> Dict[str, Any]:
-        seats = self.seats
-        humans = {i: self.clients.get(occ) for i, occ in seats.items()}
-
+    def public_place(self, number: int, place: Place) -> Dict[str, Any]:
+        occ = place.occupant_id
+        human = self.clients.get(occ)
+        seat = self.seat_of_place(place)
+        column = place.column
         # A newcomer seated between hands starts at 0, not on the total of
-        # the seat's column they will leave behind at the next deal.
-        running_by_seat = {}
-        for i, occ in seats.items():
-            column = self.lineup[i].column
-            if humans[i] is not None and self.score_column_key(occ) != column:
-                column = None
-            running_by_seat[i] = int(self.running_scores.get(column or "", 0))
+        # the column they will leave behind at the next deal.
+        if human is not None and self.score_column_key(occ) != column:
+            column = None
+        return {
+            "place": number,
+            "occupantId": occ,
+            "name": self.occupant_name(occ) or f"Place {number}",
+            "isAI": place.ai_plays,
+            # Humans only: a place the AI took over shows no badge.
+            "account": human.account_username if human else None,
+            "seat": seat,
+            "takeable": seat is not None and self.seat_takeable(seat),
+            "leavingAfterHand": bool(human and human.leave_after_hand),
+            "total": int(self.running_scores.get(column or "", 0)),
+        }
 
+    def to_public_dict(self) -> Dict[str, Any]:
         host = self.clients.get(self.host_client_id or "")
 
         return {
@@ -347,18 +357,10 @@ class Table:
             "rules": self.rules,
             "scoreMultiplier": self.score_multiplier,
             "passOutCount": self.pass_out_count,
-            "seats": {i: self.occupant_name(occ) for i, occ in seats.items()},
-            "runningBySeat": running_by_seat,
-            "seatOccupants": dict(seats),
-            "seatIsAI": {i: p.ai_plays for i, p in self.lineup.items()},
-            # Humans only: a seat the AI took over shows no badge.
-            "seatAccount": {
-                i: c.account_username if c else None for i, c in humans.items()
-            },
-            "seatTakeable": {i: self.seat_takeable(i) for i in seats},
-            "seatLeavingAfterHand": {
-                i: bool(c and c.leave_after_hand) for i, c in humans.items()
-            },
+            "places": [
+                self.public_place(number, place)
+                for number, place in enumerate(self.places, start=1)
+            ],
             "closingAfterHand": self.close_after_hand,
             "host": host.display_name if host else None,
             "hostAccount": host.account_username if host else None,

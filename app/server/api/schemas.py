@@ -700,6 +700,26 @@ class ScoreSegment(BaseModel):
     columns: List[ScoreColumn]
 
 
+class PlacePublic(BaseModel):
+    """A place at the table: whose it is this hand and where it sits."""
+
+    # Position in deal order, from 1; the deal passes from each to the next.
+    place: int
+    # Who plays it now: a player's client id, or the AI's id.
+    occupantId: str
+    name: str
+    isAI: bool
+    # Verified account username of the player playing it, for the badge.
+    account: Optional[str] = None
+    # The seat it plays this hand.
+    seat: Optional[int] = None
+    # Whether another player may move into it now (Table.seat_takeable).
+    takeable: bool
+    leavingAfterHand: bool
+    # Its running total over the current block of hands (runtime.scores).
+    total: int
+
+
 class TablePublic(BaseModel):
     id: str
     name: str
@@ -710,18 +730,11 @@ class TablePublic(BaseModel):
     scoreMultiplier: int = 1
     # Consecutive passed-out deals behind the hand in progress.
     passOutCount: int = 0
-    seats: Dict[int, Optional[str]] | Dict[str, Optional[str]]
-    runningBySeat: Dict[int, int] | Dict[str, int]
-    seatOccupants: Dict[int, Optional[str]] | Dict[str, Optional[str]]
-    seatIsAI: Dict[int, bool] | Dict[str, bool]
-    # Verified account username of each seat's human, for the account badge.
-    seatAccount: Dict[int, Optional[str]] | Dict[str, Optional[str]]
-    # Whether another player may move into each seat now (Table.seat_takeable).
-    seatTakeable: Dict[int, bool] | Dict[str, bool]
-    seatLeavingAfterHand: Dict[int, bool] | Dict[str, bool]
+    # Every place at the table, in deal order.
+    places: List[PlacePublic]
     closingAfterHand: bool
     host: Optional[str]
-    # Verified account username of the host, as seatAccount, or None.
+    # Verified account username of the host, as a place's account, or None.
     hostAccount: Optional[str] = None
     resultsHistory: List[Dict[str, Any]]
     # Blocks of hands played by one set of players (runtime.scores).

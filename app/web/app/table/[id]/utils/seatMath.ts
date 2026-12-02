@@ -1,4 +1,5 @@
 import type { TableView } from "../../../../lib/types";
+import { placeAtSeat } from "../../../../lib/places";
 
 // Get player name for a seat from table data
 export function nameForSeat(
@@ -6,7 +7,7 @@ export function nameForSeat(
   table: TableView | null | undefined,
 ): string {
   if (!seat) return "";
-  return table?.seats?.[String(seat)] || `Seat ${seat}`;
+  return placeAtSeat(table, seat)?.name || `Seat ${seat}`;
 }
 
 // The seated human's verified account username, if any
@@ -14,7 +15,7 @@ export function accountForSeat(
   seat: number,
   table: TableView | null | undefined,
 ): string | null {
-  return table?.seatAccount?.[String(seat)] ?? null;
+  return placeAtSeat(table, seat)?.account ?? null;
 }
 
 // Whether a spectator may take over a seat now: the AI holds it and, mid-
@@ -23,7 +24,7 @@ export function isTakeableSeat(
   seat: number,
   table: TableView | null | undefined,
 ): boolean {
-  return Boolean(table?.seatTakeable?.[String(seat)]);
+  return Boolean(placeAtSeat(table, seat)?.takeable);
 }
 
 // Check if a seat is AI-controlled
@@ -31,5 +32,13 @@ export function isAiSeat(
   seat: number,
   table: TableView | null | undefined,
 ): boolean {
-  return Boolean(table?.seatIsAI?.[String(seat)]);
+  return Boolean(placeAtSeat(table, seat)?.isAI);
+}
+
+// Who plays a seat now: a player's client id, or the AI's id
+export function occupantOfSeat(
+  seat: number,
+  table: TableView | null | undefined,
+): string | null {
+  return placeAtSeat(table, seat)?.occupantId ?? null;
 }

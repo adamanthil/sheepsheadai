@@ -15,6 +15,11 @@ from server.runtime.places import take_over
 from server.runtime.seats import GAME_SEATS
 
 
+def by_seat(public: dict[str, Any], key: str) -> dict[int, Any]:
+    """``key`` of each place in a public table, by the seat it plays."""
+    return {p["seat"]: p[key] for p in public["places"] if p["seat"] is not None}
+
+
 def ai_table(
     table_id: str = "t", name: str = "t", ai_name: str = "AI", **table_fields: Any
 ) -> Table:

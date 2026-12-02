@@ -229,11 +229,7 @@ export default function HomePage() {
   }, [rejoinId, displayName]);
 
   const humanFilledCount = (t: TableSummary) =>
-    Object.entries(t.seats || {}).reduce((acc, [k, seatName]) => {
-      const isAI =
-        (t.seatIsAI as Record<string, boolean> | undefined)?.[k] ?? false;
-      return acc + (seatName && !isAI ? 1 : 0);
-    }, 0);
+    t.places.filter((p) => p.seat != null && !p.isAI).length;
 
   return (
     <div className={styles.page}>

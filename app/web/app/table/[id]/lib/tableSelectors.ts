@@ -8,11 +8,17 @@ import type {
 } from "../../../../lib/types";
 import { parseCard } from "../../../../lib/ds";
 import { gameModeLabel, scoringModeLabel } from "../../../../lib/rules";
-import { accountForSeat, nameForSeat, isAiSeat } from "../utils/seatMath";
+import {
+  accountForSeat,
+  nameForSeat,
+  isAiSeat,
+  occupantOfSeat,
+} from "../utils/seatMath";
 import { relSeat } from "./seatLayout";
 import { getSeatRole, type InterludeMode, type TablePhase } from "./phase";
 import type { CallOption, SeatView } from "../components/stage/types";
 import { GAME_SEATS, SEATS_PER_HAND } from "../../../../lib/seats";
+import { placeAtSeat } from "../../../../lib/places";
 
 export type PhaseLabelKind =
   "pick" | "bury" | "call" | "under" | "setup" | "play" | "done";
@@ -140,9 +146,9 @@ export function buildSeats(
     account: accountForSeat(absSeat, table),
     role: getSeatRole(lastState, absSeat, started),
     you: absSeat === yourSeat,
-    leaving: !!table.seatLeavingAfterHand[String(absSeat)],
+    leaving: !!placeAtSeat(table, absSeat)?.leavingAfterHand,
     dealer: absSeat === DEALER_SEAT,
-    typing: typing.includes(table.seatOccupants[String(absSeat)] ?? ""),
+    typing: typing.includes(occupantOfSeat(absSeat, table) ?? ""),
   }));
 }
 

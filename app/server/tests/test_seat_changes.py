@@ -18,7 +18,7 @@ from server.runtime.models import OwnerState, Table
 from server.runtime.places import step_away, take_over
 from server.runtime.seats import GAME_SEATS
 from server.services.persistence.sessions import hash_token
-from server.tests.table_setup import ai_table, sit
+from server.tests.table_setup import ai_table, by_seat, sit
 
 
 def _table_in_play() -> tuple[Table, uuid.UUID, uuid.UUID]:
@@ -171,7 +171,7 @@ async def test_public_table_marks_human_dealt_seats_untakeable():
     table, _, _ = _table_in_play()
     _with_human_dealt_ai_seat(table)
 
-    takeable = table.to_public_dict()["seatTakeable"]
+    takeable = by_seat(table.to_public_dict(), "takeable")
 
     assert takeable == {1: True, 2: False, 3: False, 4: True, 5: True}
 
