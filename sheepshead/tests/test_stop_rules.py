@@ -79,6 +79,19 @@ def test_floor_and_cap():
     assert decide_handoff([False] * 3 + [True, False], 5, 3, CFG).action == "handoff"
 
 
+def test_a_first_failure_one_generation_before_the_cap_hands_off():
+    passed = [True] * 6
+    # At generation 6 of 8 the step still leaves a generation to settle it.
+    assert decide_handoff(passed[:5] + [False], 6, None, CFG).action == "entropy_step"
+    # At generation 7 it does not, so the league hands off as it stands...
+    late = decide_handoff(passed + [False], 7, None, CFG)
+    assert late.action == "handoff" and "before the cap" in late.reason
+    # ...unless the aux heads hold it for the last generation.
+    held = decide_handoff(passed + [False], 7, None, CFG, aux_ready=False)
+    assert held.action == "continue"
+    assert decide_handoff(passed + [False, False], 8, None, CFG).action == "handoff"
+
+
 def test_history_length_must_match():
     with pytest.raises(ValueError):
         decide_handoff([True], 2, None, CFG)

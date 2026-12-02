@@ -9,8 +9,10 @@ yield at equal compute. 1.0 set it at +0.02 for a two-day generation
 (+0.026 per ~2.5-day iteration); 2.0's generations take about 15 hours, so
 its program sets +0.01 (LeagueConfig). The first failing generation (after
 the floor) fires the single play-target entropy step; a second failure
-hands off to search. A fresh-deal confirmation guards a noise miss: a true
-gain at the bar passes one read about half the time.
+hands off to search. A first failure one generation before the cap hands
+off without the step: the one generation left would be trained and then
+passed over. A fresh-deal confirmation guards a noise miss: a true gain at
+the bar passes one read about half the time.
 
 The handoff checkpoint is the last generation wholly at a SETTLED entropy
 target: E7 found the two deepest wrong-side lock-ins at the two transition
@@ -203,6 +205,14 @@ def _marginal_value_decision(
             # The controller attaches at the gen-1 boundary; there is no
             # settled target to step yet.
             return HandoffDecision("continue", "no entropy target to step before gen 2")
+        if generation >= cfg.max_generations - 1:
+            # A step now would be followed by one generation, which the cap
+            # ends and settled_generation does not hand off.
+            return HandoffDecision(
+                "handoff",
+                "first failure of the marginal-value bar one generation before "
+                "the cap: no generation left to settle a play-target step",
+            )
         return HandoffDecision(
             "entropy_step", "first failure of the marginal-value bar: play-target step"
         )

@@ -1144,3 +1144,16 @@ read at the WRONG nodes (§7.1 there) has not been run.
     the boundary with `config_handover_gen3.json`. The three values are also the
     program's defaults from this commit, cherry-picked onto the run's branch, so a
     relaunch by run name keeps them. Generation 3's training hours are under-recorded.
+- **2026-12-02.** Generation 3 of `202611_recall_v2` judged under the 12-01 rule:
+  head-to-head +0.028 ± 0.004 on 16,000 deals, continue. Composite +0.071, unchanged
+  from generation 2 (+0.000 ± 0.011 on the same deals) and 0.027 ± 0.011 behind 1.0's
+  generation 3, which was also flat on the panels. Called-suit lead 81.4% → 68.0% and
+  trick-0 defender trump lead 0.2% → 4.5%; seen-trump false-seen unchanged at 1.95%.
+  - *A first failure at generation 7 hands off without the entropy step* (operator).
+    With the cap at 8, a step at the generation-7 boundary would be followed by one
+    generation, which the cap ends and the settled-checkpoint rule passes over: 15
+    hours for a checkpoint that is not used. The aux gate still applies, so a handoff
+    there with the memory heads not ready continues to generation 8 at the unstepped
+    target. Deciding by a low-lead share read whether the generation after a step may
+    hand off was built and dropped as more machinery than the case warrants; the
+    settled-checkpoint rule is otherwise unchanged.
