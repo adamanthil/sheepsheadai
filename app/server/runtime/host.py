@@ -24,7 +24,7 @@ def _successor(table: Table, excluding: set[str]) -> Optional[ClientConn]:
         for cid, c in table.clients.items()
         if c.connected and cid != table.host_client_id and cid not in excluding
     ]
-    seated = [c for c in connected if c.seat is not None]
+    seated = [c for c in connected if table.seat_of(c.client_id) is not None]
     return (seated or connected or [None])[0]
 
 

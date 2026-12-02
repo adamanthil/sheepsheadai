@@ -16,10 +16,12 @@ from server.runtime import ai_loop, lifecycle
 from server.runtime.ai_loop import schedule_ai_turns
 from server.runtime.dealing import new_game_for_table
 from server.runtime.manager import tables
-from server.runtime.models import ClientConn, Occupant, Table
+from server.runtime.models import Table
+from server.runtime.places import give_back
 from server.runtime.settle import settle_hand
 from server.services.persistence import games as games_hooks
 from server.tests.recording_pool import RecordingConn, RecordingPool
+from server.tests.table_setup import ai_table, sit
 from sheepshead.game import ACTION_IDS
 
 
@@ -62,18 +64,9 @@ def pool(monkeypatch) -> RecordingPool:
 def _table_in_play(rules: dict | None = None, agent=None) -> Table:
     """Humans h2 (the host, seat 2) and h3 (seat 3) on their own rows; the
     AI dealt seats 1, 4 and 5. Persisted as game_player rows 101-105."""
-    table = Table(id="t", name="settle", rules=rules or {})
+    table = ai_table("t", "settle", rules=rules or {})
     for seat in (2, 3):
-        cid = f"h{seat}"
-        table.clients[cid] = ClientConn(
-            client_id=cid, display_name=cid, seat=seat, player_id=str(uuid.uuid4())
-        )
-        table.seats[seat] = cid
-    for seat in (1, 4, 5):
-        table.occupants[f"ai{seat}"] = Occupant(
-            id=f"ai{seat}", display_name="AI", is_ai=True
-        )
-        table.seats[seat] = f"ai{seat}"
+        sit(table, seat, f"h{seat}")
     table.host_client_id = "h2"
     table.game = new_game_for_table(table)
     table.status = "playing"
@@ -247,10 +240,7 @@ def _ai_plays_every_seat(monkeypatch, table: Table) -> None:
     """Both humans have left and the AI holds their seats, so the AI turn
     loop plays the whole hand; its pauses are dropped."""
     for seat in (2, 3):
-        table.occupants[f"sub{seat}"] = Occupant(
-            id=f"sub{seat}", display_name="AI", is_ai=True
-        )
-        table.seats[seat] = f"sub{seat}"
+        give_back(table, f"h{seat}")
     for name in (
         "AI_PLAY_PAUSE_SECONDS",
         "AI_PASS_PAUSE_SECONDS",

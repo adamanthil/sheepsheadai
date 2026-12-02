@@ -6,7 +6,8 @@ import json
 
 from server.realtime.broadcast import broadcast_table_state
 from server.runtime.dealing import new_game_for_table
-from server.runtime.models import ClientConn, Occupant, Table
+from server.runtime.models import Table
+from server.tests.table_setup import ai_table, sit
 
 
 class _RecordingSocket:
@@ -19,21 +20,15 @@ class _RecordingSocket:
 
 def _connect(table: Table, client_id: str, seat: int | None) -> _RecordingSocket:
     ws = _RecordingSocket()
-    conn = ClientConn(client_id=client_id, display_name=client_id, seat=seat)
+    conn = sit(table, seat, client_id)
     conn.sockets.add(ws)  # type: ignore[arg-type]
-    table.clients[client_id] = conn
-    if seat is not None:
-        table.seats[seat] = client_id
     return ws
 
 
 def _table_into_play() -> Table:
     """A hand advanced past pick and bury, so the picker holds private
     blind and bury cards and one card has been led."""
-    table = Table(id="t", name="spectate")
-    for i in range(1, 6):
-        table.occupants[f"ai{i}"] = Occupant(id=f"ai{i}", display_name="AI", is_ai=True)
-        table.seats[i] = f"ai{i}"
+    table = ai_table("t", "spectate")
     table.game = new_game_for_table(table)
     table.status = "playing"
     game = table.game

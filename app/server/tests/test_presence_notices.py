@@ -8,8 +8,8 @@ from server.realtime.chat import (
     PRESENCE_NOTICE_COOLDOWN_SECONDS,
     post_presence_notice,
 )
-from server.runtime.models import ClientConn, Occupant, Table
-from server.runtime.seating import replace_ai_with_human_and_reserve
+from server.runtime.models import ClientConn, Table
+from server.runtime.seating import seat_over_ai
 
 
 def _conn(table: Table, cid: str, player: str) -> ClientConn:
@@ -50,14 +50,9 @@ async def test_rejoin_loop_through_seating_posts_once():
     # A player bouncing in and out of AI seats announces themselves once.
     table = Table(id="t", name="n")
     _conn(table, "pest", "p1")
-    for seat in (1, 2, 3):
-        table.occupants[f"ai{seat}"] = Occupant(
-            id=f"ai{seat}", display_name="AI", is_ai=True
-        )
-        table.seats[seat] = f"ai{seat}"
 
     for seat in (1, 2, 3):
-        await replace_ai_with_human_and_reserve(table, seat, "pest")
+        await seat_over_ai(table, seat, "pest")
     if table.ai_task:
         table.ai_task.cancel()
 

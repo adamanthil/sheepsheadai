@@ -15,8 +15,10 @@ from server.api import tables as tables_api
 from server.api.auth import PlayerIdentity, current_player
 from server.runtime.dealing import new_game_for_table
 from server.runtime.manager import tables
-from server.runtime.models import ClientConn, Occupant, Table
+from server.runtime.models import ClientConn, OwnerState, Table
+from server.runtime.places import step_away
 from server.services.persistence.sessions import hash_token
+from server.tests.table_setup import ai_table, sit
 
 
 class _RecordingSocket:
@@ -32,25 +34,14 @@ class _RecordingSocket:
 
 
 def _join(table: Table, cid: str, seat: int | None) -> ClientConn:
-    conn = ClientConn(
-        client_id=cid, display_name=cid, seat=seat, player_id=str(uuid.uuid4())
-    )
-    if seat is not None:
-        table.seats[seat] = cid
-    table.clients[cid] = conn
-    return conn
+    return sit(table, seat, cid)
 
 
 def _table_in_play() -> Table:
-    table = Table(id="t", name="kick")
+    table = ai_table("t", "kick")
     host = _join(table, "host", seat=5)
     table.host_client_id = host.client_id
     _join(table, "pest", seat=2)
-    for seat in (1, 3, 4):
-        table.occupants[f"ai{seat}"] = Occupant(
-            id=f"ai{seat}", display_name="AI", is_ai=True
-        )
-        table.seats[seat] = f"ai{seat}"
     table.game = new_game_for_table(table)
     table.status = "playing"
     tables.tables[table.id] = table
@@ -150,11 +141,8 @@ async def test_removed_player_cannot_rejoin(client, monkeypatch):
 async def test_removing_an_away_player_excuses_the_seat_their_ai_holds(client):
     table = _table_in_play()
     pest = table.clients["pest"]
-    # They disconnected; their reserved AI plays seat 2 for them.
-    table.occupants["ai2"] = Occupant(id="ai2", display_name="AI", is_ai=True)
-    table.seats[2] = "ai2"
-    table.reserved_ai_by_human["pest"] = "ai2"
-    pest.seat = None
+    # They disconnected; their seat's AI plays it for them.
+    step_away(table, pest.client_id, OwnerState.DROPPED)
 
     r = await client.post(
         "/api/tables/t/kick",
@@ -164,4 +152,4 @@ async def test_removing_an_away_player_excuses_the_seat_their_ai_holds(client):
 
     assert r.status_code == 200, r.text
     assert table.excused_seats == {2}
-    assert "pest" not in table.reserved_ai_by_human
+    assert table.place_of("pest") is None

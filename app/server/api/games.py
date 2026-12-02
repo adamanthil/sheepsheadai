@@ -123,7 +123,7 @@ async def post_action(
         raise HTTPException(status_code=400, detail="game_not_started")
 
     conn = require_client(table, req.client_id, identity)
-    if not conn.seat:
+    if table.seat_of(conn.client_id) is None:
         raise HTTPException(status_code=400, detail="client_not_joined")
 
     pre = None
@@ -136,15 +136,16 @@ async def post_action(
         # AI move or a double-submitted request).
         if table.settling:
             raise HTTPException(status_code=409, detail="table_closing")
+        seat = table.seat_of(conn.client_id)
         actor_seat = get_actor_seat(table)
-        if actor_seat != conn.seat:
+        if seat is None or actor_seat != seat:
             raise HTTPException(status_code=400, detail="not_your_turn")
 
-        valid = get_valid_action_ids_for_seat(table, conn.seat)
+        valid = get_valid_action_ids_for_seat(table, seat)
         if req.action_id not in valid:
             raise HTTPException(status_code=400, detail="invalid_action")
 
-        player = table.game.players[conn.seat - 1]
+        player = table.game.players[seat - 1]
         pre = capture_pre_state(table.game)
         decision_state = (
             observation_for(player, table.ai_agent) if table.ai_agent else None
@@ -158,7 +159,7 @@ async def post_action(
         # The AI's memory for this seat follows the human's play, in
         # training order: the decision, then any trick it completed.
         if decision_state is not None:
-            await observe_human_decision(table, conn.seat, decision_state)
+            await observe_human_decision(table, seat, decision_state)
         await observe_trick_end(table)
         # A hand that just ended is recorded before anyone is shown it ended,
         # and a passed-out doublers deal is replaced before its leaster state
@@ -174,7 +175,7 @@ async def post_action(
     t_shown = time.perf_counter()
 
     if pre is not None and post is not None:
-        await fire_game_hooks(table, pre, post, seat=conn.seat, by_ai=False)
+        await fire_game_hooks(table, pre, post, seat=seat, by_ai=False)
 
     action_str = ACTION_LOOKUP.get(req.action_id, "")
     await emit_bid_chat_message(table, action_str, conn.display_name)
@@ -202,7 +203,7 @@ async def post_action(
         "action timing table=%s seat=%s action=%r lock_wait=%s apply=%s "
         "observe=%s shown_at=%s after_shown=%s total=%s",
         table.id,
-        conn.seat,
+        seat,
         action_str,
         ms(t_start, t_locked),
         ms(t_locked, t_applied),

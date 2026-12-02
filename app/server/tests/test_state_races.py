@@ -11,7 +11,9 @@ from fastapi import Request
 
 from server.api.auth import PlayerIdentity, current_player
 from server.runtime.manager import prune_table_state, tables
-from server.runtime.models import ClientConn, Occupant, Table
+from server.runtime.models import ClientConn, OwnerState, Table
+from server.runtime.places import step_away
+from server.tests.table_setup import ai_table, sit
 
 
 async def test_concurrent_seat_grab_yields_one_winner(app):
@@ -55,31 +57,19 @@ async def test_concurrent_seat_grab_yields_one_winner(app):
 
 
 def test_prune_table_state_sweeps_stale_bookkeeping():
-    table = Table(id="t2", name="prune")
-    # A long-gone, unseated client with an AI reservation.
-    stale = ClientConn(client_id="gone", display_name="g", player_id="p")
+    table = ai_table("t2", "prune")
+    # A long-gone client whose seat the AI holds for them.
+    stale = sit(table, 1, "gone")
+    step_away(table, "gone", OwnerState.DROPPED)
     stale.disconnected_at = time.time() - 3600
-    table.clients["gone"] = stale
-    table.reserved_ai_by_human["gone"] = "ai-1"
-    table.occupants["ai-1"] = Occupant(id="ai-1", display_name="AI", is_ai=True)
-    # An orphaned AI occupant (no seat, no reservation).
-    table.occupants["ai-orphan"] = Occupant(
-        id="ai-orphan", display_name="AI", is_ai=True
-    )
-    # A seated AI and a recently-disconnected client must both survive.
-    table.occupants["ai-seated"] = Occupant(
-        id="ai-seated", display_name="AI", is_ai=True
-    )
-    table.seats[1] = "ai-seated"
-    recent = ClientConn(client_id="recent", display_name="r", player_id="p2")
+    # A recently-disconnected client, their seat held the same way.
+    recent = sit(table, 2, "recent")
+    step_away(table, "recent", OwnerState.DROPPED)
     recent.disconnected_at = time.time() - 5
-    table.clients["recent"] = recent
 
     prune_table_state(table)
 
     assert "gone" not in table.clients
-    assert "gone" not in table.reserved_ai_by_human
-    assert "ai-1" not in table.occupants
-    assert "ai-orphan" not in table.occupants
-    assert "ai-seated" in table.occupants
+    assert table.place_of("gone") is None and table.lineup[1].owner is None
     assert "recent" in table.clients
+    assert table.place_of("recent") is table.lineup[2]

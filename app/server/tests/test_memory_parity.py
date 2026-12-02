@@ -25,8 +25,8 @@ from server.runtime import ai_loop, turn_timer
 from server.runtime.ai_loop import schedule_ai_turns
 from server.runtime.dealing import new_game_for_table
 from server.runtime.manager import tables
-from server.runtime.models import ClientConn, Occupant, Table
 from server.runtime.views import get_actor_seat
+from server.tests.table_setup import ai_table, sit
 from sheepshead.agent.observation import last_trick_observation_for, observation_for
 from sheepshead.agent.ppo import PPOAgent, device
 from sheepshead.game import ACTIONS, turns
@@ -60,22 +60,12 @@ async def test_table_memory_matches_the_training_schedule(app, monkeypatch, arch
     reference = PPOAgent(len(ACTIONS), critic_mode="limited", arch=arch)
     served = copy.deepcopy(reference)
 
-    table = Table(id="parity", name="parity")
+    table = ai_table("parity", "parity", ai_name="AI{seat}")
     players: dict[int, uuid.UUID] = {}
-    for seat in range(1, 6):
-        if seat in HUMAN_SEATS:
-            pid = uuid.uuid4()
-            players[seat] = pid
-            cid = f"h{seat}"
-            table.clients[cid] = ClientConn(
-                client_id=cid, display_name=cid, seat=seat, player_id=str(pid)
-            )
-            table.seats[seat] = cid
-        else:
-            table.occupants[f"ai{seat}"] = Occupant(
-                id=f"ai{seat}", display_name=f"AI{seat}", is_ai=True
-            )
-            table.seats[seat] = f"ai{seat}"
+    for seat in HUMAN_SEATS:
+        pid = uuid.uuid4()
+        players[seat] = pid
+        sit(table, seat, f"h{seat}", player_id=str(pid))
     deal = new_game_for_table(table)
     table.game = copy.deepcopy(deal)
     table.status = "playing"

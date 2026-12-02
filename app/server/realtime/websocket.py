@@ -30,9 +30,9 @@ from server.runtime.host import (
 )
 from server.runtime.lifecycle import schedule_autoclose_if_no_humans
 from server.runtime.manager import tables
+from server.runtime.places import come_back
 from server.runtime.seating import (
     cancel_disconnect_task,
-    find_seat_of_occupant,
     schedule_ai_replacement_for_disconnected_human,
 )
 from server.runtime.views import json_default
@@ -171,16 +171,10 @@ async def _serve_connection(
                 elif host_is_away(table):
                     # A handoff that found nobody connected re-arms here.
                     schedule_host_handoff(table)
-                # Cancel any pending replacement and attempt to reclaim
-                # reserved AI seat if needed.
+                # Cancel any pending replacement and take back the seat
+                # the AI held for them, if it did.
                 cancel_disconnect_task(table, client_id)
-                ai_id = table.reserved_ai_by_human.get(client_id)
-                if ai_id:
-                    seat_idx = find_seat_of_occupant(table, ai_id)
-                    if seat_idx:
-                        table.seats[seat_idx] = client_id
-                        conn.seat = seat_idx
-                        reclaimed_seat = seat_idx
+                reclaimed_seat = come_back(table, client_id)
     if over_cap:
         logging.info(
             "client %s on table %s refused: %d concurrent sockets",
@@ -272,7 +266,7 @@ async def _serve_connection(
                 if client_id == table.host_client_id:
                     schedule_host_handoff(table)
                 try:
-                    if c.seat is not None:
+                    if table.seat_of(client_id) is not None:
                         schedule_ai_replacement_for_disconnected_human(table, client_id)
                 except Exception:
                     logging.exception(

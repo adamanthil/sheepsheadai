@@ -23,7 +23,8 @@ import server.runtime.lifecycle as lifecycle
 from server.api.auth import PlayerIdentity
 from server.realtime.broadcast import broadcast_table_update
 from server.runtime.manager import tables
-from server.runtime.models import ClientConn, Occupant, Table
+from server.runtime.models import ClientConn, OwnerState, Table
+from server.runtime.places import step_away, take_over
 
 
 @pytest.fixture
@@ -234,18 +235,16 @@ async def test_tabs_of_one_player_are_all_live(registry):
 
 async def test_seat_reclaim_runs_only_on_the_first_tab(registry):
     table, conn = _table_with_client("reclaim")
-    table.occupants["ai-1"] = Occupant(id="ai-1", display_name="Dan", is_ai=True)
-    table.seats[3] = "ai-1"
-    table.reserved_ai_by_human["c1"] = "ai-1"
+    take_over(table, table.lineup[3], conn.client_id)
+    step_away(table, conn.client_id, OwnerState.DROPPED)
 
     first, first_task = await _open_tab(table)
-    assert conn.seat == 3
-    assert table.seats[3] == "c1"
+    assert table.seat_of(conn.client_id) == 3
 
     # A second tab must not replay the reclaim and re-announce it to the table.
-    table.seats[3] = "ai-1"
+    step_away(table, conn.client_id, OwnerState.DROPPED)
     second, second_task = await _open_tab(table)
-    assert table.seats[3] == "ai-1"
+    assert table.seat_of(conn.client_id) is None
 
     for ws, task in ((first, first_task), (second, second_task)):
         ws.disconnect.set()

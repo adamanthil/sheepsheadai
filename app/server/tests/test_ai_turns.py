@@ -7,9 +7,12 @@ import types
 from server.runtime import ai_loop, dealing, lifecycle, turn_timer
 from server.runtime.ai_loop import ai_take_turns
 from server.runtime.dealing import new_game_for_table
-from server.runtime.models import ClientConn, Occupant, Table
+from server.runtime.models import OwnerState, Table
+from server.runtime.places import step_away
+from server.runtime.seats import GAME_SEATS
 from server.runtime.timing import TRICK_COLLECT_SECONDS
 from server.runtime.views import get_actor_seat
+from server.tests.table_setup import ai_table, sit
 
 
 class StubAgent:
@@ -28,19 +31,15 @@ async def test_seat_lost_to_ai_on_an_all_human_deal_is_played(monkeypatch):
     # AI occupant takes it over. The deal still got a table AI to play it.
     monkeypatch.setattr(dealing, "build_table_agent", lambda settings: StubAgent())
     monkeypatch.setattr(dealing, "get_settings", lambda: None)
-    table = Table(id="t", name="humans")
-    for seat in range(1, 6):
-        cid = f"h{seat}"
-        table.clients[cid] = ClientConn(client_id=cid, display_name=cid, seat=seat)
-        table.seats[seat] = cid
+    table = ai_table("t", "humans")
+    for seat in GAME_SEATS:
+        sit(table, seat, f"h{seat}")
     table.game = new_game_for_table(table)
     table.status = "playing"
     dealing.refresh_table_agent(table)
     assert isinstance(table.ai_agent, StubAgent)
 
-    table.occupants["ai1"] = Occupant(id="ai1", display_name="AI", is_ai=True)
-    table.seats[1] = "ai1"
-    table.clients["h1"].seat = None
+    step_away(table, "h1", OwnerState.DROPPED)
     # The loop arms the human's turn clock when it hands the turn back.
     monkeypatch.setattr(turn_timer, "turn_timeout_seconds", lambda: 60.0)
 
@@ -117,12 +116,7 @@ async def test_hand_is_recorded_before_anyone_sees_it_end(monkeypatch):
     monkeypatch.setattr(ai_loop, "broadcast_table_state", record_broadcast)
     monkeypatch.setattr(lifecycle, "broadcast_table_state", record_broadcast)
 
-    table = Table(id="t", name="ais")
-    for seat in range(1, 6):
-        table.occupants[f"ai{seat}"] = Occupant(
-            id=f"ai{seat}", display_name="AI", is_ai=True
-        )
-        table.seats[seat] = f"ai{seat}"
+    table = ai_table("t", "ais")
     table.game = new_game_for_table(table)
     table.status = "playing"
     dealing.refresh_table_agent(table)

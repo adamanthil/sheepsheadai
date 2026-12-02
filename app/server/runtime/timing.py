@@ -53,7 +53,7 @@ HAND_IDLE_WARNING_SECONDS = 60
 # How often the idle sweep checks the two expiries above.
 SWEEP_INTERVAL_SECONDS = 30.0
 # A disconnected, unseated client keeps its reclaim rights this long; after
-# that its ClientConn (and any AI seat reservation) is swept.
+# that its ClientConn (and any place held for them) is swept.
 STALE_CLIENT_SECONDS = 30 * 60
 
 # --- AI pacing --------------------------------------------------------------

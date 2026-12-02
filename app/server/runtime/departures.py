@@ -25,7 +25,7 @@ from server.realtime.broadcast import broadcast_table_update
 from server.realtime.chat import add_chat_message, broadcast_chat_append
 from server.runtime.host import announce_new_host, pass_host
 from server.runtime.models import ClientConn, Table
-from server.runtime.occupants import give_seat_to_ai
+from server.runtime.places import forget
 from server.runtime.views import json_default
 
 # Close code for a player's tabs once they have left; the client treats it
@@ -71,7 +71,7 @@ def _unseat(
 ) -> tuple[list[tuple[ClientConn, int | None]], ClientConn | None]:
     """Give the leavers' seats to the AI, pass host on if it is leaving and
     forget them. Caller holds ``table.state_lock``."""
-    departed = [(conn, give_seat_to_ai(table, conn)) for conn in leaving]
+    departed = [(conn, forget(table, conn.client_id)) for conn in leaving]
     leaving_ids = {c.client_id for c in leaving}
     new_host = (
         pass_host(table, excluding=leaving_ids)

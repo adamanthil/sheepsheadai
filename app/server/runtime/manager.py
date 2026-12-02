@@ -8,7 +8,7 @@ import uuid
 from typing import Any, Dict, List, Optional
 
 from server.runtime.models import Table
-from server.runtime.occupants import seat_ai_in_every_seat
+from server.runtime.places import forget
 from server.runtime.timing import STALE_CLIENT_SECONDS
 
 # DoS backstop: hard ceiling on concurrently open tables. Each table holds an
@@ -70,7 +70,6 @@ class TableManager:
                 creator_ip=creator_ip,
                 creator_player_id=creator_player_id,
             )
-            seat_ai_in_every_seat(table)
             self.tables[tid] = table
             return table
 
@@ -94,22 +93,15 @@ def prune_table_state(table: Table) -> None:
     """Sweep bookkeeping that only grows during a table's lifetime.
 
     Caller must hold ``table.state_lock``. Removes clients that disconnected
-    long ago without a seat, their AI-seat reservations, and AI occupants no
-    longer referenced by a seat or reservation.
+    long ago without a seat, giving back any place held for them.
     """
     now = time.time()
     for cid, conn in list(table.clients.items()):
         if (
             not conn.sockets
-            and conn.seat is None
+            and table.seat_of(cid) is None
             and conn.disconnected_at is not None
             and now - conn.disconnected_at > STALE_CLIENT_SECONDS
         ):
+            forget(table, cid)
             del table.clients[cid]
-            table.reserved_ai_by_human.pop(cid, None)
-
-    seated = {occ for occ in table.seats.values() if occ}
-    reserved = set(table.reserved_ai_by_human.values())
-    for occ_id, occ in list(table.occupants.items()):
-        if occ.is_ai and occ_id not in seated and occ_id not in reserved:
-            del table.occupants[occ_id]

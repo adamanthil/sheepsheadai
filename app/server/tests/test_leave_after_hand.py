@@ -16,7 +16,9 @@ from server.runtime.dealing import new_game_for_table
 from server.runtime.departures import LEFT_WS_CODE
 from server.runtime.lifecycle import finish_hand
 from server.runtime.manager import tables
-from server.runtime.models import ClientConn, Occupant, Table
+from server.runtime.models import ClientConn, Table
+from server.runtime.places import give_back
+from server.tests.table_setup import ai_table, sit
 
 
 class _RecordingSocket:
@@ -32,25 +34,15 @@ class _RecordingSocket:
 
 
 def _join(table: Table, cid: str, seat: int | None) -> ClientConn:
-    conn = ClientConn(
-        client_id=cid, display_name=cid, seat=seat, player_id=str(uuid.uuid4())
-    )
+    conn = sit(table, seat, cid)
     conn.sockets.add(_RecordingSocket())  # type: ignore[arg-type]
-    if seat is not None:
-        table.seats[seat] = cid
-    table.clients[cid] = conn
     return conn
 
 
 def _table_in_play() -> Table:
-    table = Table(id="t", name="after hand")
+    table = ai_table("t", "after hand")
     table.host_client_id = _join(table, "host", seat=5).client_id
     _join(table, "guest", seat=2)
-    for seat in (1, 3, 4):
-        table.occupants[f"ai{seat}"] = Occupant(
-            id=f"ai{seat}", display_name="AI", is_ai=True
-        )
-        table.seats[seat] = f"ai{seat}"
     table.game = new_game_for_table(table)
     table.status = "playing"
     tables.tables[table.id] = table
@@ -195,8 +187,8 @@ async def test_leaving_host_hands_off_to_a_staying_player(client):
 
 async def test_leaving_host_with_no_one_to_take_over(client):
     table = _table_in_play()
+    give_back(table, "guest")
     del table.clients["guest"]
-    table.seats[2] = "ai3"
     table.clients["host"].leave_after_hand = True
 
     await finish_hand(table)

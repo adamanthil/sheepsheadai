@@ -84,12 +84,6 @@ def rotate_score_columns(table: Table) -> None:
 def _fresh_column(table: Table, seat: int) -> str:
     """A seat's column in a new block: its player's own, or, for an AI
     standing in for a player still at the table, that player's."""
-    occ = table.seats.get(seat) or ""
-    if occ not in table.clients:
-        for conn in table.clients.values():
-            if occ in (
-                conn.home_occupant,
-                table.reserved_ai_by_human.get(conn.client_id),
-            ):
-                return table.score_column_key(conn.client_id)
-    return table.score_column_key(occ)
+    place = table.lineup[seat]
+    owner = place.owner if place.owner in table.clients else None
+    return table.score_column_key(owner or place.occupant_id)

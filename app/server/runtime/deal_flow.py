@@ -14,11 +14,10 @@ from server.realtime.chat import post_presence_notice
 from server.runtime.ai_loop import schedule_ai_turns
 from server.runtime.dealing import new_game_for_table, refresh_table_agent
 from server.runtime.models import ClientConn, Table
+from server.runtime.places import home_seat, pick_join_seat, take_over
 from server.runtime.rules import plays_doublers
 from server.runtime.scores import assign_score_columns, rotate_score_columns
 from server.runtime.seating import (
-    home_seat,
-    pick_join_ai_seat,
     schedule_ai_replacement_for_disconnected_human,
     seat_queued_joiners,
 )
@@ -45,10 +44,7 @@ async def deal_first_hand(table: Table) -> None:
         # build two Games for one table.
         if table.status != "open":
             raise DealRefused("already_started")
-        _require_full_table(table)
-        if not table.host_client_id or all(
-            table.seats[i] != table.host_client_id for i in GAME_SEATS
-        ):
+        if table.seat_of(table.host_client_id) is None:
             raise DealRefused("host_not_seated")
         game = _deal(table)
     await _announce_deal(table, game)
@@ -74,7 +70,6 @@ async def deal_next_hand(table: Table) -> None:
             raise DealRefused("no_hand_finished")
         host = _seat_the_host(table)
         joiners = seat_queued_joiners(table)
-        _require_full_table(table)
         _pass_the_deal(table)
         game = _deal(table)
 
@@ -96,39 +91,23 @@ def _seat_the_host(table: Table) -> ClientConn | None:
     held for someone else. Caller holds ``state_lock``.
     """
     host = table.clients.get(table.host_client_id or "")
-    if host is None or host.seat is not None:
+    if host is None or table.seat_of(host.client_id) is not None:
         return None
-    seat = home_seat(table, host) or pick_join_ai_seat(table)
+    seat = home_seat(table, host) or pick_join_seat(table)
     if seat is None:
         return None
-    ai = table.seats[seat]
-    table.seats[seat] = host.client_id
-    host.seat = seat
-    host.home_occupant = None
+    take_over(table, table.lineup[seat], host.client_id)
     host.timeout_strikes = 0
-    # The AI they displaced is the one that stands in for them next time.
-    if ai is not None:
-        table.reserved_ai_by_human[host.client_id] = ai
     return host
 
 
-def _require_full_table(table: Table) -> None:
-    """Refuse a deal unless every seat is filled."""
-    if not all(table.seats[i] for i in GAME_SEATS):
-        raise DealRefused("not_enough_players")
-
-
 def _pass_the_deal(table: Table) -> None:
-    """Rotate every occupant down a seat, seat 1's into seat 5.
+    """Move every place down a seat, seat 1's into seat 5.
 
     The dealer is always seat 5, so this passes the deal to the left.
     """
-    old = {i: table.seats[i] for i in GAME_SEATS}
-    for i in GAME_SEATS:
-        occ = old[seat_after(i)]
-        table.seats[i] = occ
-        if occ and occ in table.clients:
-            table.clients[occ].seat = i
+    old = dict(table.lineup)
+    table.lineup = {i: old[seat_after(i)] for i in GAME_SEATS}
     rotate_score_columns(table)
 
 

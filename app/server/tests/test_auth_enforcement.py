@@ -48,14 +48,13 @@ async def test_players_patch_requires_ownership(app):
 async def test_foreign_client_id_is_403(app):
     """Even with a valid token, acting through someone else's client_id fails."""
     from server.runtime.manager import tables
-    from server.runtime.models import ClientConn, Table
+    from server.runtime.models import Table
+    from server.tests.table_setup import sit
 
     victim = uuid.uuid4()
     attacker = uuid.uuid4()
     table = Table(id="t1", name="t")
-    table.clients["victim-conn"] = ClientConn(
-        client_id="victim-conn", display_name="v", seat=1, player_id=str(victim)
-    )
+    sit(table, 1, "victim-conn", display_name="v", player_id=str(victim))
     table.host_client_id = "victim-conn"
     tables.tables["t1"] = table
 

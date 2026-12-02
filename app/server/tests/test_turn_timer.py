@@ -14,8 +14,10 @@ from server.api.auth import PlayerIdentity, current_player
 from server.runtime import turn_timer
 from server.runtime.dealing import new_game_for_table
 from server.runtime.manager import tables
-from server.runtime.models import ClientConn, Occupant, Table
+from server.runtime.models import ClientConn, Table
+from server.runtime.places import come_back, may_reclaim_seat
 from server.runtime.views import get_actor_seat, get_valid_action_ids_for_seat
+from server.tests.table_setup import ai_table, sit
 
 
 class StubAgent:
@@ -39,19 +41,10 @@ class _RecordingSocket:
 
 def _table_with_human_to_act() -> tuple[Table, ClientConn, _RecordingSocket]:
     """Seat 1 (first to bid) is a connected human; seats 2-5 are AIs."""
-    table = Table(id="t", name="clock")
+    table = ai_table("t", "clock")
     ws = _RecordingSocket()
-    conn = ClientConn(
-        client_id="human", display_name="Pat", seat=1, player_id=str(uuid.uuid4())
-    )
+    conn = sit(table, 1, "human", display_name="Pat")
     conn.sockets.add(ws)  # type: ignore[arg-type]
-    table.clients["human"] = conn
-    table.seats[1] = "human"
-    for seat in range(2, 6):
-        table.occupants[f"ai{seat}"] = Occupant(
-            id=f"ai{seat}", display_name=f"AI{seat}", is_ai=True
-        )
-        table.seats[seat] = f"ai{seat}"
     table.game = new_game_for_table(table)
     table.status = "playing"
     table.ai_agent = StubAgent()
@@ -88,7 +81,7 @@ async def test_timeout_plays_for_the_human_and_strikes(hooks):
     assert table.move_seq == 1  # seat 1's bid was made for them
     assert hooks == [(1, True)]  # recorded as the AI's move
     assert conn.timeout_strikes == 1
-    assert conn.seat == 1
+    assert table.seat_of(conn.client_id) == 1
     assert continued == [table]
     assert ws.sent[0] == {
         "type": "turn_timer",
@@ -123,18 +116,15 @@ async def test_a_move_in_time_leaves_the_timer_stale(hooks):
 async def test_third_strike_in_a_row_moves_the_player_to_spectator(hooks):
     table, conn, _ = _table_with_human_to_act()
     conn.timeout_strikes = 2
-    table.reserved_ai_by_human["human"] = "ai-held"
-    table.occupants["ai-held"] = Occupant(id="ai-held", display_name="Tom", is_ai=True)
 
     await _arm_and_expire(table, [])
 
-    assert conn.seat is None
-    assert table.seats[1] == "ai-held"
-    assert table.occupants["ai-held"].is_ai
-    # No reservation left, so reconnecting doesn't seat them again.
-    assert "human" not in table.reserved_ai_by_human
+    assert table.seat_of(conn.client_id) is None
+    assert table.seats[1] == "ai1"
+    # Nothing held for them, so reconnecting doesn't seat them again...
+    assert come_back(table, conn.client_id) is None
     # ...but the seat stays theirs to take back by hand.
-    assert conn.home_occupant == "ai-held"
+    assert may_reclaim_seat(table, conn, 1)
     assert conn.timeout_strikes == 0
     assert "is now watching" in table.chat_log[-1]["body"]
 

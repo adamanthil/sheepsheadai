@@ -46,7 +46,10 @@ def tables_in_play() -> int:
         game = table.game
         if game is None or game.is_done():
             continue
-        if any(c.seat is not None and c.sockets for c in table.clients.values()):
+        if any(
+            table.seat_of(cid) is not None and c.sockets
+            for cid, c in table.clients.items()
+        ):
             count += 1
     return count
 

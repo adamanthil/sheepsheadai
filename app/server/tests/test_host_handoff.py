@@ -9,6 +9,7 @@ import pytest
 from server.runtime import host as host_mod
 from server.runtime.host import cancel_host_handoff, schedule_host_handoff
 from server.runtime.models import ClientConn, Table
+from server.tests.table_setup import sit
 
 
 class _Socket:
@@ -17,12 +18,9 @@ class _Socket:
 
 
 def _join(table: Table, cid: str, seat: int | None, connected: bool) -> ClientConn:
-    conn = ClientConn(client_id=cid, display_name=cid, seat=seat)
+    conn = sit(table, seat, cid)
     if connected:
         conn.sockets.add(_Socket())  # type: ignore[arg-type]
-    if seat is not None:
-        table.seats[seat] = cid
-    table.clients[cid] = conn
     return conn
 
 

@@ -1,0 +1,50 @@
+"""Building live tables for tests: AIs with readable ids, players sat down.
+
+Tables are set up the way the server sets them up -- each seat's place
+taken over through runtime.places -- so tests never write seats directly.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any, Optional
+
+from server.runtime.models import ClientConn, Place, Table
+from server.runtime.occupants import Occupant
+from server.runtime.places import take_over
+from server.runtime.seats import GAME_SEATS
+
+
+def ai_table(
+    table_id: str = "t", name: str = "t", ai_name: str = "AI", **table_fields: Any
+) -> Table:
+    """A table with an AI in every seat, the one in seat N with id ``aiN``
+    (and named ``ai_name``, formatted with ``seat``)."""
+    places = [
+        Place(
+            ai=Occupant(
+                id=f"ai{seat}", display_name=ai_name.format(seat=seat), is_ai=True
+            )
+        )
+        for seat in GAME_SEATS
+    ]
+    return Table(id=table_id, name=name, places=places, **table_fields)
+
+
+def join(table: Table, client_id: str, **conn_fields: Any) -> ClientConn:
+    """Add a client to the table without seating them."""
+    conn_fields.setdefault("display_name", client_id)
+    conn_fields.setdefault("player_id", str(uuid.uuid4()))
+    conn = ClientConn(client_id=client_id, **conn_fields)
+    table.clients[client_id] = conn
+    return conn
+
+
+def sit(
+    table: Table, seat: Optional[int], client_id: str, **conn_fields: Any
+) -> ClientConn:
+    """Add a client and seat them at ``seat`` (None: just watching)."""
+    conn = table.clients.get(client_id) or join(table, client_id, **conn_fields)
+    if seat is not None:
+        take_over(table, table.lineup[seat], client_id)
+    return conn

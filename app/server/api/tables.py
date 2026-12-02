@@ -54,16 +54,17 @@ from server.runtime.manager import (
     prune_table_state,
     tables,
 )
-from server.runtime.models import ClientConn, Table
-from server.runtime.occupants import give_seat_to_ai
-from server.runtime.seating import (
-    cancel_disconnect_task,
+from server.runtime.models import ClientConn, OwnerState, Table
+from server.runtime.places import (
+    forget,
     home_seat,
-    is_ai_occupant,
     lowest_ai_seat,
     may_reclaim_seat,
-    pick_join_ai_seat,
-    replace_ai_with_human_and_reserve,
+    pick_join_seat,
+    take_over,
+)
+from server.runtime.seating import (
+    cancel_disconnect_task,
     seat_over_ai,
 )
 from server.runtime.seats import DEALER_SEAT, GAME_SEATS
@@ -170,7 +171,6 @@ async def join_table(request: Request, table_id: str, req: JoinTableRequest):
     conn = ClientConn(
         client_id=client_id,
         display_name=req.display_name,
-        seat=None,
         player_id=str(player_uuid),
         account_username=account_username,
     )
@@ -211,9 +211,9 @@ async def join_table(request: Request, table_id: str, req: JoinTableRequest):
             # Mid-hand, a newcomer watches the hand through and takes over
             # from an AI at the next deal (or sooner, with Take seat now).
             # With every AI seat holding a human's hand, they just watch.
-            ai_seat = pick_join_ai_seat(table)
+            ai_seat = pick_join_seat(table)
             if ai_seat is not None:
-                conn.queued_occupant = table.seats[ai_seat]
+                table.lineup[ai_seat].incoming = client_id
             await post_presence_notice(table, conn, "joined and is watching")
         else:
             # Every seat holds an AI or a human: the host sits at 5, anyone
@@ -221,11 +221,11 @@ async def join_table(request: Request, table_id: str, req: JoinTableRequest):
             seat_to_take = (
                 DEALER_SEAT
                 if table.host_client_id == client_id
-                and is_ai_occupant(table, table.seats.get(DEALER_SEAT))
+                and table.lineup[DEALER_SEAT].ai_plays
                 else lowest_ai_seat(table)
             )
             if seat_to_take is not None:
-                await replace_ai_with_human_and_reserve(table, seat_to_take, client_id)
+                await seat_over_ai(table, seat_to_take, client_id)
             else:
                 await post_presence_notice(table, conn, "joined the table")
 
@@ -258,14 +258,11 @@ async def choose_seat(
     async with table.state_lock:
         # Check and write under the same lock so two clients cannot both pass
         # the occupancy check and land in one seat.
-        current = table.seats.get(req.seat)
-        if current and not (
-            table.occupants.get(current).is_ai
-            if table.occupants.get(current)
-            else False
-        ):
+        place = table.lineup[req.seat]
+        if not place.ai_plays:
             raise HTTPException(status_code=409, detail="seat_taken")
         conn = require_client(table, req.client_id, identity)
+        own = table.place_of(conn.client_id)
 
         # Once a hand is dealt, a seat change is only an unseated client
         # taking over from an AI. Letting a seated player move would show
@@ -273,10 +270,8 @@ async def choose_seat(
         # stalls the AI turn loop.
         in_play = table.status != "open"
         if in_play:
-            if conn.seat is not None:
+            if table.seat_of(conn.client_id) is not None:
                 raise HTTPException(status_code=409, detail="seat_locked_in_play")
-            if not is_ai_occupant(table, current):
-                raise HTTPException(status_code=409, detail="seat_not_ai")
             if not table.seat_takeable(req.seat) and not may_reclaim_seat(
                 table, conn, req.seat
             ):
@@ -284,16 +279,13 @@ async def choose_seat(
 
         # A player the turn timer moved out may only take back their own
         # seat, like a reconnect; if someone has taken it since, any seat.
-        home = conn.home_occupant
-        if home is not None and home in table.seats.values():
-            if current != home:
+        if own is not None and own.owner_state is OwnerState.TIMED_OUT:
+            if own is not place:
                 raise HTTPException(status_code=409, detail="not_your_seat")
-        conn.home_occupant = None
 
         # Moving between seats before the deal: the AI the player took
         # their old seat from sits back down in it.
-        give_seat_to_ai(table, conn)
-        seat_over_ai(table, req.seat, req.client_id)
+        take_over(table, place, conn.client_id)
 
     await post_presence_notice(
         table, table.clients[req.client_id], f"took seat {req.seat}", toast=False
@@ -377,7 +369,7 @@ async def leave_after_hand(
     async with table.state_lock:
         if req.on and not table.hand_in_play:
             raise HTTPException(status_code=409, detail="no_hand_in_play")
-        if req.on and conn.seat is None:
+        if req.on and table.seat_of(conn.client_id) is None:
             raise HTTPException(status_code=400, detail="not_seated")
         conn.leave_after_hand = req.on
     await broadcast_table_update(table)
@@ -460,11 +452,11 @@ async def kick_player(
             table.banned_player_ids.add(target.player_id)
         # The AI finishing a removed player's hand is the host's doing, so
         # a kick can't be used to turn their win into an abandon. They may
-        # already be away, with their reserved AI holding the seat.
+        # already be away, with their seat's AI playing it.
         owned = home_seat(table, target)
         if owned is not None and table.hand_in_play:
             table.excused_seats.add(owned)
-        seat = give_seat_to_ai(table, target)
+        seat = forget(table, target.client_id)
         cancel_disconnect_task(table, target.client_id)
         del table.clients[target.client_id]
         sockets = list(target.sockets)

@@ -10,21 +10,25 @@ from __future__ import annotations
 import pytest
 
 from server.runtime.dealing import redeal_passed_out_hand
-from server.runtime.models import Occupant, Table
+from server.runtime.models import Table
 from server.runtime.rules import MAX_STACKED_DOUBLINGS
+from server.runtime.seats import GAME_SEATS
 from server.runtime.views import record_hand_result
+from server.tests.table_setup import ai_table, sit
 from sheepshead.game import ACTION_IDS, Game, turns
 
 
 def _passed_out_table(all_pass_mode: str) -> Table:
     """A five-human table whose current deal everyone has passed on."""
-    table = Table(
-        id="t-doublers", name="doublers", rules={"allPassMode": all_pass_mode}
-    )
-    for seat in range(1, 6):
-        occ_id = f"human-{seat}"
-        table.occupants[occ_id] = Occupant(id=occ_id, display_name=f"P{seat}")
-        table.seats[seat] = occ_id
+    table = ai_table("t-doublers", "doublers", rules={"allPassMode": all_pass_mode})
+    for seat in GAME_SEATS:
+        sit(
+            table,
+            seat,
+            f"human-{seat}",
+            display_name=f"P{seat}",
+            player_id=f"human-{seat}",
+        )
     table.game = Game()
     for player in table.game.players:
         assert player.act(ACTION_IDS["PASS"])
@@ -58,7 +62,7 @@ async def test_passed_out_deal_is_thrown_in_and_redealt(no_persistence):
     # The client never sees the momentary leaster state the engine went into.
     assert table.game is not None and not table.game.is_leaster
     # Same seats, same order: only the cards change.
-    assert table.seats == {seat: f"human-{seat}" for seat in range(1, 6)}
+    assert table.seats == {seat: f"human-{seat}" for seat in GAME_SEATS}
     assert any("redealing at 2x" in m["body"] for m in table.chat_log)
 
 

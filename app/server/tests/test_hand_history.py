@@ -12,7 +12,7 @@ import uuid
 import httpx2
 import pytest
 
-from server.runtime.models import ClientConn, Occupant, Table
+from server.runtime.seats import GAME_SEATS
 from server.services.persistence import history
 from server.services.persistence.game_table import ensure_game_table
 from server.services.persistence.games import fire_game_hooks
@@ -23,6 +23,7 @@ from server.services.persistence.snapshots import (
     capture_post_state,
     capture_pre_state,
 )
+from server.tests.table_setup import ai_table, sit
 from sheepshead.game import PARTNER_BY_CALLED_ACE, PARTNER_BY_JD, Game, turns
 
 TEST_DB = os.environ.get("TEST_DATABASE_URL", "")
@@ -43,27 +44,17 @@ async def _play_hand(
     random legal moves (seeded), firing the persistence hooks for every
     move. Returns the finished game and each human seat's player id.
     ``seat_players`` seats existing players; the rest are new guests."""
-    table = Table(
-        id=str(uuid.uuid4()),
-        name=f"history {seed}",
-        rules={"partnerMode": partner_mode},
+    table = ai_table(
+        str(uuid.uuid4()), f"history {seed}", rules={"partnerMode": partner_mode}
     )
     players: dict[int, uuid.UUID] = {}
-    for seat in range(1, 6):
+    for seat in GAME_SEATS:
         if seat in ai_seats:
-            table.occupants[f"ai{seat}"] = Occupant(
-                id=f"ai{seat}", display_name="AI", is_ai=True
-            )
-            table.seats[seat] = f"ai{seat}"
             continue
         pid = (seat_players or {}).get(seat) or uuid.uuid4()
         await ensure_player(pool, pid, None)
         players[seat] = pid
-        cid = f"h{seat}"
-        table.clients[cid] = ClientConn(
-            client_id=cid, display_name=cid, seat=seat, player_id=str(pid)
-        )
-        table.seats[seat] = cid
+        sit(table, seat, f"h{seat}", player_id=str(pid))
     game = Game(partner_selection_mode=partner_mode, seed=seed)
     table.game = game
     table.status = "playing"

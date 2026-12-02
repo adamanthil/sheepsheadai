@@ -1,4 +1,4 @@
-"""In-memory data model for live tables: connections, occupants, Table."""
+"""In-memory data model for live tables: connections, places, Table."""
 
 from __future__ import annotations
 
@@ -7,12 +7,15 @@ import secrets
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Set, Tuple
+from enum import StrEnum
+from types import MappingProxyType
+from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 
 from fastapi import WebSocket
 
+from server.runtime.occupants import Occupant, opening_ai_occupant
 from server.runtime.rules import MAX_STACKED_DOUBLINGS
-from server.runtime.seats import GAME_SEATS
+from server.runtime.seats import GAME_SEATS, SEATS_PER_HAND
 from sheepshead.agent.ppo import PPOAgent
 from sheepshead.game import Game
 
@@ -21,7 +24,6 @@ from sheepshead.game import Game
 class ClientConn:
     client_id: str
     display_name: str
-    seat: Optional[int] = None
     # Every tab the player has open shares this one ClientConn -- /join is
     # idempotent per player -- so connections are a set, not a slot. The
     # player is "connected" while at least one socket is live; seat reclaim
@@ -40,16 +42,9 @@ class ClientConn:
     disconnected_at: Optional[float] = None
     # Consecutive turns the AI had to play for this player (turn_timer).
     timeout_strikes: int = 0
-    # The AI occupant that took this player's seat when the turn timer moved
-    # them to spectator. While it holds a seat, that seat is the only one
-    # they may take (an occupant id, not a seat number: each new hand rotates seats).
-    home_occupant: Optional[str] = None
     # The player asked to leave once the hand in play ends
     # (runtime.departures); they are unseated before the next deal.
     leave_after_hand: bool = False
-    # The AI occupant a mid-hand newcomer takes over from at the next deal
-    # (seating.seat_queued_joiners); they watch the hand in play until then.
-    queued_occupant: Optional[str] = None
     # When the others were last told this player is typing in the chat
     # (realtime.chat.relay_typing); None while they are not.
     typing_relayed_at: Optional[float] = None
@@ -59,16 +54,56 @@ class ClientConn:
         return bool(self.sockets)
 
 
-@dataclass
-class Occupant:
-    """Represents a player entity occupying a seat: human or AI.
+class OwnerState(StrEnum):
+    """How a place's owner stands with it."""
 
-    Humans use their client_id as occupant id; AIs are ephemeral UUIDs.
+    # They play it.
+    PLAYING = "playing"
+    # Their connection dropped: the AI plays it until they reconnect, when
+    # it is theirs again at once.
+    DROPPED = "dropped"
+    # The turn timer moved them out: the AI plays it, and it is the one
+    # place they may take back -- unless a newcomer takes it over first.
+    TIMED_OUT = "timed_out"
+
+
+@dataclass
+class Place:
+    """A spot at the table: a person's, or the AI's.
+
+    Each place has its own AI, which plays it whenever no human does: an
+    AI place, or a person's while they are away. Places stay put as the
+    deal goes round; the lineup says which seat each one has this hand.
     """
 
-    id: str
-    display_name: str
-    is_ai: bool = False
+    ai: Occupant
+    # The client the place belongs to, if any.
+    owner: Optional[str] = None
+    owner_state: OwnerState = OwnerState.PLAYING
+    # A mid-hand newcomer who takes the place over from the AI at the next
+    # deal (runtime.seating.seat_queued_joiners); they watch until then.
+    incoming: Optional[str] = None
+
+    @property
+    def occupant_id(self) -> str:
+        """Who plays the place now: its owner, or its AI."""
+        if self.owner is not None and self.owner_state is OwnerState.PLAYING:
+            return self.owner
+        return self.ai.id
+
+    @property
+    def ai_plays(self) -> bool:
+        return self.occupant_id == self.ai.id
+
+    @property
+    def held_for_owner(self) -> bool:
+        """The AI plays it for an owner who may come straight back to it:
+        nobody else may take it over."""
+        return self.owner is not None and self.owner_state is not OwnerState.TIMED_OUT
+
+
+def _opening_places() -> List[Place]:
+    return [Place(ai=opening_ai_occupant(i)) for i in range(SEATS_PER_HAND)]
 
 
 @dataclass
@@ -96,14 +131,14 @@ class Table:
     banned_player_ids: Set[str] = field(default_factory=set)
     # One-time key handed to the creator; cleared once used to take host.
     host_key: Optional[str] = field(default_factory=lambda: secrets.token_urlsafe(16))
-    # seat index 1..5 → occupant_id (humans use client_id; AIs use ephemeral uuid)
-    seats: Dict[int, Optional[str]] = field(
-        default_factory=lambda: {i: None for i in GAME_SEATS}
-    )
+    # The table's places. A table opens with an AI in each; players take
+    # them over.
+    places: List[Place] = field(default_factory=_opening_places)
+    # Game seat -> the place playing it this hand (or, before the first
+    # deal, the place that will).
+    lineup: Dict[int, Place] = field(default_factory=dict)
     # connected clients (client_id -> ClientConn)
     clients: Dict[str, ClientConn] = field(default_factory=dict)
-    # all occupants by id (AI always present here; humans optional)
-    occupants: Dict[str, Occupant] = field(default_factory=dict)
     # game/runtime
     game: Optional[Game] = None
     game_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -150,8 +185,6 @@ class Table:
     seat_columns: Dict[int, str] = field(default_factory=dict)
     # Pending disconnect replacement tasks keyed by human client_id
     disconnect_tasks: Dict[str, asyncio.Task] = field(default_factory=dict)
-    # Reserved AI occupant id to reclaim per human client id
-    reserved_ai_by_human: Dict[str, str] = field(default_factory=dict)
     # Last join/leave notice per player (monotonic), for the notice
     # cooldown in server.realtime.chat.post_presence_notice
     presence_notice_at: Dict[str, float] = field(default_factory=dict)
@@ -185,6 +218,39 @@ class Table:
     # The host asked to close the table once the hand in play ends.
     close_after_hand: bool = False
 
+    def __post_init__(self) -> None:
+        if not self.lineup:
+            self.lineup = dict(zip(GAME_SEATS, self.places))
+
+    @property
+    def seats(self) -> Mapping[int, str]:
+        """Seat -> who plays it now: a human's client id or an AI's id.
+        Read-only: change who plays a place through runtime.places."""
+        return MappingProxyType(
+            {seat: place.occupant_id for seat, place in self.lineup.items()}
+        )
+
+    @property
+    def occupants(self) -> Mapping[str, Occupant]:
+        """The table's AIs, by id."""
+        return MappingProxyType({place.ai.id: place.ai for place in self.places})
+
+    def seat_of(self, client_id: Optional[str]) -> Optional[int]:
+        """The seat ``client_id`` plays this hand, if any."""
+        for seat, place in self.lineup.items():
+            if client_id is not None and place.occupant_id == client_id:
+                return seat
+        return None
+
+    def place_of(self, client_id: Optional[str]) -> Optional[Place]:
+        """The place that belongs to ``client_id``, if any."""
+        if client_id is None:
+            return None
+        return next((p for p in self.places if p.owner == client_id), None)
+
+    def seat_of_place(self, place: Place) -> Optional[int]:
+        return next((s for s, p in self.lineup.items() if p is place), None)
+
     @property
     def hand_in_play(self) -> bool:
         return (
@@ -203,11 +269,9 @@ class Table:
         A hand whose deal was never persisted has no row owners recorded;
         its seats count as AI-dealt, since nothing about it reaches stats.
         """
-        occ_id = self.seats.get(seat)
-        if occ_id:
-            occ = self.occupants.get(occ_id)
-            if not (occ and occ.is_ai):
-                return False
+        place = self.lineup.get(seat)
+        if place is None or not place.ai_plays:
+            return False
         if not self.hand_in_play:
             return True
         return self.game_player_is_ai.get(seat, True)
@@ -235,45 +299,24 @@ class Table:
         self.doublings += 1
         return True
 
-    def to_public_dict(self) -> Dict[str, Any]:
-        def seat_name(occ_id: Optional[str]) -> Optional[str]:
-            if not occ_id:
-                return None
-            if occ_id in self.clients:
-                return self.clients[occ_id].display_name
-            occ = self.occupants.get(occ_id)
-            if occ:
-                return occ.display_name
-            return None
+    def occupant_name(self, occ_id: str) -> Optional[str]:
+        if occ_id in self.clients:
+            return self.clients[occ_id].display_name
+        occ = self.occupants.get(occ_id)
+        return occ.display_name if occ else None
 
-        seats_named = {i: seat_name(self.seats[i]) for i in self.seats}
-        seats_ids = {i: self.seats[i] for i in self.seats}
+    def to_public_dict(self) -> Dict[str, Any]:
+        seats = self.seats
+        humans = {i: self.clients.get(occ) for i, occ in seats.items()}
 
         # A newcomer seated between hands starts at 0, not on the total of
         # the seat's column they will leave behind at the next deal.
         running_by_seat = {}
-        for i in self.seats:
-            occ = self.seats[i]
+        for i, occ in seats.items():
             column = self.seat_columns.get(i)
-            if occ in self.clients and self.score_column_key(occ) != column:
+            if humans[i] is not None and self.score_column_key(occ) != column:
                 column = None
             running_by_seat[i] = int(self.running_scores.get(column or "", 0))
-
-        seat_is_ai = {}
-        for i in self.seats:
-            occ_id = self.seats[i]
-            occ = self.occupants.get(occ_id or "") if occ_id else None
-            seat_is_ai[i] = bool(occ and occ.is_ai)
-
-        # Humans only: a seat the AI took over shows no badge.
-        seat_account = {
-            i: (
-                self.clients[occ_id].account_username
-                if occ_id and occ_id in self.clients
-                else None
-            )
-            for i, occ_id in self.seats.items()
-        }
 
         host = self.clients.get(self.host_client_id or "")
 
@@ -284,19 +327,17 @@ class Table:
             "rules": self.rules,
             "scoreMultiplier": self.score_multiplier,
             "passOutCount": self.pass_out_count,
-            "seats": seats_named,
+            "seats": {i: self.occupant_name(occ) for i, occ in seats.items()},
             "runningBySeat": running_by_seat,
-            "seatOccupants": seats_ids,
-            "seatIsAI": seat_is_ai,
-            "seatAccount": seat_account,
-            "seatTakeable": {i: self.seat_takeable(i) for i in self.seats},
+            "seatOccupants": dict(seats),
+            "seatIsAI": {i: p.ai_plays for i, p in self.lineup.items()},
+            # Humans only: a seat the AI took over shows no badge.
+            "seatAccount": {
+                i: c.account_username if c else None for i, c in humans.items()
+            },
+            "seatTakeable": {i: self.seat_takeable(i) for i in seats},
             "seatLeavingAfterHand": {
-                i: bool(
-                    occ_id
-                    and occ_id in self.clients
-                    and self.clients[occ_id].leave_after_hand
-                )
-                for i, occ_id in self.seats.items()
+                i: bool(c and c.leave_after_hand) for i, c in humans.items()
             },
             "closingAfterHand": self.close_after_hand,
             "host": host.display_name if host else None,

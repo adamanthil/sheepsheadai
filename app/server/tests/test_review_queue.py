@@ -14,11 +14,12 @@ import pytest
 
 from server.runtime import review_worker
 from server.runtime.manager import tables
-from server.runtime.models import ClientConn, Table
+from server.runtime.models import Table
 from server.services.hand_review import ReplayError
 from server.services.persistence import accounts as accounts_db
 from server.services.persistence import reviews as reviews_db
 from server.services.persistence.reviews import MAX_ATTEMPTS
+from server.tests.table_setup import sit
 from server.tests.test_hand_history import _play_hand
 from sheepshead.agent.ppo import PPOAgent
 from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, Game
@@ -253,12 +254,7 @@ def _table(in_progress: bool, connected: bool) -> Table:
     if in_progress:
         table.game = Game(seed=1)
     sockets = {object()} if connected else set()
-    table.clients["h"] = ClientConn(
-        client_id="h",
-        display_name="h",
-        seat=1,
-        sockets=sockets,  # pyright: ignore[reportArgumentType]
-    )
+    sit(table, 1, "h", sockets=sockets)
     return table
 
 
