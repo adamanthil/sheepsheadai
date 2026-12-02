@@ -11,6 +11,8 @@ export interface WaitingLayoutProps {
   hostName: string | null;
   seatItems: SeatInfo[];
   humanCount: number;
+  /** How many may sit at the table. */
+  tableSize: number;
   error: string | null;
   /** Calm, non-error news, e.g. that only the host sets the rules. */
   notice: string | null;
@@ -42,10 +44,10 @@ interface MobileWaitingLayoutProps extends WaitingLayoutProps {
 /** Which seat's player the host is about to remove, while it is still
  * removable (they may have left meanwhile). */
 function useRemoving(seatItems: SeatInfo[]) {
-  const [seat, setSeat] = useState<number | null>(null);
+  const [key, setKey] = useState<number | null>(null);
   const removing =
-    seatItems.find((s) => s.seat === seat && s.removableId) ?? null;
-  return [removing, (s: SeatInfo | null) => setSeat(s?.seat ?? null)] as const;
+    seatItems.find((s) => s.key === key && s.removableId) ?? null;
+  return [removing, (s: SeatInfo | null) => setKey(s?.key ?? null)] as const;
 }
 
 /** The host's confirmation before removing a player, under the seats. */
@@ -184,16 +186,20 @@ export function MobileWaitingLayout(props: MobileWaitingLayoutProps) {
         <section>
           <div className={styles.sectionHead}>
             <span className={`${ds.overline} ${styles.sectionTitle}`}>
-              Seats
+              {props.tableSize > 5
+                ? `Places · ${props.humanCount}/${props.tableSize}`
+                : "Seats"}
             </span>
             {seatItems.some((s) => s.takeable && !s.isYou) && (
               <span className={styles.hint}>Tap an AI seat to sit there</span>
             )}
           </div>
-          <div className={styles.seatStrip}>
+          <div
+            className={`${styles.seatStrip} ${seatItems.length > 5 ? styles.seatStripWide : ""}`}
+          >
             {seatItems.map((s) => (
               <SeatChip
-                key={s.seat}
+                key={s.key}
                 seat={s}
                 onTake={chooseSeat}
                 taking={props.takingSeat === s.seat}
@@ -305,7 +311,7 @@ export function DesktopWaitingLayout(props: WaitingLayoutProps) {
               </div>
               <div className={styles.statNum}>
                 {humanCount}
-                <span className={styles.statOf}>/5</span>
+                <span className={styles.statOf}>/{props.tableSize}</span>
               </div>
             </div>
             {hostName && (
@@ -327,12 +333,14 @@ export function DesktopWaitingLayout(props: WaitingLayoutProps) {
 
         <div>
           <div className={ds.overline} style={{ marginBottom: 12 }}>
-            The Table · 5 Seats
+            {props.tableSize > 5
+              ? `The table · ${props.tableSize} places`
+              : "The Table · 5 Seats"}
           </div>
           <div className={styles.seatTiles}>
             {seatItems.map((s) => (
               <SeatTile
-                key={s.seat}
+                key={s.key}
                 seat={s}
                 onTake={chooseSeat}
                 taking={props.takingSeat === s.seat}

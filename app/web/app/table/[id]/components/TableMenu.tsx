@@ -9,6 +9,7 @@ import type {
 import BottomSheet, { SheetIcon } from "../../../components/BottomSheet";
 import styles from "../../../components/BottomSheet.module.css";
 import { listNames } from "../../../../lib/places";
+import { TableSizePicker } from "../../../components/Segmented";
 
 interface TableMenuProps {
   roomName: string;
@@ -22,6 +23,13 @@ interface TableMenuProps {
   dealOut: DealOutControls | null;
   /** Who deals this hand, who sits it out, and who deals next. */
   thisHand: { dealer: string; sittingOut: string[]; nextDealer: string } | null;
+  /** Host only: how many may sit at the table. */
+  tableSize: {
+    size: number;
+    /** The places taken. */
+    min: number;
+    onChange: (size: number) => void;
+  } | null;
   onClose: () => void;
 }
 
@@ -30,6 +38,7 @@ const ICONS = {
   leave: "M8 4H4v12h4M12 6l4 4-4 4M16 10H8",
   close: "M7.5 7.5l5 5M12.5 7.5l-5 5",
   dealOut: "M6.5 3.5h7v13h-7z",
+  size: "M4 6h12M4 10h12M4 14h12M7 4v4M13 8v4M9 12v4",
 };
 
 /** Mobile table menu: a bottom sheet holding what the action bar and the
@@ -44,9 +53,10 @@ export default function TableMenu({
   close,
   dealOut,
   thisHand,
+  tableSize,
   onClose,
 }: TableMenuProps) {
-  const [open, setOpen] = useState<"leave" | "close" | null>(null);
+  const [open, setOpen] = useState<"leave" | "close" | "size" | null>(null);
   const closing = useBusy();
 
   let leaveRows: React.ReactNode;
@@ -240,6 +250,29 @@ export default function TableMenu({
         <span className={styles.grow}>Scores</span>
       </button>
       {dealOutRow}
+      {tableSize && (
+        <>
+          <button
+            type="button"
+            className={styles.row}
+            onClick={() => setOpen(open === "size" ? null : "size")}
+            aria-expanded={open === "size"}
+          >
+            <SheetIcon d={ICONS.size} />
+            <span className={styles.grow}>Table size</span>
+            <span className={styles.note}>{tableSize.size}</span>
+          </button>
+          {open === "size" && (
+            <div className={styles.info}>
+              <TableSizePicker
+                size={tableSize.size}
+                min={Math.max(5, tableSize.min)}
+                onChange={tableSize.onChange}
+              />
+            </div>
+          )}
+        </>
+      )}
       <div className={styles.rule} />
       {leaveRows}
       {closeRows}

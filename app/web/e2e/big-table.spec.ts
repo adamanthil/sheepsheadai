@@ -1,0 +1,83 @@
+import { expect, test, type APIRequestContext } from "@playwright/test";
+import { createTable } from "./helpers";
+
+// A table of seven: the host sets the size in the waiting room, six
+// scripted players fill it, and five are dealt each hand while the dealer
+// and the next to their right sit out. Mid-game the host makes room for an
+// eighth, who joins at the dealer's right and starts from nothing. Nobody
+// moves; the (2s, in e2e) turn clock plays the hands out.
+
+const apiBase = "http://127.0.0.1:9100";
+
+type Joined = { client_id: string; session_token: string };
+
+async function joinWithSocket(
+  request: APIRequestContext,
+  tableId: string,
+  name: string,
+): Promise<WebSocket> {
+  const res = await request.post(`${apiBase}/api/tables/${tableId}/join`, {
+    data: { display_name: name },
+  });
+  expect(res.ok()).toBe(true);
+  const joined = (await res.json()) as Joined;
+  const ws = new WebSocket(`ws://127.0.0.1:9100/ws/table/${tableId}`, [
+    `sheepshead.client.${joined.client_id}`,
+    `sheepshead.token.${joined.session_token}`,
+  ]);
+  return new Promise((resolve, reject) => {
+    ws.onopen = () => resolve(ws);
+    ws.onerror = () => reject(new Error("scripted socket failed"));
+  });
+}
+
+test("seven at the table, five dealt, and a late eighth joins", async ({
+  page,
+  request,
+}) => {
+  const tableId = await createTable(page, "Host", "e2e-big-table");
+  await page.getByText("Advanced").click();
+  const sizes = page.getByRole("group", { name: "Table size" });
+  await sizes.getByRole("button", { name: "7" }).click();
+  await expect(page.getByText("5 handed. 2 sit out each hand.")).toBeVisible();
+  await expect(page.getByText("The table · 7 places")).toBeVisible();
+
+  const sockets = [];
+  for (let i = 1; i <= 6; i++) {
+    sockets.push(await joinWithSocket(request, tableId, `Player ${i}`));
+  }
+  await expect(page.getByText("Open", { exact: true })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Deal cards →" }).click();
+  await page.waitForURL(/\/table\//);
+
+  // The dealer and the one to their right sit the hand out.
+  const rail = page.getByText(/^Running Scores/).locator("..");
+  await expect(rail.getByText("Dealing", { exact: true })).toHaveCount(1);
+  await expect(rail.getByText("Sitting out", { exact: true })).toHaveCount(1);
+
+  // Room for one more, mid-game.
+  await rail.getByRole("button", { name: "Change" }).click();
+  await rail
+    .getByRole("group", { name: "Table size" })
+    .getByRole("button", { name: "8" })
+    .click();
+  await expect(rail.getByText("Table size 8")).toBeVisible();
+  sockets.push(await joinWithSocket(request, tableId, "Late"));
+  await expect(rail.getByText("Joins next hand")).toBeVisible();
+
+  const nextHand = page.getByRole("button", { name: "Next hand →" });
+  await expect(nextHand).toBeVisible({ timeout: 100_000 });
+  await nextHand.click();
+  await expect(rail.getByText("Joins next hand")).toHaveCount(0);
+
+  // The late joiner's column shows they weren't there for hand 1.
+  await page.getByRole("button", { name: "Scores" }).click();
+  const lateColumn = page.getByRole("columnheader", { name: "Late" });
+  await expect(lateColumn).toBeVisible();
+  await expect(page.getByRole("cell", { name: "-", exact: true })).toHaveCount(
+    1,
+  );
+
+  for (const ws of sockets) ws.close();
+});

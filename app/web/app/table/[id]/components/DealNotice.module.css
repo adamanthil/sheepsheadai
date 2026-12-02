@@ -1,0 +1,19 @@
+.notice {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  max-width: 92%;
+  padding: 7px 12px;
+  border-radius: 3px;
+  background: var(--ink);
+  color: var(--bg-page);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: var(--shadow-2);
+  pointer-events: none;
+}

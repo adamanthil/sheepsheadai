@@ -2,7 +2,7 @@ import React from "react";
 import type { FinalState, TableView } from "../../../../lib/types";
 import { ds } from "../../../../lib/ds";
 import HandSummary, { SeatGrid } from "./HandSummary";
-import { scoreBlocks } from "../lib/tableSelectors";
+import { scoreBlocks, type ScoreCell } from "../lib/tableSelectors";
 import styles from "./ScoresOverlay.module.css";
 
 interface ScoresOverlayProps {
@@ -16,6 +16,22 @@ interface ScoresOverlayProps {
   lastHand?: FinalState;
 }
 
+// A hand someone sat out, or wasn't at the table for, reads muted; one
+// the AI played for them reads muted and in italics. Totals stay legible.
+const CELL_CLASS: Record<ScoreCell["kind"], string> = {
+  played: "",
+  ai: `${styles.muted} ${styles.byAi}`,
+  out: styles.muted,
+  absent: styles.muted,
+};
+
+function cellTitle(kind: ScoreCell["kind"], delta: number): string {
+  const signed = delta > 0 ? `+${delta}` : String(delta);
+  if (kind === "out") return "Sat this hand out";
+  if (kind === "absent") return "Not at the table";
+  return `${kind === "ai" ? "AI played this hand. " : ""}This hand: ${signed}`;
+}
+
 export default function ScoresOverlay({
   onClose,
   table,
@@ -24,7 +40,6 @@ export default function ScoresOverlay({
   lastHand,
 }: ScoresOverlayProps) {
   const blocks = scoreBlocks(table);
-  const signed = (n: number) => (n > 0 ? `+${n}` : String(n));
   const bodyRef = React.useRef<HTMLDivElement>(null);
 
   // Open on the latest hand: a long game's newest totals sit at the bottom.
@@ -124,13 +139,13 @@ export default function ScoresOverlay({
                           </span>
                         )}
                       </td>
-                      {r.cells.map(({ delta, total }, i) => (
+                      {r.cells.map(({ delta, total, kind }, i) => (
                         <td
                           key={i}
-                          className={styles.tdRight}
-                          title={`This hand: ${signed(delta)}`}
+                          className={`${styles.tdRight} ${CELL_CLASS[kind]}`}
+                          title={cellTitle(kind, delta)}
                         >
-                          {total}
+                          {kind === "absent" ? "-" : total}
                         </td>
                       ))}
                     </tr>

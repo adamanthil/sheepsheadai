@@ -248,6 +248,11 @@ export default function WaitingRoom() {
     );
   }
 
+  function updateTableSize(size: number) {
+    if (!clientId) return;
+    void patchRules({ tableSize: size as 5 | 6 | 7 | 8 }, "table size");
+  }
+
   // Held busy on success: the table page replaces this one.
   const starting = useBusy();
   function startGame() {
@@ -291,10 +296,16 @@ export default function WaitingRoom() {
   const seatItems = useMemo(() => {
     if (!table) return [] as SeatInfo[];
     const out: SeatInfo[] = [];
-    for (const place of seatedPlaces(table)) {
+    // Past five, every place in deal order and the open ones after them;
+    // at five, the seats in order.
+    const places = table.places.filter((p) => p.state !== "left");
+    const wide = table.tableSize > 5 || places.length > 5;
+    for (const [i, place] of (wide ? places : seatedPlaces(table)).entries()) {
       const occupant = place.occupantId;
       out.push({
-        seat: place.seat as number,
+        key: place.place,
+        seat: place.seat ?? 0,
+        label: wide ? `Place ${i + 1}` : `Seat ${place.seat}`,
         name: place.name,
         isAI: place.isAI,
         isYou: !!clientId && occupant === clientId,
@@ -302,6 +313,20 @@ export default function WaitingRoom() {
         removableId: place.isAI ? null : removableId(occupant),
         takeable: place.takeable,
         typing: shownTypists.some((t) => t.clientId === occupant),
+      });
+    }
+    for (let i = places.length; wide && i < table.tableSize; i++) {
+      out.push({
+        key: 100 + i,
+        seat: 0,
+        label: `Place ${i + 1}`,
+        open: true,
+        name: "Open",
+        isAI: false,
+        isYou: false,
+        account: null,
+        removableId: null,
+        takeable: false,
       });
     }
     return out;
@@ -313,7 +338,8 @@ export default function WaitingRoom() {
     .toUpperCase()}`;
   const roomName = table?.name || params?.id || "Table";
   const hostName = table?.host || null;
-  const humanCount = seatItems.filter((s) => !s.isAI).length;
+  const humanCount = seatItems.filter((s) => !s.isAI && !s.open).length;
+  const tableSize = table?.tableSize ?? 5;
   const visibleChat = mutes.visible(chatMessages);
   const chatUnread = useChatUnread(visibleChat, clientId, chatOpen);
   const [chatDraft, setChatDraft] = useChatDraft(params?.id);
@@ -365,6 +391,9 @@ export default function WaitingRoom() {
       onPartnerMode={updatePartnerMode}
       onAllPassMode={updateAllPassMode}
       onScoringMode={updateScoringMode}
+      tableSize={tableSize}
+      minTableSize={Math.max(5, seatItems.filter((s) => !s.open).length)}
+      onTableSize={updateTableSize}
       variant={isMobile ? "inline" : "panel"}
     />
   );
@@ -375,6 +404,7 @@ export default function WaitingRoom() {
     hostName,
     seatItems,
     humanCount,
+    tableSize,
     error,
     notice,
     isHost,

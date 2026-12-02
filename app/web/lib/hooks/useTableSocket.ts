@@ -74,6 +74,7 @@ export interface UseTableSocketReturn {
   /** Leave the table once the hand in play ends, or not. */
   setLeaveAfterHand: (on: boolean) => Promise<boolean>;
   setDealOut: (on: boolean) => Promise<boolean>;
+  setTableSize: (size: number) => Promise<boolean>;
   /** Leave the table now: the AI takes the seat at once. */
   leaveTable: () => Promise<boolean>;
   nextHand: () => Promise<boolean>;
@@ -481,6 +482,12 @@ export function useTableSocket(
     [post],
   );
 
+  /** Host: how many may sit at the table, never fewer than are there. */
+  const setTableSize = useCallback(
+    (size: number) => post("size", { size }, "Couldn't change the table size"),
+    [post],
+  );
+
   /** Sit out from the next deal on, or be dealt back in. Without a place
    * of your own, gives up the wait for a seat (Just watch) or asks for one. */
   const setDealOut = useCallback(
@@ -561,6 +568,7 @@ export function useTableSocket(
     setCloseAfterHand,
     setLeaveAfterHand,
     setDealOut,
+    setTableSize,
     leaveTable,
     nextHand,
     takeSeat,

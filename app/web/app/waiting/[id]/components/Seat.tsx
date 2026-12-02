@@ -3,7 +3,14 @@ import { SeatAvatar, ds } from "../../../../lib/ds";
 import styles from "./Seat.module.css";
 
 export interface SeatInfo {
+  /** Stable across updates: the place's number, or an open slot's. */
+  key: number;
+  /** The seat it plays; 0 for one that sits the first hand out. */
   seat: number;
+  /** "Seat 3", or past five, "Place 6" (in deal order). */
+  label: string;
+  /** A place nobody has taken yet, at a table of more than five. */
+  open?: boolean;
   name: string;
   isAI: boolean;
   isYou: boolean;
@@ -43,9 +50,22 @@ function avatar(seat: SeatInfo, size: number) {
 /** Desktop: one compact tile in the row of five. An AI seat offers Take
  * over; another player's seat offers the host Remove. */
 export function SeatTile({ seat, onTake, taking, onRemove }: SeatProps) {
+  if (seat.open) {
+    return (
+      <div className={`${styles.tile} ${styles.open}`} aria-label={seat.label}>
+        <span className={styles.openMark} aria-hidden="true">
+          +
+        </span>
+        <div className={styles.who}>
+          <div className={styles.name}>Open</div>
+          <div className={styles.sub}>{seat.label}</div>
+        </div>
+      </div>
+    );
+  }
   const sub = [
     seat.isYou ? "You" : null,
-    `Seat ${seat.seat}`,
+    seat.label,
     seat.account ? `@${seat.account}` : null,
   ]
     .filter(Boolean)
@@ -54,7 +74,7 @@ export function SeatTile({ seat, onTake, taking, onRemove }: SeatProps) {
     <div
       className={`${styles.tile} ${seat.isYou ? styles.yours : ""}`}
       role="group"
-      aria-label={`Seat ${seat.seat}`}
+      aria-label={seat.label}
     >
       {avatar(seat, 40)}
       <div className={styles.who}>
@@ -88,12 +108,23 @@ export function SeatTile({ seat, onTake, taking, onRemove }: SeatProps) {
 /** Mobile: one seat in the strip of five. Tapping an AI seat sits there;
  * the host taps another player's seat to remove them. */
 export function SeatChip({ seat, onTake, taking, onRemove }: SeatProps) {
+  if (seat.open) {
+    return (
+      <div className={`${styles.chip} ${styles.open}`}>
+        <span className={styles.openMark} aria-hidden="true">
+          +
+        </span>
+        <span className={styles.chipName}>Open</span>
+        <span className={styles.sub}>&nbsp;</span>
+      </div>
+    );
+  }
   const body = (
     <>
       {avatar(seat, 42)}
       <span className={styles.chipName}>{seat.name}</span>
       <span className={`${styles.sub} ${seat.isYou ? styles.you : ""}`}>
-        {seat.isYou ? "You" : `Seat ${seat.seat}`}
+        {seat.isYou ? "You" : seat.label}
       </span>
     </>
   );
@@ -105,7 +136,7 @@ export function SeatChip({ seat, onTake, taking, onRemove }: SeatProps) {
         onClick={() => onTake(seat.seat)}
         disabled={taking}
         aria-busy={taking}
-        aria-label={`Sit in ${seat.name}’s seat, seat ${seat.seat}`}
+        aria-label={`Sit in ${seat.name}’s seat, ${seat.label.toLowerCase()}`}
       >
         {body}
       </button>

@@ -1,33 +1,7 @@
 import React from "react";
 import { ds } from "../../../../lib/ds";
 import styles from "./RulesPanel.module.css";
-
-interface SegmentedProps {
-  options: string[];
-  value: number;
-  onChange: (index: number) => void;
-}
-
-function Segmented({ options, value, onChange }: SegmentedProps) {
-  return (
-    <div
-      className={styles.segmented}
-      style={{ gridTemplateColumns: `repeat(${options.length}, 1fr)` }}
-    >
-      {options.map((o, i) => (
-        <button
-          key={o}
-          type="button"
-          className={`${styles.segBtn} ${i === value ? styles.segActive : ""}`}
-          aria-pressed={i === value}
-          onClick={() => onChange(i)}
-        >
-          {o}
-        </button>
-      ))}
-    </div>
-  );
-}
+import Segmented, { TableSizePicker } from "../../../components/Segmented";
 
 export type AllPassMode = "leasters" | "doublers";
 
@@ -38,6 +12,10 @@ interface RulesPanelProps {
   onPartnerMode: (mode: number) => void;
   onAllPassMode: (mode: AllPassMode) => void;
   onScoringMode: (mode: number) => void;
+  /** How many may sit at the table, and the fewest it may be set to. */
+  tableSize: number;
+  minTableSize: number;
+  onTableSize: (size: number) => void;
   variant?: "panel" | "inline";
 }
 
@@ -54,6 +32,9 @@ export default function RulesPanel({
   onPartnerMode,
   onAllPassMode,
   onScoringMode,
+  tableSize,
+  minTableSize,
+  onTableSize,
   variant = "panel",
 }: RulesPanelProps) {
   const inline = variant === "inline";
@@ -125,6 +106,27 @@ export default function RulesPanel({
           </div>
         )}
       </div>
+
+      {/* Tucked away: most tables are five, and the setting is the host's. */}
+      <details className={styles.more} open={tableSize > 5 || undefined}>
+        <summary className={styles.moreSummary}>
+          <span className={styles.chev} aria-hidden="true">
+            ›
+          </span>
+          {inline ? "More options" : "Advanced"}
+          {(tableSize > 5 || !inline) && (
+            <span className={styles.moreSet}>· {tableSize} players</span>
+          )}
+        </summary>
+        <div className={styles.group}>
+          <div className={styles.groupLabel}>Table size</div>
+          <TableSizePicker
+            size={tableSize}
+            min={minTableSize}
+            onChange={onTableSize}
+          />
+        </div>
+      </details>
     </div>
   );
 }

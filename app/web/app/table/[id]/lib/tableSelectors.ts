@@ -147,10 +147,17 @@ export function buildSeats(
     role: getSeatRole(lastState, absSeat, started),
     you: absSeat === yourSeat,
     leaving: !!placeAtSeat(table, absSeat)?.leavingAfterHand,
-    dealer: absSeat === DEALER_SEAT,
+    dealer: dealsAt(table, absSeat),
     typing: typing.includes(occupantOfSeat(absSeat, table) ?? ""),
     standingInFor: standingInFor(placeAtSeat(table, absSeat)),
   }));
+}
+
+/** Whether `seat` deals this hand. Past five the dealer sits the hand out,
+ * so no seat does. */
+export function dealsAt(table: TableView, seat: number): boolean {
+  if (table.dealer == null) return seat === DEALER_SEAT;
+  return placeAtSeat(table, seat)?.place === table.dealer;
 }
 
 function standingInFor(place: PlaceView | undefined): string | null {
@@ -177,7 +184,15 @@ export interface ScoreBlockRow {
   /** The picking team lost: the picker's score is negative. */
   set: boolean;
   /** Per column: the total through this hand, and this hand's own score. */
-  cells: Array<{ total: number; delta: number }>;
+  cells: ScoreCell[];
+}
+
+export interface ScoreCell {
+  total: number;
+  delta: number;
+  /** Played the hand; the AI played it for them; sat it out; or wasn't at
+   * the table (not yet, or no longer). */
+  kind: "played" | "ai" | "out" | "absent";
 }
 
 /** Hands played by one set of players, with running totals from 0. */
@@ -200,15 +215,20 @@ export function scoreBlocks(table: TableView): ScoreBlock[] {
     const entries = Object.values(h.bySeat ?? {});
     const picker = entries.find((e) => h.picker != null && e.id === h.picker);
     const prev = block.rows.at(-1)?.cells;
+    const out = new Set(h.out ?? []);
+    const standIns = new Set(h.standIns ?? []);
     block.rows.push({
       hand: h.hand || idx + 1,
       multiplier: h.multiplier || 1,
       set: !!picker && picker.score < 0,
-      cells: block.columns.map((c, i) => {
-        const delta = entries
-          .filter((e) => e.column === c.id)
-          .reduce((sum, e) => sum + (e.score || 0), 0);
-        return { delta, total: (prev?.[i].total ?? 0) + delta };
+      cells: block.columns.map((c, i): ScoreCell => {
+        const dealt = entries.filter((e) => e.column === c.id);
+        const delta = dealt.reduce((sum, e) => sum + (e.score || 0), 0);
+        const total = (prev?.[i].total ?? 0) + delta;
+        if (dealt.length) {
+          return { delta, total, kind: standIns.has(c.id) ? "ai" : "played" };
+        }
+        return { delta: 0, total, kind: out.has(c.id) ? "out" : "absent" };
       }),
     });
   });

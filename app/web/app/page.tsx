@@ -228,8 +228,9 @@ export default function HomePage() {
     // join is redefined every render; the id is what triggers this.
   }, [rejoinId, displayName]);
 
+  // Everyone with a place, dealt in this hand or not.
   const humanFilledCount = (t: TableSummary) =>
-    t.places.filter((p) => p.seat != null && !p.isAI).length;
+    t.places.filter((p) => p.ownerId && p.state !== "left").length;
 
   return (
     <div className={styles.page}>
@@ -366,7 +367,7 @@ export default function HomePage() {
             ) : (
               tables.map((t) => {
                 const humanFilled = humanFilledCount(t);
-                const canJoin = humanFilled < 5;
+                const canJoin = humanFilled < t.tableSize;
                 const playing = t.status === "playing";
                 return (
                   <div key={t.id} className={styles.row} role="listitem">
@@ -386,7 +387,7 @@ export default function HomePage() {
                     </div>
                     <div className={styles.players}>
                       {humanFilled}
-                      <span className={styles.playersOf}>/5</span>
+                      <span className={styles.playersOf}>/{t.tableSize}</span>
                     </div>
                     <div className={styles.rowAction}>
                       {canJoin ? (

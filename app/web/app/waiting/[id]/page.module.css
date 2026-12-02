@@ -266,6 +266,11 @@
   padding-bottom: 6px;
   border-bottom: 1px solid var(--rule);
 }
+/* More than five places: two rows of four. */
+.seatStripWide {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  row-gap: 10px;
+}
 .mobFoot {
   flex-shrink: 0;
   display: flex;

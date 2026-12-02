@@ -2,34 +2,71 @@ import React from "react";
 import { SeatAvatar, ds } from "../../../../lib/ds";
 import type { TableView } from "../../../../lib/types";
 import { handsInCurrentBlock } from "../lib/tableSelectors";
-import { seatedPlaces } from "../../../../lib/places";
+import { placeName, type PlaceView } from "../../../../lib/places";
 
 interface ScoreboardProps {
   table: TableView;
-  yourSeat: number | null;
+  /** Your own place's owner id: your client id. */
+  clientId: string;
   compact?: boolean;
-  /** Extra controls on a seat's row (the host's Remove), or null. */
-  seatControls?: (seat: number) => React.ReactNode;
+  /** Extra controls on a place's row (the host's Remove), or null. */
+  placeControls?: (place: PlaceView) => React.ReactNode;
+  /** Under the rows: who deals next, the host's table size. */
+  footer?: React.ReactNode;
 }
 
-/** Running totals of the places dealt in, in seat order. */
+/** Where a place stands this hand, as a label under its name; red for
+ * what is about to change. Plain dealt-in places carry none. */
+export function placeLabel(place: PlaceView): { text: string; red: boolean } {
+  const seated = place.seat != null && place.state !== "ai_playing";
+  if (seated && place.dealtOutNext) return { text: "Out next hand", red: true };
+  if (!seated && !place.dealtOutNext && place.ownerId) {
+    if (place.state === "watching" || place.state === "ai_playing")
+      return { text: "Back next hand", red: true };
+  }
+  switch (place.state) {
+    case "dealing":
+      return { text: "Dealing", red: true };
+    case "sitting_out":
+      return { text: "Sitting out", red: false };
+    case "watching":
+      return { text: "Watching", red: false };
+    case "ai_playing":
+      return { text: "AI playing", red: false };
+    case "joining":
+      return { text: "Joins next hand", red: true };
+    default:
+      return { text: "", red: false };
+  }
+}
+
+/** Running totals of everyone at the table, in deal order: the order
+ * stays put as the deal goes round. A name out of this hand is muted;
+ * its total is not. */
 export default function Scoreboard({
   table,
-  yourSeat,
+  clientId,
   compact,
-  seatControls,
+  placeControls,
+  footer,
 }: ScoreboardProps) {
   // Running scores restart when a new player is dealt in.
   const handCount = handsInCurrentBlock(table);
 
-  const rows = seatedPlaces(table).map((p) => ({
-    seat: p.seat as number,
-    name: p.name,
-    pts: p.total,
-    isAI: p.isAI,
-    account: p.account ?? null,
-    you: p.seat === yourSeat,
-  }));
+  const rows = table.places
+    .filter((p) => p.state !== "left")
+    .map((p) => ({
+      place: p,
+      key: p.place,
+      name: placeName(p),
+      pts: p.total,
+      // An AI place, or the AI playing a seat for its player.
+      isAI: p.ownerId == null,
+      account: p.account ?? null,
+      you: !!clientId && p.ownerId === clientId,
+      out: p.seat == null || p.state === "ai_playing",
+      label: placeLabel(p),
+    }));
 
   return (
     <div>
@@ -43,7 +80,7 @@ export default function Scoreboard({
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {rows.map((r) => (
           <div
-            key={r.seat}
+            key={r.key}
             style={{
               display: "flex",
               justifyContent: "space-between",
@@ -60,13 +97,15 @@ export default function Scoreboard({
                 minWidth: 0,
               }}
             >
-              <SeatAvatar
-                name={r.name}
-                isAI={r.isAI}
-                account={r.account}
-                tone={r.you ? "you" : "default"}
-                size={compact ? 24 : 26}
-              />
+              <span style={{ opacity: r.out ? 0.55 : 1, display: "flex" }}>
+                <SeatAvatar
+                  name={r.name}
+                  isAI={r.isAI}
+                  account={r.account}
+                  tone={r.you ? "you" : "default"}
+                  size={compact ? 24 : 26}
+                />
+              </span>
               <div
                 style={{
                   minWidth: 0,
@@ -80,7 +119,11 @@ export default function Scoreboard({
                   style={{
                     fontFamily: "var(--font-display)",
                     fontSize: compact ? 16 : 16,
-                    color: r.you ? "var(--ink)" : "var(--ink-soft)",
+                    color: r.out
+                      ? "var(--muted)"
+                      : r.you
+                        ? "var(--ink)"
+                        : "var(--ink-soft)",
                     fontWeight: r.you ? 500 : 400,
                     ["--name-clamp" as string]: compact ? "12ch" : "14ch",
                   }}
@@ -100,6 +143,17 @@ export default function Scoreboard({
                     @{r.account}
                   </div>
                 )}
+                {r.label.text && (
+                  <div
+                    className={ds.overline}
+                    style={{
+                      fontSize: 9,
+                      color: r.label.red ? "var(--accent-2)" : "var(--muted)",
+                    }}
+                  >
+                    {r.label.text}
+                  </div>
+                )}
               </div>
               {r.you && (
                 <span className={ds.badge} style={{ fontSize: 9 }}>
@@ -107,7 +161,7 @@ export default function Scoreboard({
                 </span>
               )}
             </div>
-            {seatControls?.(r.seat)}
+            {placeControls?.(r.place)}
             <div
               style={{
                 fontFamily: "var(--font-mono)",
@@ -128,6 +182,7 @@ export default function Scoreboard({
           </div>
         ))}
       </div>
+      {footer}
     </div>
   );
 }

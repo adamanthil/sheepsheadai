@@ -14,7 +14,8 @@ export interface LeaveControls {
 
 /** Deal me out: sit out from the next deal on, keeping your place. */
 export interface DealOutControls {
-  /** You play a seat this hand. */
+  /** You are in the deal: playing a seat this hand, or sitting it out in
+   * turn. Not while you are dealt out, away, or yet to be dealt in. */
   seated: boolean;
   /** You sit out from the next deal on. */
   dealtOutNext: boolean;

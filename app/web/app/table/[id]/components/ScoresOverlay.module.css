@@ -167,6 +167,17 @@
 .latest .tdRight {
   font-weight: 600;
 }
+/* A hand sat out, or played by the AI for its player. The latest row, with
+   everyone's current total, is muted less. */
+.muted.tdRight {
+  color: var(--rule-strong);
+}
+.latest .muted.tdRight {
+  color: var(--muted);
+}
+.byAi {
+  font-style: italic;
+}
 
 @media (max-width: 560px) {
   .scoresOverlay {

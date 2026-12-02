@@ -20,7 +20,7 @@ export interface SeatView {
   you: boolean;
   /** The player asked to leave once this hand ends. */
   leaving: boolean;
-  /** Dealt this hand (see DEALER_SEAT). */
+  /** Dealt this hand (see dealsAt). */
   dealer: boolean;
   /** Typing a chat message right now. */
   typing: boolean;

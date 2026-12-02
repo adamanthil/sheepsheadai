@@ -2,29 +2,34 @@ import React from "react";
 import { ChatPanel, type ChatPanelProps } from "../../../components/chat";
 import type { TableView } from "../../../../lib/types";
 import Scoreboard from "./Scoreboard";
+import type { PlaceView } from "../../../../lib/places";
 import styles from "./RightRail.module.css";
 
 interface RightRailProps {
   table: TableView;
-  yourSeat: number | null;
+  clientId: string;
   chat: ChatPanelProps;
-  seatControls?: (seat: number) => React.ReactNode;
+  placeControls?: (place: PlaceView) => React.ReactNode;
+  /** Under the scores: who deals next, the host's table size. */
+  scoresFooter?: React.ReactNode;
 }
 
 /** Desktop right rail: scoreboard on top, chat filling the rest. */
 export default function RightRail({
   table,
-  yourSeat,
+  clientId,
   chat,
-  seatControls,
+  placeControls,
+  scoresFooter,
 }: RightRailProps) {
   return (
     <div className={styles.rail}>
       <div className={styles.scores}>
         <Scoreboard
           table={table}
-          yourSeat={yourSeat}
-          seatControls={seatControls}
+          clientId={clientId}
+          placeControls={placeControls}
+          footer={scoresFooter}
         />
       </div>
       <div className={styles.chat}>

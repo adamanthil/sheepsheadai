@@ -83,9 +83,17 @@ export default function SpectatorBar(props: SpectatorBarProps) {
               (s) => isAiSeat(s, props.table) && isTakeableSeat(s, props.table),
             );
   const sitting = own ? sittingOut(own) : null;
+  // Watching with no place: a table with room deals you in next hand.
+  const room =
+    props.table.places.filter((p) => p.state !== "left").length <
+    props.table.tableSize;
   const dealChoice =
     sitting?.choice ??
-    (queuedSeat !== undefined ? { label: "Just watch", out: true } : null);
+    (queuedSeat !== undefined
+      ? { label: "Just watch", out: true }
+      : !own && homeSeat === undefined && aiSeats.length === 0 && room
+        ? { label: "Deal me in", out: false }
+        : null);
   const dealButton = dealChoice && (
     <button
       className={`${ds.btn} ${dealChoice.out ? ds.btnGhost : ds.btnAccent} ${dealing.busy ? ds.btnBusy : ""}`}
@@ -169,6 +177,12 @@ function sittingOut(own: PlaceView): {
   status: string;
   choice: { label: string; out: boolean };
 } {
+  if (own.state === "joining") {
+    return {
+      status: "You're in next hand",
+      choice: { label: "Just watch", out: true },
+    };
+  }
   if (own.dealtOutNext) {
     return {
       status:

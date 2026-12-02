@@ -51,6 +51,12 @@ export type HandResult = {
   sum?: number;
   /** The picker's occupant id; null on a leaster. */
   picker?: string | null;
+  /** The dealer's score column. */
+  dealer?: string | null;
+  /** Columns of the places that sat the hand out. */
+  out?: string[];
+  /** Columns whose seat the AI played for a player sitting out or away. */
+  standIns?: string[];
 };
 
 /** A single chat log entry, as sent over the table WebSocket's

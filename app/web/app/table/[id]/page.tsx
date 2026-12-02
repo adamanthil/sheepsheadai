@@ -11,7 +11,7 @@ import { useTypingSignal } from "../../../lib/hooks/useTypingSignal";
 import { useChatUnread } from "../../../lib/hooks/useChatUnread";
 import { ds, useIsMobile, useMediaQuery } from "../../../lib/ds";
 import styles from "./page.module.css";
-import { isAiSeat, nameForSeat, occupantOfSeat } from "./utils/seatMath";
+import { nameForSeat } from "./utils/seatMath";
 import { RemovePlayerButton } from "../../components/RemovePlayerButton";
 import type { ChatMessage } from "../../../lib/types";
 import {
@@ -30,7 +30,7 @@ import {
   computeActionIdByString,
   computeKind,
   buildSeats,
-  DEALER_SEAT,
+  dealsAt,
   computeDisplayCards,
   computeWinnerSeat,
   computeHandNumber,
@@ -49,6 +49,8 @@ import ScoresOverlay from "./components/ScoresOverlay";
 import QuickReference from "../../how-to-play/QuickReference";
 import TableHeader from "./components/TableHeader";
 import TableMenu from "./components/TableMenu";
+import TableSizeControl from "./components/TableSizeControl";
+import DealNotice from "./components/DealNotice";
 import Stage from "./components/Stage";
 import PlayerHand from "./components/PlayerHand";
 import TableStatus from "./components/TableStatus";
@@ -58,11 +60,13 @@ import RightRail from "./components/RightRail";
 import { ChatPanel } from "../../components/chat";
 import MobileLogScreen from "./components/MobileLogScreen";
 import {
+  type PlaceView,
   ownPlace,
   placeAtSeat,
   placeName,
   placeNumbered,
   placesSittingOut,
+  listNames,
 } from "../../../lib/places";
 
 const TOTAL_TRICKS = 6;
@@ -127,6 +131,7 @@ export default function TablePage() {
     setCloseAfterHand,
     setLeaveAfterHand,
     setDealOut,
+    setTableSize,
     leaveTable,
     nextHand,
     takeSeat,
@@ -327,10 +332,8 @@ export default function TablePage() {
     isHost && target && target !== clientId ? (
       <RemovePlayerButton name={name} onRemove={() => kickPlayer(target)} />
     ) : null;
-  const seatControls = (seat: number) =>
-    isAiSeat(seat, table)
-      ? null
-      : removeControl(occupantOfSeat(seat, table), nameForSeat(seat, table));
+  const placeControls = (place: PlaceView) =>
+    place.ownerId ? removeControl(place.ownerId, placeName(place)) : null;
   // Anyone can mute another player's chat for themselves; the host can
   // also remove them.
   const authorActions = (msg: ChatMessage) => {
@@ -449,7 +452,7 @@ export default function TablePage() {
               actorName:
                 actorSeat && !isYourTurn ? nameForSeat(actorSeat, table) : null,
               role: yourRole,
-              isDealer: yourSeat === DEALER_SEAT,
+              isDealer: dealsAt(table, yourSeat),
             }
       }
     />
@@ -571,7 +574,10 @@ export default function TablePage() {
   // on while someone else is still dealt in.
   const dealOut = myPlace
     ? {
-        seated: yourSeat !== null,
+        seated:
+          (yourSeat !== null && myPlace.state !== "ai_playing") ||
+          myPlace.state === "sitting_out" ||
+          myPlace.state === "dealing",
         dealtOutNext: myPlace.dealtOutNext,
         lastIn: !table.places.some(
           (p) => p !== myPlace && p.ownerId && !p.dealtOutNext,
@@ -579,6 +585,7 @@ export default function TablePage() {
         onDealOut: (on: boolean) => void setDealOut(on),
       }
     : null;
+  const placesTaken = table.places.filter((p) => p.state !== "left").length;
   const dealerPlace = placeNumbered(table, table.dealer);
   const nextDealerPlace = placeNumbered(table, table.nextDealer);
   const thisHand =
@@ -590,6 +597,17 @@ export default function TablePage() {
             .map(placeName),
           nextDealer: placeName(nextDealerPlace),
         }
+      : null;
+  // At each deal on a phone: who deals, and who sits the hand out.
+  const dealNotice =
+    thisHand &&
+    table.status === "playing" &&
+    (thisHand.sittingOut.length > 0 || !dealerPlace?.seat)
+      ? `${thisHand.dealer} deals${
+          thisHand.sittingOut.length
+            ? ` · ${listNames(thisHand.sittingOut)} sitting out`
+            : ""
+        }`
       : null;
   const close = isHost
     ? {
@@ -625,9 +643,9 @@ export default function TablePage() {
         <div className={styles.root}>
           <MobileLogScreen
             table={table}
-            yourSeat={yourSeat}
+            clientId={clientId}
             chat={chat}
-            seatControls={seatControls}
+            placeControls={placeControls}
             onClose={() => setShowMobileLog(false)}
           />
           {overlays}
@@ -662,6 +680,7 @@ export default function TablePage() {
         ) : (
           <div className={styles.mobBody}>
             {stage}
+            <DealNotice text={dealNotice} dealKey={handNumber} />
             {status}
             {hand}
             {spectatorBar}
@@ -677,6 +696,15 @@ export default function TablePage() {
             close={close}
             dealOut={dealOut}
             thisHand={thisHand}
+            tableSize={
+              isHost
+                ? {
+                    size: table.tableSize,
+                    min: placesTaken,
+                    onChange: (size) => void setTableSize(size),
+                  }
+                : null
+            }
             onClose={() => setShowMenu(false)}
           />
         )}
@@ -711,9 +739,25 @@ export default function TablePage() {
         </div>
         <RightRail
           table={table}
-          yourSeat={yourSeat}
+          clientId={clientId}
           chat={chat}
-          seatControls={seatControls}
+          placeControls={placeControls}
+          scoresFooter={
+            <div className={styles.railFoot}>
+              {nextDealerPlace && table.status !== "open" && (
+                <div>
+                  Next to deal: <b>{placeName(nextDealerPlace)}</b>
+                </div>
+              )}
+              {isHost && (
+                <TableSizeControl
+                  size={table.tableSize}
+                  min={placesTaken}
+                  onChange={(size) => void setTableSize(size)}
+                />
+              )}
+            </div>
+          }
         />
       </div>
       {overlays}

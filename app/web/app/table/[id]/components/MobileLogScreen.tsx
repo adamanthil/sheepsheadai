@@ -2,13 +2,14 @@ import React, { useState } from "react";
 import { ChatPanel, type ChatPanelProps } from "../../../components/chat";
 import type { TableView } from "../../../../lib/types";
 import Scoreboard from "./Scoreboard";
+import type { PlaceView } from "../../../../lib/places";
 import styles from "./MobileLogScreen.module.css";
 
 interface MobileLogScreenProps {
   table: TableView;
-  yourSeat: number | null;
+  clientId: string;
   chat: ChatPanelProps;
-  seatControls?: (seat: number) => React.ReactNode;
+  placeControls?: (place: PlaceView) => React.ReactNode;
   onClose: () => void;
 }
 
@@ -16,9 +17,9 @@ type Tab = "scores" | "chat";
 
 export default function MobileLogScreen({
   table,
-  yourSeat,
+  clientId,
   chat,
-  seatControls,
+  placeControls,
   onClose,
 }: MobileLogScreenProps) {
   const [tab, setTab] = useState<Tab>("chat");
@@ -52,8 +53,8 @@ export default function MobileLogScreen({
           <div className={styles.scoresPane}>
             <Scoreboard
               table={table}
-              yourSeat={yourSeat}
-              seatControls={seatControls}
+              clientId={clientId}
+              placeControls={placeControls}
               compact
             />
           </div>

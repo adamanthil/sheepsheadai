@@ -77,3 +77,21 @@ button.chip:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* A place nobody has taken yet. */
+.open .name,
+.open .chipName {
+  color: var(--muted);
+}
+.openMark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border: 1px dashed var(--rule-strong);
+  border-radius: 50%;
+  color: var(--muted);
+  font-size: 18px;
+}

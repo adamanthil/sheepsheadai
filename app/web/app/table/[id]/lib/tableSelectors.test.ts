@@ -214,21 +214,50 @@ describe("scoreBlocks", () => {
     expect(blocks.map((b) => b.rows.map((r) => r.cells))).toEqual([
       [
         [
-          { delta: 2, total: 2 },
-          { delta: -2, total: -2 },
+          { delta: 2, total: 2, kind: "played" },
+          { delta: -2, total: -2, kind: "played" },
         ],
         [
-          { delta: -4, total: -2 },
-          { delta: 4, total: 2 },
+          { delta: -4, total: -2, kind: "played" },
+          { delta: 4, total: 2, kind: "played" },
         ],
       ],
       [
         [
-          { delta: 3, total: 3 },
-          { delta: -3, total: -3 },
+          { delta: 3, total: 3, kind: "played" },
+          { delta: -3, total: -3, kind: "played" },
         ],
       ],
     ]);
+  });
+
+  it("marks hands sat out, played by the AI, or before a player came", () => {
+    const big = tableState({
+      table: {
+        scoreSegments: [{ columns: cols("ann", "bob", "cy") }],
+        resultsHistory: [
+          { ...hand(0, null, [["ann", "ann", 2]]), out: ["bob"] },
+          {
+            ...hand(0, null, [
+              ["ai9", "ann", -1],
+              ["bob", "bob", 1],
+            ]),
+            standIns: ["ann"],
+          },
+          { ...hand(0, null, [["cy", "cy", 3]]), out: ["ann", "bob"] },
+        ],
+      },
+    }).table;
+
+    const [block] = scoreBlocks(big);
+
+    expect(block.rows.map((r) => r.cells.map((c) => c.kind))).toEqual([
+      ["played", "out", "absent"],
+      ["ai", "played", "absent"],
+      ["out", "out", "played"],
+    ]);
+    // Sitting out keeps the running total.
+    expect(block.rows[2].cells.map((c) => c.total)).toEqual([1, 1, 3]);
   });
 
   it("marks the hands the picker was set", () => {
