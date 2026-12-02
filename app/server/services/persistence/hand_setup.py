@@ -13,6 +13,7 @@ from uuid import UUID
 
 import asyncpg
 
+from server.runtime.seats import GAME_SEATS
 from server.services.persistence.cards import upsert_cardset
 from server.services.persistence.pool import DB_UNAVAILABLE, get_ai_player_id
 from sheepshead.game import DECK_IDS, Game
@@ -70,7 +71,7 @@ async def persist_started_game(
                 # game_player rows
                 new_gp_ids: Dict[int, int] = {}
                 new_gp_is_ai: Dict[int, bool] = {}
-                for seat in range(1, 6):
+                for seat in GAME_SEATS:
                     occ_id = table.seats.get(seat)
                     occ = table.occupants.get(occ_id) if occ_id else None
                     is_ai = bool(occ and occ.is_ai)

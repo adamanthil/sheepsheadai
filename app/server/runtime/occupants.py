@@ -11,6 +11,7 @@ import uuid
 from typing import Optional
 
 from server.runtime.models import ClientConn, Occupant, Table
+from server.runtime.seats import GAME_SEATS
 
 # Name pool for auto-generated AI occupants: seat-indexed for the AIs a
 # table opens with, time-indexed for any allocated later.
@@ -30,7 +31,7 @@ def seat_ai_in_every_seat(table: Table) -> None:
     """Seat an AI in every empty seat: a table opens full of AIs, and
     players take seats over from them. Caller holds ``table.state_lock``
     or owns a table nobody else can see yet."""
-    for seat in range(1, 6):
+    for seat in GAME_SEATS:
         if not table.seats[seat]:
             occ = allocate_ai_occupant(AI_NAME_POOL[(seat - 1) % len(AI_NAME_POOL)])
             table.occupants[occ.id] = occ

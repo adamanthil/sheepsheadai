@@ -5,6 +5,7 @@ import type { TableView } from "../../../../lib/types";
 import { formatClock } from "../lib/tableSelectors";
 import { isAiSeat, isTakeableSeat, nameForSeat } from "../utils/seatMath";
 import styles from "./SpectatorBar.module.css";
+import { GAME_SEATS } from "../../../../lib/seats";
 
 /** Time left on the acting player's turn clock, red for the last 5s. */
 function TurnClock({ secondsLeft }: { secondsLeft: number | null }) {
@@ -50,9 +51,7 @@ export default function SpectatorBar(props: SpectatorBarProps) {
   const taking = useBusy();
   const [pressed, setPressed] = useState<number | null>(null);
   const seatOf = (occ: string | null | undefined) =>
-    [1, 2, 3, 4, 5].find(
-      (s) => occ && props.table.seatOccupants[String(s)] === occ,
-    );
+    GAME_SEATS.find((s) => occ && props.table.seatOccupants[String(s)] === occ);
   const homeSeat = seatOf(props.homeOccupant);
   const queuedSeat =
     homeSeat === undefined ? seatOf(props.queuedOccupant) : undefined;
@@ -67,7 +66,7 @@ export default function SpectatorBar(props: SpectatorBarProps) {
       ? [homeSeat]
       : queuedSeat !== undefined
         ? queuedSeats
-        : [1, 2, 3, 4, 5].filter(
+        : GAME_SEATS.filter(
             (s) => isAiSeat(s, props.table) && isTakeableSeat(s, props.table),
           );
   const queuedNote = queuedSeat !== undefined && (

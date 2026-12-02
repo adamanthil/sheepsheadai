@@ -10,6 +10,7 @@ from server.realtime.chat import post_presence_notice
 from server.runtime.ai_loop import schedule_ai_turns
 from server.runtime.models import ClientConn, Occupant, Table
 from server.runtime.occupants import allocate_ai_occupant
+from server.runtime.seats import GAME_SEATS
 from server.runtime.timing import LOBBY_DISCONNECT_GRACE_SECONDS
 
 
@@ -31,7 +32,7 @@ def pick_join_ai_seat(table: Table) -> Optional[int]:
     reserved_ids = reserved_ai_ids(table) | {
         c.queued_occupant for c in table.clients.values() if c.queued_occupant
     }
-    for i in range(1, 6):
+    for i in GAME_SEATS:
         occ = table.seats.get(i)
         if (
             is_ai_occupant(table, occ)
@@ -46,7 +47,7 @@ def home_seat(table: Table, conn: ClientConn) -> Optional[int]:
     """The seat ``conn`` plays, or would take back if the AI holds it for
     them."""
     return conn.seat or next(
-        (s for s in range(1, 6) if may_reclaim_seat(table, conn, s)), None
+        (s for s in GAME_SEATS if may_reclaim_seat(table, conn, s)), None
     )
 
 
@@ -62,14 +63,14 @@ def may_reclaim_seat(table: Table, conn: ClientConn, seat: int) -> bool:
 
 def lowest_ai_seat(table: Table) -> Optional[int]:
     """Return the lowest seat an AI holds, or None if every seat is human."""
-    for i in range(1, 6):
+    for i in GAME_SEATS:
         if is_ai_occupant(table, table.seats.get(i)):
             return i
     return None
 
 
 def find_seat_of_occupant(table: Table, occ_id: str) -> Optional[int]:
-    for i in range(1, 6):
+    for i in GAME_SEATS:
         if table.seats.get(i) == occ_id:
             return i
     return None
@@ -158,7 +159,7 @@ def schedule_ai_replacement_for_disconnected_human(
                 if conn.connected:
                     return
                 seat_idx: Optional[int] = None
-                for i in range(1, 6):
+                for i in GAME_SEATS:
                     if table.seats.get(i) == client_id:
                         seat_idx = i
                         break

@@ -11,6 +11,7 @@ import { parsePickScenario } from "../../../lib/pickScenario";
 import DecisionFlow from "./DecisionFlow";
 import HandBlindPicker, { PickerState } from "./HandBlindPicker";
 import styles from "./page.module.css";
+import { GAME_SEATS } from "../../../lib/seats";
 
 export default function PickAnalysisPage() {
   const [partnerMode, setPartnerMode] = useState<number>(1);
@@ -149,7 +150,7 @@ export default function PickAnalysisPage() {
               value={seat}
               onChange={(e) => setSeat(parseInt(e.target.value, 10))}
             >
-              {[1, 2, 3, 4, 5].map((n) => (
+              {GAME_SEATS.map((n) => (
                 <option key={n} value={n}>
                   {n}
                 </option>

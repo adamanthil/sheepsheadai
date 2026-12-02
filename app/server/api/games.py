@@ -39,6 +39,7 @@ from server.runtime.seating import (
     schedule_ai_replacement_for_disconnected_human,
     seat_queued_joiners,
 )
+from server.runtime.seats import GAME_SEATS, seat_after
 from server.runtime.timing import FIRST_AI_MOVE_DELAY_SECONDS
 from server.runtime.turn_timer import cancel_turn_timer
 from server.runtime.views import (
@@ -81,7 +82,7 @@ async def start_game(
         _require_full_table(table)
         # The first deal waits for the host to sit down.
         if not table.host_client_id or all(
-            table.seats[i] != table.host_client_id for i in range(1, 6)
+            table.seats[i] != table.host_client_id for i in GAME_SEATS
         ):
             raise HTTPException(status_code=400, detail="host_not_seated")
         game = _deal(table)
@@ -170,7 +171,7 @@ def _seat_the_host(table: Table) -> ClientConn | None:
 
 def _require_full_table(table: Table) -> None:
     """Refuse a deal unless every seat is filled."""
-    if not all(table.seats[i] for i in range(1, 6)):
+    if not all(table.seats[i] for i in GAME_SEATS):
         raise HTTPException(status_code=400, detail="not_enough_players")
 
 
@@ -179,9 +180,9 @@ def _pass_the_deal(table: Table) -> None:
 
     The dealer is always seat 5, so this passes the deal to the left.
     """
-    old = {i: table.seats[i] for i in range(1, 6)}
-    for i in range(1, 6):
-        occ = old[i % 5 + 1]
+    old = {i: table.seats[i] for i in GAME_SEATS}
+    for i in GAME_SEATS:
+        occ = old[seat_after(i)]
         table.seats[i] = occ
         if occ and occ in table.clients:
             table.clients[occ].seat = i

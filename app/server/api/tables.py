@@ -66,6 +66,7 @@ from server.runtime.seating import (
     replace_ai_with_human_and_reserve,
     seat_over_ai,
 )
+from server.runtime.seats import DEALER_SEAT, GAME_SEATS
 from server.runtime.timing import NEW_TABLE_GRACE_SECONDS
 from server.services.persistence import accounts as accounts_db
 from server.services.persistence import players as players_db
@@ -218,9 +219,9 @@ async def join_table(request: Request, table_id: str, req: JoinTableRequest):
             # Every seat holds an AI or a human: the host sits at 5, anyone
             # else takes over the lowest AI seat.
             seat_to_take = (
-                5
+                DEALER_SEAT
                 if table.host_client_id == client_id
-                and is_ai_occupant(table, table.seats.get(5))
+                and is_ai_occupant(table, table.seats.get(DEALER_SEAT))
                 else lowest_ai_seat(table)
             )
             if seat_to_take is not None:
@@ -252,7 +253,7 @@ async def choose_seat(
     except KeyError as e:
         raise HTTPException(status_code=404, detail="table_not_found") from e
 
-    if req.seat not in {1, 2, 3, 4, 5}:
+    if req.seat not in GAME_SEATS:
         raise HTTPException(status_code=400, detail="invalid_seat")
     async with table.state_lock:
         # Check and write under the same lock so two clients cannot both pass

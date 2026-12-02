@@ -15,6 +15,7 @@ from uuid import UUID
 
 import asyncpg
 
+from server.runtime.seats import SEATS_PER_HAND
 from server.services.hand_review import HandRecord, recorded_actions
 from server.services.persistence.pool import Querier
 from sheepshead.game import ACTION_LOOKUP
@@ -168,6 +169,6 @@ def skipped_positions(hand: StoredHand) -> Set[Tuple[int, int]]:
             if (seat, trick) in hand.substituted_plays:
                 skip.add((seat, position))
             plays_in_trick += 1
-            if plays_in_trick == 5:
+            if plays_in_trick == SEATS_PER_HAND:
                 trick, plays_in_trick = trick + 1, 0
     return skip

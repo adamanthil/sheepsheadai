@@ -2,6 +2,7 @@ import React from "react";
 import { SeatAvatar, ds } from "../../../../lib/ds";
 import type { TableView } from "../../../../lib/types";
 import { handsInCurrentBlock } from "../lib/tableSelectors";
+import { GAME_SEATS } from "../../../../lib/seats";
 
 interface ScoreboardProps {
   table: TableView;
@@ -27,17 +28,15 @@ export default function Scoreboard({
   // Running scores restart when a new player is dealt in.
   const handCount = handsInCurrentBlock(table);
 
-  const rows = [1, 2, 3, 4, 5]
-    .map((seat) => ({
-      seat,
-      name: table.seats?.[String(seat)] || `Seat ${seat}`,
-      pts: running[String(seat)] ?? 0,
-      isAI: !!seatIsAI[String(seat)],
-      account: seatAccount[String(seat)] ?? null,
-      you: seat === yourSeat,
-      seated: !!table.seats?.[String(seat)],
-    }))
-    .filter((r) => r.seated);
+  const rows = GAME_SEATS.map((seat) => ({
+    seat,
+    name: table.seats?.[String(seat)] || `Seat ${seat}`,
+    pts: running[String(seat)] ?? 0,
+    isAI: !!seatIsAI[String(seat)],
+    account: seatAccount[String(seat)] ?? null,
+    you: seat === yourSeat,
+    seated: !!table.seats?.[String(seat)],
+  })).filter((r) => r.seated);
 
   return (
     <div>

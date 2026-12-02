@@ -20,6 +20,7 @@ from server.api.schemas import (
     AnalyzeProbability,
     AnalyzeTrumpSeenMaskEntry,
 )
+from server.runtime.seats import seat_after
 from server.services.ai_loader import inference_turn_in_thread
 from server.services.ai_sampling import SamplingSpec
 from sheepshead.agent.sampling import DeploySampling
@@ -100,7 +101,7 @@ def _point_entries(
     into entries labeled with absolute seats."""
     entries: List[AnalyzePointEstimate] = []
     for rel_idx, points in enumerate(values_rel, start=1):
-        abs_seat = ((actor_seat + rel_idx - 2) % 5) + 1
+        abs_seat = seat_after(actor_seat, rel_idx - 1)
         entries.append(
             AnalyzePointEstimate(
                 seat=abs_seat,

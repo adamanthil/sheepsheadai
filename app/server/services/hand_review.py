@@ -50,6 +50,7 @@ from typing import Collection, Dict, List, Optional, Sequence, Tuple
 
 import torch
 
+from server.runtime.seats import SEATS_PER_HAND, seat_after
 from server.services.ai_loader import inference_turn_in_thread
 from server.services.review_bands import Standing, standing
 from sheepshead.agent import ppo
@@ -293,14 +294,14 @@ def _cards_on_table(game: Game) -> List[Tuple[int, str]]:
     plays = game.history[game.current_trick]
     return [
         (seat, plays[seat - 1])
-        for seat in (((game.leader - 1 + k) % 5) + 1 for k in range(game.cards_played))
+        for seat in (seat_after(game.leader, k) for k in range(game.cards_played))
     ]
 
 
 def _finished_trick(game: Game, trick: int) -> TrickFinish:
     """Trick ``trick`` of ``game``, which has been played to its last card."""
     leader = game.leaders[trick]
-    seats = [((leader - 1 + k) % 5) + 1 for k in range(5)]
+    seats = [seat_after(leader, k) for k in range(SEATS_PER_HAND)]
     return TrickFinish(
         plays=[(seat, game.history[trick][seat - 1]) for seat in seats],
         winner=game.trick_winners[trick],

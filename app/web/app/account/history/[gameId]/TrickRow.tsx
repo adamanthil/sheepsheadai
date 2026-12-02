@@ -2,6 +2,7 @@ import React from "react";
 import { PlayingCard, ds } from "../../../../lib/ds";
 import type { HandSeat } from "../../../../lib/types";
 import styles from "./handReview.module.css";
+import { GAME_SEATS, seatAfter } from "../../../../lib/seats";
 
 /** A trick a card was played to: the five seats in playing order, the
  * cards down, and a gap for each seat still to play. At the decision the
@@ -29,7 +30,7 @@ export default function TrickRow({
 }) {
   const played = new Map(plays);
   const lead = plays.length ? plays[0][0] : seat;
-  const order = [0, 1, 2, 3, 4].map((i) => ((lead - 1 + i) % 5) + 1);
+  const order = GAME_SEATS.map((_, i) => seatAfter(lead, i));
 
   const roleOf = (n: number): string | null => {
     const role = seats.find((s) => s.seat === n)?.role;

@@ -12,6 +12,7 @@ from uuid import UUID
 
 import asyncpg
 
+from server.runtime.seats import GAME_SEATS, SEATS_PER_HAND, seat_after
 from server.services.persistence import reviews as reviews_db
 from sheepshead.game import DECK_IDS, UNDER_TOKEN
 
@@ -59,9 +60,9 @@ async def persist_trick_completed(
                 )
 
                 rows = []
-                for k in range(5):
-                    seat = (leader - 1 + k) % 5 + 1  # 1-based seat
-                    history_idx = (leader - 1 + k) % 5  # 0-based history index
+                for k in range(SEATS_PER_HAND):
+                    seat = seat_after(leader, k)
+                    history_idx = seat - 1
                     card_str = trick_history[history_idx]
                     if card_str == UNDER_TOKEN:
                         card_id = DECK_IDS[under_card]
@@ -150,7 +151,7 @@ async def persist_finalize_game(
                     "UPDATE game SET time_closed = now() WHERE game_id = $1",
                     UUID(game_id),
                 )
-                for seat in range(1, 6):
+                for seat in GAME_SEATS:
                     gp_id = table.game_player_ids[seat]
                     await conn.execute(
                         """

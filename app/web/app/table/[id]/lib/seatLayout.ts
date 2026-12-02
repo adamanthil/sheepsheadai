@@ -1,9 +1,10 @@
+import { SEATS_PER_HAND } from "../../../../lib/seats";
 // Seat geometry, single-sourced for the desktop and mobile ring stages and the
 // trick-collect animation. relSeat 0 is always you (bottom).
 
 /** Convert an absolute seat (1-5) to a relative seat (0-4) from your view. */
 export function relSeat(absSeat: number, mySeat: number): number {
-  return (absSeat - mySeat + 5) % 5;
+  return (absSeat - mySeat + SEATS_PER_HAND) % SEATS_PER_HAND;
 }
 
 /**

@@ -12,6 +12,7 @@ import { accountForSeat, nameForSeat, isAiSeat } from "../utils/seatMath";
 import { relSeat } from "./seatLayout";
 import { getSeatRole, type InterludeMode, type TablePhase } from "./phase";
 import type { CallOption, SeatView } from "../components/stage/types";
+import { GAME_SEATS, SEATS_PER_HAND } from "../../../../lib/seats";
 
 export type PhaseLabelKind =
   "pick" | "bury" | "call" | "under" | "setup" | "play" | "done";
@@ -131,7 +132,7 @@ export function buildSeats(
 ): SeatView[] {
   // A spectator sees the ring from seat 1, with no seat marked as theirs.
   const pov = yourSeat ?? 1;
-  return [1, 2, 3, 4, 5].map((absSeat) => ({
+  return GAME_SEATS.map((absSeat) => ({
     absSeat,
     rel: relSeat(absSeat, pov),
     name: nameForSeat(absSeat, table),
@@ -216,7 +217,7 @@ export function computeHandNumber(table: TableView): number {
 }
 
 export function computeHasLastTrick(view: GameView): boolean {
-  return view.last_trick?.length === 5;
+  return view.last_trick?.length === SEATS_PER_HAND;
 }
 
 /** One piece of the context line: plain text, or a card drawn in its suit's

@@ -16,6 +16,7 @@ from uuid import UUID
 
 import asyncpg
 
+from server.runtime.seats import SEATS_PER_HAND
 from server.services.hand_review import HandRecord
 from server.services.high_trump import high_trump, played_before
 from server.services.persistence import history as history_db
@@ -41,7 +42,7 @@ def actual_finish(hand: StoredHand, trick: int) -> Optional[dict]:
     was not played to its end. The picker's under is shown as the under,
     as it was on the table and is in the AI's finishes."""
     record = hand.record
-    if trick >= len(record.tricks) or len(record.tricks[trick]) != 5:
+    if trick >= len(record.tricks) or len(record.tricks[trick]) != SEATS_PER_HAND:
         return None
     winner = hand.trick_winners[trick]
     if winner is None:

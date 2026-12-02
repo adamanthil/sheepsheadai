@@ -23,6 +23,7 @@ import {
   MobileWaitingLayout,
 } from "./components/WaitingLayouts";
 import RulesPanel, { type AllPassMode } from "./components/RulesPanel";
+import { GAME_SEATS } from "../../../lib/seats";
 
 type TableInfo = TableSummary & {
   seats: Record<string, string | null>;
@@ -290,7 +291,7 @@ export default function WaitingRoom() {
   const seatItems = useMemo(() => {
     if (!table) return [] as SeatInfo[];
     const out: SeatInfo[] = [];
-    for (let i = 1; i <= 5; i++) {
+    for (const i of GAME_SEATS) {
       const isAI = Boolean(table.seatIsAI?.[String(i)]);
       const occupant = table.seatOccupants[String(i)];
       out.push({

@@ -18,6 +18,7 @@ from __future__ import annotations
 from typing import Any, Dict, List
 
 from server.runtime.models import Table
+from server.runtime.seats import GAME_SEATS, seat_after
 
 
 def assign_score_columns(table: Table) -> None:
@@ -26,7 +27,7 @@ def assign_score_columns(table: Table) -> None:
     for the deal (after the rotation). Caller holds ``table.state_lock``."""
     columns: Dict[int, str] = {}
     newcomer = not table.score_segments
-    for seat in range(1, 6):
+    for seat in GAME_SEATS:
         occ = table.seats.get(seat) or ""
         prev = table.seat_columns.get(seat)
         if occ in table.clients:
@@ -35,7 +36,7 @@ def assign_score_columns(table: Table) -> None:
         else:
             columns[seat] = prev or occ
     if newcomer:
-        columns = {seat: _fresh_column(table, seat) for seat in range(1, 6)}
+        columns = {seat: _fresh_column(table, seat) for seat in GAME_SEATS}
         names = table.to_public_dict()["seats"]
         # A column held for a player still at the table is theirs, even
         # while the AI stands in for them.
@@ -46,7 +47,7 @@ def assign_score_columns(table: Table) -> None:
                 "name": names[seat] or f"Seat {seat}",
                 "ai": columns[seat] not in humans,
             }
-            for seat in range(1, 6)
+            for seat in GAME_SEATS
         ]
         previous = table.score_segments[-1]["columns"] if table.score_segments else []
         table.score_segments.append({"columns": _keep_places(previous, dealt)})
@@ -75,7 +76,9 @@ def rotate_score_columns(table: Table) -> None:
     """Move each seat's column down a seat with its occupant, as
     games._pass_the_deal does, seat 1's into seat 5."""
     old = dict(table.seat_columns)
-    table.seat_columns = {i: old[i % 5 + 1] for i in range(1, 6) if (i % 5 + 1) in old}
+    table.seat_columns = {
+        i: old[seat_after(i)] for i in GAME_SEATS if seat_after(i) in old
+    }
 
 
 def _fresh_column(table: Table, seat: int) -> str:

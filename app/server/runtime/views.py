@@ -10,6 +10,7 @@ import numpy as np
 
 from server.runtime.models import Table
 from server.runtime.scores import assign_score_columns
+from server.runtime.seats import GAME_SEATS, SEATS_PER_HAND
 from sheepshead.game import ACTION_IDS, Game
 from sheepshead.views import build_player_state
 
@@ -85,7 +86,7 @@ def get_valid_action_ids_for_seat(table: Table, seat: int) -> List[int]:
 def get_actor_seat(table: Table) -> Optional[int]:
     if not table.game:
         return None
-    for seat in range(1, 6):
+    for seat in GAME_SEATS:
         if get_valid_action_ids_for_seat(table, seat):
             return seat
     return None
@@ -108,10 +109,10 @@ def record_hand_result(table: Table) -> None:
         return
 
     # A hand dealt outside games._deal (tests, mostly) has no columns yet.
-    if len(table.seat_columns) < 5:
+    if len(table.seat_columns) < SEATS_PER_HAND:
         assign_score_columns(table)
     multiplier = int(table.score_multiplier)
-    for i in range(1, 6):
+    for i in GAME_SEATS:
         column = table.seat_columns[i]
         pscore = int(table.game.players[i - 1].get_score()) * multiplier
         table.running_scores[column] = table.running_scores.get(column, 0) + pscore
@@ -136,7 +137,7 @@ def record_hand_result(table: Table) -> None:
             if game.is_leaster or not game.picker
             else pub["seatOccupants"][game.picker]
         )
-        for i in range(1, 6):
+        for i in GAME_SEATS:
             score = int(table.game.players[i - 1].get_score()) * multiplier
             entry["bySeat"][i] = {
                 "name": pub["seats"][i],

@@ -3,6 +3,7 @@
  * analyzer (/analyze/pick) reads them, opening on exactly that deal. */
 
 import { isCardCode } from "./ds/cardUtils";
+import { GAME_SEATS } from "./seats";
 
 export interface PickScenario {
   /** 1..5; the seats before it have passed. */
@@ -39,8 +40,7 @@ export function parsePickScenario(search: string): PickScenario | null {
   const hand = cards(query.get("hand"), 6);
   const blind = cards(query.get("blind"), 2);
   if (!hand || !blind) return null;
-  if (![1, 2, 3, 4, 5].includes(seat) || ![0, 1].includes(partnerMode))
-    return null;
+  if (!GAME_SEATS.includes(seat) || ![0, 1].includes(partnerMode)) return null;
   if (new Set([...hand, ...blind]).size !== hand.length + blind.length)
     return null;
   return { seat, partnerMode, hand, blind };

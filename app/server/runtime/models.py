@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from fastapi import WebSocket
 
 from server.runtime.rules import MAX_STACKED_DOUBLINGS
+from server.runtime.seats import GAME_SEATS
 from sheepshead.agent.ppo import PPOAgent
 from sheepshead.game import Game
 
@@ -97,7 +98,7 @@ class Table:
     host_key: Optional[str] = field(default_factory=lambda: secrets.token_urlsafe(16))
     # seat index 1..5 → occupant_id (humans use client_id; AIs use ephemeral uuid)
     seats: Dict[int, Optional[str]] = field(
-        default_factory=lambda: {i: None for i in range(1, 6)}
+        default_factory=lambda: {i: None for i in GAME_SEATS}
     )
     # connected clients (client_id -> ClientConn)
     clients: Dict[str, ClientConn] = field(default_factory=dict)

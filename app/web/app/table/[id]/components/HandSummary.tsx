@@ -3,8 +3,7 @@ import { ds } from "../../../../lib/ds";
 import { nameForSeat } from "../utils/seatMath";
 import type { FinalState, TableView } from "../../../../lib/types";
 import styles from "./HandSummary.module.css";
-
-const SEATS = [1, 2, 3, 4, 5];
+import { GAME_SEATS } from "../../../../lib/seats";
 
 /** One value per seat, under the seat's name. */
 export function SeatGrid({
@@ -20,7 +19,7 @@ export function SeatGrid({
     <>
       <div className={styles.gridLabel}>{label}</div>
       <div className={styles.scoresGrid}>
-        {SEATS.map((seat) => (
+        {GAME_SEATS.map((seat) => (
           <div key={seat} className={styles.scoreCell}>
             <div className={styles.scoreName}>{nameForSeat(seat, table)}</div>
             <div className={styles.scoreValue}>

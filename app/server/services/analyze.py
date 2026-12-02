@@ -12,6 +12,7 @@ from server.api.schemas import (
     AnalyzeSimulateResponse,
 )
 from server.config import get_settings
+from server.runtime.seats import GAME_SEATS
 from server.services.ai_loader import inference_turn_in_thread, load_agent
 from server.services.analysis_common import (
     build_action_detail,
@@ -122,7 +123,7 @@ def _build_calibration_summary(
     # (compute_known_points_rel) — a deterministic state-tracking task — so
     # errors are measured against each step's own pointActuals, not the
     # final totals.
-    point_errors_about: Dict[int, List[float]] = {s: [] for s in range(1, 6)}
+    point_errors_about: Dict[int, List[float]] = {s: [] for s in GAME_SEATS}
     for step in trace:
         actual_by_seat: Dict[int, float] = {
             act.seat: act.points for act in step.pointActuals or []
@@ -143,7 +144,7 @@ def _build_calibration_summary(
 
     seats: List[AnalyzeSeatCalibration] = []
     all_sq_errors: List[float] = []
-    for seat in range(1, 6):
+    for seat in GAME_SEATS:
         win_probs = [
             float(step.winProb)
             for step in trace
