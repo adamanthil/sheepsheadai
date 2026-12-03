@@ -194,9 +194,10 @@ def seat_the_deal(table: Table, dealer: Place) -> None:
 
 
 def _release_unplayed(table: Table, dealer: Place) -> None:
-    """A player out of the deal who has never played their place doesn't
-    keep it: it is a plain AI place again (or, past five, it goes), and
-    coming back is taking a seat like any newcomer."""
+    """A player who asked out of the deal and has never played their
+    place doesn't keep it: it is a plain AI place again (or, past five, it
+    goes), and coming back is taking a seat like any newcomer. One whose
+    connection dropped keeps theirs, to find it again on reconnecting."""
     for place in table.live_places:
         owner = place.owner
         if (
@@ -204,6 +205,7 @@ def _release_unplayed(table: Table, dealer: Place) -> None:
             or place is dealer
             or table.plays_next_deal(place)
             or place.column == table.score_column_key(owner)
+            or (place.owner_state is OwnerState.DROPPED and place.sits_out is None)
         ):
             continue
         place.owner = None

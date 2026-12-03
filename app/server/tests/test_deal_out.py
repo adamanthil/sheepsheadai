@@ -17,6 +17,7 @@ from server.runtime.models import OwnerState, Place, SitOut, Table
 from server.runtime.occupants import Occupant
 from server.runtime.places import (
     PlaceRefused,
+    come_back,
     deal_out,
     pass_the_deal,
     seat_the_deal,
@@ -267,7 +268,7 @@ def test_timing_out_after_choosing_to_sit_out_stays_a_choice():
     assert place is not None and place.sits_out is SitOut.CHOSEN
 
 
-def test_a_player_away_before_ever_playing_leaves_a_plain_ai_seat():
+def test_a_player_whose_connection_dropped_before_the_first_deal_keeps_their_seat():
     table = ai_table("t", "first deal")
     sit(table, 5, "host").sockets.add(_Socket())  # type: ignore[arg-type]
     table.host_client_id = "host"
@@ -276,5 +277,20 @@ def test_a_player_away_before_ever_playing_leaves_a_plain_ai_seat():
 
     seat_the_deal(table, table.dealer or table.places[-1])
 
-    assert table.place_of("gone") is None
+    # The AI plays their hand until they are back, when it is theirs.
+    assert table.lineup[2].owner == "gone" and table.lineup[2].ai_plays
+    assert come_back(table, "gone") == 2
+    assert table.seat_of("gone") == 2
+
+
+def test_a_player_who_asked_out_before_ever_playing_leaves_a_plain_ai_seat():
+    table = ai_table("t", "first deal")
+    sit(table, 5, "host").sockets.add(_Socket())  # type: ignore[arg-type]
+    table.host_client_id = "host"
+    sit(table, 2, "out")
+    deal_out(table, "out", True)
+
+    seat_the_deal(table, table.dealer or table.places[-1])
+
+    assert table.place_of("out") is None
     assert table.lineup[2].owner is None
