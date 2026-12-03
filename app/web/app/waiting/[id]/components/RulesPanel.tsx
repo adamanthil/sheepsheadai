@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { ds } from "../../../../lib/ds";
 import styles from "./RulesPanel.module.css";
 import Segmented, { TableSizePicker } from "../../../components/Segmented";
@@ -38,6 +38,9 @@ export default function RulesPanel({
   variant = "panel",
 }: RulesPanelProps) {
   const inline = variant === "inline";
+  // Open once opened: going back to five doesn't fold it away under the
+  // host's thumb. A table already past five shows its size from the start.
+  const [moreOpen, setMoreOpen] = useState(false);
   const partnerIndex = partnerMode === 1 ? 0 : 1;
   const allPassIndex = allPassMode === "doublers" ? 1 : 0;
   const scoringIndex = scoringMode === 1 ? 0 : 1;
@@ -108,7 +111,11 @@ export default function RulesPanel({
       </div>
 
       {/* Tucked away: most tables are five, and the setting is the host's. */}
-      <details className={styles.more} open={tableSize > 5 || undefined}>
+      <details
+        className={styles.more}
+        open={moreOpen || tableSize > 5}
+        onToggle={(e) => setMoreOpen(e.currentTarget.open)}
+      >
         <summary className={styles.moreSummary}>
           <span className={styles.chev} aria-hidden="true">
             ›

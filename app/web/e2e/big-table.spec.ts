@@ -108,5 +108,13 @@ test("choosing a bigger table on a phone moves nothing", async ({
   await expect(page.getByText("Places · 1/6")).toBeVisible();
   await expect(page.getByText("Open", { exact: true })).toHaveCount(1);
   expect(await six.boundingBox()).toEqual(before);
+
+  // Back at five, the options stay open.
+  await page
+    .getByRole("group", { name: "Table size" })
+    .getByRole("button", { name: "5" })
+    .click();
+  await expect(page.getByText("Seats", { exact: true })).toBeVisible();
+  await expect(six).toBeVisible();
   await context.close();
 });
