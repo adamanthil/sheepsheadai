@@ -588,8 +588,11 @@ export default function TablePage() {
   const placesTaken = table.places.filter((p) => p.state !== "left").length;
   const dealerPlace = placeNumbered(table, table.dealer);
   const nextDealerPlace = placeNumbered(table, table.nextDealer);
+  // Who deals only matters past five, where the dealer sits the hand
+  // out; at five the dealer button on the table says it all.
+  const dealerSitsOut = placesTaken > 5;
   const thisHand =
-    table.status !== "open" && dealerPlace && nextDealerPlace
+    dealerSitsOut && table.status !== "open" && dealerPlace && nextDealerPlace
       ? {
           dealer: placeName(dealerPlace),
           sittingOut: placesSittingOut(table)
@@ -743,20 +746,22 @@ export default function TablePage() {
           chat={chat}
           placeControls={placeControls}
           scoresFooter={
-            <div className={styles.railFoot}>
-              {nextDealerPlace && table.status !== "open" && (
-                <div>
-                  Next to deal: <b>{placeName(nextDealerPlace)}</b>
-                </div>
-              )}
-              {isHost && (
-                <TableSizeControl
-                  size={table.tableSize}
-                  min={placesTaken}
-                  onChange={(size) => void setTableSize(size)}
-                />
-              )}
-            </div>
+            (thisHand || isHost) && (
+              <div className={styles.railFoot}>
+                {thisHand && (
+                  <div>
+                    Next to deal: <b>{thisHand.nextDealer}</b>
+                  </div>
+                )}
+                {isHost && (
+                  <TableSizeControl
+                    size={table.tableSize}
+                    min={placesTaken}
+                    onChange={(size) => void setTableSize(size)}
+                  />
+                )}
+              </div>
+            )
           }
         />
       </div>

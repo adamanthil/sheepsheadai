@@ -16,8 +16,10 @@ interface ScoreboardProps {
   footer?: React.ReactNode;
 }
 
-/** Where a place stands this hand, as a label under its name; red for
- * what is about to change. Plain dealt-in places carry none. */
+/** Where a place stands this hand, as a label beside its total; red for
+ * what is about to change. Plain dealt-in places carry none, the dealer
+ * among them: only past five, where the dealer sits the hand out, does
+ * dealing set a place apart. */
 export function placeLabel(place: PlaceView): { text: string; red: boolean } {
   const seated = place.seat != null && place.state !== "ai_playing";
   if (seated && place.dealtOutNext) return { text: "Out next hand", red: true };
@@ -27,7 +29,7 @@ export function placeLabel(place: PlaceView): { text: string; red: boolean } {
   }
   switch (place.state) {
     case "dealing":
-      return { text: "Dealing", red: true };
+      return seated ? { text: "", red: false } : { text: "Dealing", red: true };
     case "sitting_out":
       return { text: "Sitting out", red: false };
     case "watching":

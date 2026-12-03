@@ -55,6 +55,8 @@ test("seven at the table, five dealt, and a late eighth joins", async ({
   const rail = page.getByText(/^Running Scores/).locator("..");
   await expect(rail.getByText("Dealing", { exact: true })).toHaveCount(1);
   await expect(rail.getByText("Sitting out", { exact: true })).toHaveCount(1);
+  // Whoever deals next sits the next hand out.
+  await expect(rail.getByText(/^Next to deal/)).toBeVisible();
 
   // Room for one more, mid-game.
   await rail.getByRole("button", { name: "Change" }).click();
