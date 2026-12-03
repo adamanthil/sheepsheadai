@@ -23,6 +23,7 @@ from server.runtime.places import (
     pass_the_deal,
     seat_the_deal,
     step_away,
+    take_over,
     time_out,
 )
 from server.runtime.scores import assign_score_columns
@@ -333,3 +334,18 @@ def test_a_timed_out_player_dealt_back_in_may_still_take_their_hand_back():
     deal_out(table, "g1", False)
 
     assert may_reclaim_seat(table, table.clients["g1"], 1)
+
+
+def test_a_place_left_for_another_seat_is_a_plain_ai_place_again():
+    table = ai_table("t", "first deal")
+    sit(table, 5, "host")
+    sit(table, 2, "mover")
+    deal_out(table, "mover", True)
+    left = table.lineup[2]
+
+    take_over(table, table.lineup[3], "mover")
+
+    assert left.owner is None and left.sits_out is None
+    assert left.owner_state is OwnerState.PLAYING
+    public = {p["place"]: p for p in table.to_public_dict()["places"]}
+    assert public[left.number]["dealtOutNext"] is False

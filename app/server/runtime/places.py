@@ -38,6 +38,8 @@ def take_over(table: Table, place: Place, client_id: str) -> None:
     previous = table.place_of(client_id)
     if previous is not None and previous is not place:
         previous.owner = None
+        previous.owner_state = OwnerState.PLAYING
+        previous.sits_out = None
     place.owner = client_id
     place.owner_state = OwnerState.PLAYING
     place.sits_out = None
