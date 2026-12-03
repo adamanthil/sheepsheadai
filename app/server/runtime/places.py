@@ -141,7 +141,7 @@ def time_out(table: Table, client_id: str) -> Optional[int]:
     choice. Returns the seat, or None if they weren't playing."""
     if table.seat_of(client_id) is None:
         return None
-    seat = step_away(table, client_id, OwnerState.SITTING_OUT)
+    seat = step_away(table, client_id, OwnerState.TIMED_OUT)
     if seat is not None and table.lineup[seat].sits_out is None:
         table.lineup[seat].sits_out = SitOut.TIMED_OUT
     return seat

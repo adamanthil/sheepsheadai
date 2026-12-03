@@ -63,9 +63,11 @@ class OwnerState(StrEnum):
     # Their connection dropped: the AI plays it until they reconnect, when
     # it is theirs again at once.
     DROPPED = "dropped"
-    # Out of this hand: dealt out, or moved out by the turn timer. The AI
-    # plays it if it is in the hand.
+    # Out of this hand, dealt out: the AI plays it if it is in the hand.
     SITTING_OUT = "sitting_out"
+    # The turn timer moved them out of the hand they were playing: the AI
+    # plays it, until they take it back or the hand ends.
+    TIMED_OUT = "timed_out"
 
 
 class SitOut(StrEnum):
@@ -121,17 +123,15 @@ class Place:
     @property
     def reclaimable(self) -> bool:
         """The AI plays the owner's own hand for them, and they may take it
-        back mid-hand: their connection dropped, the turn timer moved them
-        out, or they sat out and have since asked to be dealt back in."""
+        back mid-hand: their connection dropped, or the turn timer moved
+        them out (of this hand, or of an earlier one, and they have been
+        dealt out since)."""
         return (
             self.owner is not None
             and self.ai_plays
             and (
-                self.owner_state is OwnerState.DROPPED
+                self.owner_state in (OwnerState.DROPPED, OwnerState.TIMED_OUT)
                 or self.sits_out is SitOut.TIMED_OUT
-                or (
-                    self.owner_state is OwnerState.SITTING_OUT and self.sits_out is None
-                )
             )
         )
 

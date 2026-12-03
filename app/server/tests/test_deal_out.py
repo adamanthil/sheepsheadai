@@ -336,6 +336,19 @@ def test_a_timed_out_player_dealt_back_in_may_still_take_their_hand_back():
     assert may_reclaim_seat(table, table.clients["g1"], 1)
 
 
+async def test_a_player_who_sat_out_by_choice_waits_for_the_next_deal(client):
+    table = _finished_table()
+    deal_out(table, "g1", True)
+    r = await _post(client, table, "host", "next-hand")
+    assert r.status_code == 200, r.text
+    assert _state_of(table, "g1") == "ai_playing"  # the AI stands in
+
+    deal_out(table, "g1", False)
+
+    # The stand-in's hand is not theirs to take over.
+    assert not may_reclaim_seat(table, table.clients["g1"], 1)
+
+
 def test_a_place_left_for_another_seat_is_a_plain_ai_place_again():
     table = ai_table("t", "first deal")
     sit(table, 5, "host")
