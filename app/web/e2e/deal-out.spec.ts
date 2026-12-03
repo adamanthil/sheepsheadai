@@ -12,13 +12,17 @@ test("a guest deals out, the AI plays for them, and they come back", async ({
   await createTableAndDeal(page, "Host", "e2e-deal-out");
   const tableId = page.url().split("/table/")[1];
   // At five the scores say nothing of the deal: the dealer button shows it.
+  // And alone at the table there is nobody to sit out for.
+  const hostDealOut = page.getByRole("button", { name: "Deal me out" });
   await expect(page.getByText(/^Running Scores/)).toBeVisible();
+  await expect(hostDealOut).toHaveCount(0);
   await expect(page.getByText("Dealing", { exact: true })).toHaveCount(0);
   await expect(page.getByText(/^Next to deal/)).toHaveCount(0);
   const guest = await joinInNewPage(browser, tableId, "Guest");
   await guest.waitForURL(/\/table\//);
   await guest.getByRole("button", { name: "Take seat now" }).click();
   await expect(guest.getByText(/^Watching/)).toHaveCount(0);
+  await expect(hostDealOut).toBeVisible();
 
   await guest.getByRole("button", { name: "Deal me out" }).click();
   await expect(guest.getByText("Sitting out next hand")).toBeVisible();

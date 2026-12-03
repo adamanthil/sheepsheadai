@@ -572,19 +572,22 @@ export default function TablePage() {
   };
   // Your own place, if you have one: you may sit out from the next deal
   // on while someone else is still dealt in.
-  const dealOut = myPlace
-    ? {
-        seated:
-          (yourSeat !== null && myPlace.state !== "ai_playing") ||
-          myPlace.state === "sitting_out" ||
-          myPlace.state === "dealing",
-        dealtOutNext: myPlace.dealtOutNext,
-        lastIn: !table.places.some(
-          (p) => p !== myPlace && p.ownerId && !p.dealtOutNext,
-        ),
-        onDealOut: (on: boolean) => void setDealOut(on),
-      }
-    : null;
+  // Alone at the table there is nobody to sit out for: no offer at all.
+  const othersAtTable = table.places.some((p) => p !== myPlace && p.ownerId);
+  const dealOut =
+    myPlace && (othersAtTable || myPlace.dealtOutNext)
+      ? {
+          seated:
+            (yourSeat !== null && myPlace.state !== "ai_playing") ||
+            myPlace.state === "sitting_out" ||
+            myPlace.state === "dealing",
+          dealtOutNext: myPlace.dealtOutNext,
+          lastIn: !table.places.some(
+            (p) => p !== myPlace && p.ownerId && !p.dealtOutNext,
+          ),
+          onDealOut: (on: boolean) => void setDealOut(on),
+        }
+      : null;
   const placesTaken = table.places.filter((p) => p.state !== "left").length;
   const dealerPlace = placeNumbered(table, table.dealer);
   const nextDealerPlace = placeNumbered(table, table.nextDealer);
