@@ -25,13 +25,10 @@ from enum import Enum
 
 import numpy as np
 
+from sheepshead.eval.blunder_battery.deal_bootstrap import mean_interval
 from sheepshead.eval.blunder_battery.families import FAMILIES, Kind
 from sheepshead.eval.blunder_battery.node_set import NodeSet
 from sheepshead.eval.blunder_battery.policy_read import Read
-
-BOOTSTRAP_RESAMPLES = 2000
-# The interval's ends are one-sided 95% bounds.
-INTERVAL = (0.05, 0.95)
 
 
 class Verdict(Enum):
@@ -100,15 +97,14 @@ def compare(
             if rows is None:
                 continue
             diff = p_arm[rows] - p_base[rows]
-            _, groups = np.unique(deal_of[rows], return_inverse=True)
-            lower, upper = _deal_bootstrap(diff, groups, rng)
+            lower, upper = mean_interval(diff, deal_of[rows], rng)
             changes.append(
                 CellChange(
                     family=family.name,
                     cell=cell.name,
                     kind=cell.kind,
                     nodes=len(rows),
-                    deals=int(groups.max()) + 1,
+                    deals=len(np.unique(deal_of[rows])),
                     base=float(p_base[rows].mean()),
                     arm=float(p_arm[rows].mean()),
                     lower=lower,
@@ -147,17 +143,3 @@ def _cell_index(node_set: NodeSet) -> dict[tuple[str, str], np.ndarray]:
     for i, (_, node) in enumerate(node_set.nodes()):
         rows.setdefault((node.family, node.cell), []).append(i)
     return {key: np.array(r, dtype=int) for key, r in rows.items()}
-
-
-def _deal_bootstrap(
-    diff: np.ndarray, groups: np.ndarray, rng: np.random.Generator
-) -> tuple[float, float]:
-    """The INTERVAL quantiles of the mean of ``diff`` over resampled deals
-    (``groups`` numbers each node's deal from 0)."""
-    n = int(groups.max()) + 1
-    sums = np.bincount(groups, weights=diff, minlength=n)
-    counts = np.bincount(groups, minlength=n)
-    picks = rng.integers(0, n, size=(BOOTSTRAP_RESAMPLES, n))
-    means = sums[picks].sum(axis=1) / counts[picks].sum(axis=1)
-    lower, upper = np.quantile(means, INTERVAL)
-    return float(lower), float(upper)
