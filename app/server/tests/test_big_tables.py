@@ -213,6 +213,23 @@ def test_a_new_place_before_the_first_deal_is_seated_at_once():
     assert len({p for p in table.lineup.values()}) == 5
 
 
+def test_just_watch_never_leaves_fewer_than_five_places():
+    table = _table(size=6, humans=5)
+    sit(table, None, "late")
+    seat_newcomer(table, "late", queue=True)  # a sixth place
+    forget(table, "p1")  # leaves mid-hand: gone at the next deal
+    del table.clients["p1"]
+
+    deal_out(table, "late", True)
+
+    # The newcomer's place stays as an AI's: the next hand needs it.
+    assert table.place_of("late") is None and len(table.live_places) == 5
+    table.to_public_dict()
+    _play(table)
+    _next(table)
+    assert len(table.places) == 5 and len(table.lineup) == 5
+
+
 @pytest.fixture
 async def client(app):
     def fake_player(request: Request) -> PlayerIdentity:

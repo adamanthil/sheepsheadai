@@ -158,7 +158,8 @@ def deal_out(table: Table, client_id: str, out: bool) -> None:
         return
     if out and place.column is None and table.seat_of_place(place) is None:
         # Joined mid-game and not yet dealt in: just watch, as before.
-        _remove(table, place)
+        # Their place goes with them, unless the hand needs it.
+        forget(table, client_id)
         return
     if out:
         others_in = any(
