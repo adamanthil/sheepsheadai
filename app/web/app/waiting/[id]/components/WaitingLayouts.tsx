@@ -194,18 +194,20 @@ export function MobileWaitingLayout(props: MobileWaitingLayoutProps) {
               <span className={styles.hint}>Tap an AI seat to sit there</span>
             )}
           </div>
-          <div
-            className={`${styles.seatStrip} ${seatItems.length > 5 ? styles.seatStripWide : ""}`}
-          >
-            {seatItems.map((s) => (
-              <SeatChip
-                key={s.key}
-                seat={s}
-                onTake={chooseSeat}
-                taking={props.takingSeat === s.seat}
-                onRemove={setRemoving}
-              />
-            ))}
+          <div className={styles.seatFrame}>
+            <div
+              className={`${styles.seatStrip} ${seatItems.length > 5 ? styles.seatStripWide : ""}`}
+            >
+              {seatItems.map((s) => (
+                <SeatChip
+                  key={s.key}
+                  seat={s}
+                  onTake={chooseSeat}
+                  taking={props.takingSeat === s.seat}
+                  onRemove={setRemoving}
+                />
+              ))}
+            </div>
           </div>
           {removing && (
             <RemoveConfirm

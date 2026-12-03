@@ -259,17 +259,79 @@
   font-size: 11px;
   color: var(--muted);
 }
+/* Lengths, so the seat row's edge fades can be animated. */
+@property --seat-fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --seat-fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 30px;
+}
+.seatFrame {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--rule);
+}
 .seatStrip {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 2px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--rule);
 }
-/* More than five places: two rows of four. */
+/* More than five places: still one row, as tall as the row of five, so
+   nothing below moves when the size changes. It scrolls sideways off the
+   screen's edge: the sixth place shows as a sliver, and the row fades out
+   wherever there is more to bring in. */
 .seatStripWide {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  row-gap: 10px;
+  --edge: 20px;
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  /* Five and a bit across what the row of five had. */
+  grid-auto-columns: calc((100% - var(--edge)) / 5.45);
+  margin-right: calc(-1 * var(--edge));
+  padding-right: var(--edge);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--seat-fade-start),
+    #000 calc(100% - var(--seat-fade-end)),
+    transparent
+  );
+}
+.seatStripWide::-webkit-scrollbar {
+  display: none;
+}
+.seatStripWide > * {
+  scroll-snap-align: start;
+}
+/* Where scroll position can drive it, each edge fades only while there is
+   more that way; elsewhere the far edge always does. */
+@supports (animation-timeline: scroll()) {
+  .seatStripWide {
+    animation: seatEdges linear both;
+    animation-timeline: scroll(self inline);
+  }
+}
+@keyframes seatEdges {
+  0% {
+    --seat-fade-start: 0px;
+    --seat-fade-end: 30px;
+  }
+  12% {
+    --seat-fade-start: 30px;
+  }
+  88% {
+    --seat-fade-end: 30px;
+  }
+  100% {
+    --seat-fade-start: 30px;
+    --seat-fade-end: 0px;
+  }
 }
 .mobFoot {
   flex-shrink: 0;

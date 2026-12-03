@@ -83,3 +83,30 @@ test("seven at the table, five dealt, and a late eighth joins", async ({
 
   for (const ws of sockets) ws.close();
 });
+
+// On a phone the places past the fifth scroll in from the side, so the
+// seats keep their height and the size picker stays under the thumb.
+test("choosing a bigger table on a phone moves nothing", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 664 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  const page = await context.newPage();
+  await createTable(page, "Host", "e2e-big-table-phone");
+  await page.getByText("More options").click();
+  const six = page
+    .getByRole("group", { name: "Table size" })
+    .getByRole("button", { name: "6" });
+  await six.scrollIntoViewIfNeeded();
+  const before = await six.boundingBox();
+
+  await six.click();
+
+  await expect(page.getByText("Places · 1/6")).toBeVisible();
+  await expect(page.getByText("Open", { exact: true })).toHaveCount(1);
+  expect(await six.boundingBox()).toEqual(before);
+  await context.close();
+});
