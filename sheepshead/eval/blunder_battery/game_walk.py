@@ -3,7 +3,8 @@ time, and running such deals across worker processes.
 
 ``walk`` is the only way the battery plays a game. The driver walks a deal
 on its own argmax; a probe walks the same deal along the driver's recorded
-actions and builds its own recurrent memory over them. Both use the
+actions and builds its own recurrent memory over them; a value read plays
+a deal out from a recorded opening. All use the
 ``/analyze`` inference path, so a node's seed and step open the same
 decision on the Analyze page (Deterministic on).
 """
@@ -43,25 +44,43 @@ class Step:
 
 
 def walk(
-    agent: PPOAgent, mode: int, seed: int, trace: Sequence[int] | None = None
+    agent: PPOAgent,
+    mode: int,
+    seed: int,
+    trace: Sequence[int] | None = None,
+    *,
+    play_on: bool = False,
 ) -> Iterator[Step]:
     """Yield each decision of the deal, then act: along ``trace`` (action
-    ids, ending the walk where it ends) or, without one, on the agent's
-    argmax."""
+    ids) or, without one, on the agent's argmax. The walk ends where the
+    trace ends, unless ``play_on`` carries it to the end of the deal on
+    the agent's argmax."""
     set_seed(seed)
     agent.reset_recurrent_state()
     game = Game(partner_selection_mode=mode, seed=seed)
     device = torch.device("cpu")
     for index, (actor, valid) in enumerate(turns(game)):
-        if trace is not None and index >= len(trace):
+        scripted = trace is not None and index < len(trace)
+        if trace is not None and not scripted and not play_on:
             return
         step = Step(index, game, actor, run_inference_step(agent, actor, device))
         yield step
-        action = step.argmax if trace is None else trace[index]
+        action = trace[index] if trace is not None and scripted else step.argmax
         if action not in valid:
             raise RuntimeError(f"mode {mode} seed {seed} step {index}: illegal action")
         actor.act(action)
         observe_trick_end(game, agent)
+
+
+def play_out(agent: PPOAgent, mode: int, seed: int, opening: Sequence[int]) -> Game:
+    """The finished deal: ``opening`` played as given, the rest on the
+    agent's argmax."""
+    game = None
+    for step in walk(agent, mode, seed, opening, play_on=True):
+        game = step.game
+    if game is None:
+        raise ValueError("the opening is empty")
+    return game
 
 
 @functools.cache
