@@ -17,6 +17,15 @@
         --nodes runs/blunder_battery/nodes.jsonl \
         theta5=runs/blunder_battery/theta5.json \
         theta6=runs/blunder_battery/theta6.json
+
+    # 4. Test the cells' labels: what the named play scores against the
+    #    alternative when a checkpoint plays the hand out both ways.
+    uv run python -m sheepshead.eval.blunder_battery value \
+        --nodes runs/blunder_battery/nodes.jsonl \
+        --continuation models/sheepsheadai-1.0-202610.pt \
+        --out runs/blunder_battery/value.json
+    uv run python -m sheepshead.eval.blunder_battery value-report \
+        --nodes runs/blunder_battery/nodes.jsonl runs/blunder_battery/value.json
 """
 
 from __future__ import annotations
@@ -26,6 +35,12 @@ import argparse
 from sheepshead.eval.blunder_battery.families import FAMILIES
 from sheepshead.eval.blunder_battery.node_set import NodeSet, Scan, build
 from sheepshead.eval.blunder_battery.policy_read import Read, read
+from sheepshead.eval.blunder_battery.value_read import (
+    ValueRead,
+    cell_values,
+    sample_rows,
+    value_read,
+)
 from sheepshead.eval.blunder_battery.verdict import (
     cell_rates,
     compare,
@@ -92,6 +107,30 @@ def _report(args: argparse.Namespace) -> None:
         print("  " + "; ".join(f"{name}: {v.value}" for name, v in verdicts.items()))
 
 
+def _value(args: argparse.Namespace) -> None:
+    node_set = NodeSet.load(args.nodes)
+    rows = sample_rows(node_set, args.per_cell)
+    chooser = args.chooser or node_set.driver
+    value_read(chooser, args.continuation, node_set, rows, args.workers).save(args.out)
+    print(f"{args.continuation}: {len(rows)} nodes -> {args.out}")
+
+
+def _value_report(args: argparse.Namespace) -> None:
+    node_set = NodeSet.load(args.nodes)
+    read = ValueRead.load(args.read)
+    kinds = {(f.name, c.name): c.kind.value for f in FAMILIES for c in f.cells}
+    print(
+        f"score with the named play minus score with the alternative, "
+        f"continued by {read.continuation} (one-sided 95% bounds)"
+    )
+    for v in cell_values(node_set, read, args.by):
+        group = f"{args.by}={v.group}" if args.by else ""
+        print(
+            f"  {v.family:20s}{kinds[v.family, v.cell]:9s}{v.cell:30s}{group:28s}"
+            f"{v.nodes:6d}{v.value:+8.3f}  [{v.lower:+.3f}, {v.upper:+.3f}]"
+        )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="blunder_battery", description=(__doc__ or "").split("\n")[0]
@@ -114,6 +153,19 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--nodes", required=True, help="node set file")
     p.add_argument("reads", nargs="+", metavar="LABEL=READ", help="in order")
     p.set_defaults(run=_report)
+    v = commands.add_parser("value", help="score the named play against the rest")
+    v.add_argument("--nodes", required=True, help="node set file")
+    v.add_argument("--continuation", required=True, help="checkpoint that plays on")
+    v.add_argument("--chooser", help="checkpoint that picks each arm's card (driver)")
+    v.add_argument("--per-cell", type=int, default=4000, help="nodes sampled per cell")
+    v.add_argument("--workers", type=int, default=8)
+    v.add_argument("--out", required=True, help="value read file to write")
+    v.set_defaults(run=_value)
+    w = commands.add_parser("value-report", help="a value read cell by cell")
+    w.add_argument("--nodes", required=True, help="node set file")
+    w.add_argument("read", help="value read file")
+    w.add_argument("--by", help="split each cell by this node detail")
+    w.set_defaults(run=_value_report)
     args = parser.parse_args(argv)
     args.run(args)
     return 0

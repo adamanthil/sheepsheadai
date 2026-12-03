@@ -6,9 +6,16 @@ import torch
 
 from sheepshead.agent.ppo import PPOAgent
 from sheepshead.eval.blunder_battery.families import FAMILIES
+from sheepshead.eval.blunder_battery.game_walk import cached_agent, play_out
 from sheepshead.eval.blunder_battery.node_set import NodeSet, Scan, build
 from sheepshead.eval.blunder_battery.policy_read import Read, read
-from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, PARTNER_BY_JD
+from sheepshead.eval.blunder_battery.value_read import (
+    ValueRead,
+    cell_values,
+    sample_rows,
+    value_read,
+)
+from sheepshead.game import ACTION_LOOKUP, ACTIONS, PARTNER_BY_CALLED_ACE, PARTNER_BY_JD
 
 SCANS = [Scan(PARTNER_BY_CALLED_ACE, 0, 30), Scan(PARTNER_BY_JD, 0, 30)]
 
@@ -61,6 +68,43 @@ def test_another_network_reads_differently_on_the_same_nodes(
     assert len(other.raw) == len(own.raw) and other.raw != own.raw
     other.save(tmp_path / "read.json")
     assert Read.load(tmp_path / "read.json") == other
+
+
+def test_sampling_caps_every_cell(node_set):
+    rows = sample_rows(node_set, per_cell=3)
+    nodes = node_set.nodes()
+    counts: dict[tuple[str, str], int] = {}
+    for row in rows:
+        key = (nodes[row][1].family, nodes[row][1].cell)
+        counts[key] = counts.get(key, 0) + 1
+    assert rows == sorted(set(rows)) and max(counts.values()) == 3
+    assert set(counts) == {(n.family, n.cell) for _, n in nodes}
+
+
+def test_the_drivers_own_arm_scores_its_own_game(node_set, checkpoints, tmp_path):
+    driver = checkpoints[0]
+    rows = sample_rows(node_set, per_cell=2)
+    values = value_read(driver, driver, node_set, rows, workers=1)
+    nodes = node_set.nodes()
+    for i, row in enumerate(values.rows):
+        deal, node = nodes[row]
+        assert values.named_card[i] in node.named
+        assert values.other_card[i] not in node.named
+        # The driver's own card is one of the two arms, and that arm is
+        # the game the driver plays by itself.
+        own_card = ACTION_LOOKUP[deal.trace[node.step]][5:]
+        own_game = play_out(cached_agent(driver), deal.mode, deal.seed, [])
+        own_score = own_game.players[values.seat[i] - 1].get_score()
+        if own_card == values.named_card[i]:
+            assert values.named_score[i] == own_score
+        else:
+            assert own_card == values.other_card[i]
+            assert values.other_score[i] == own_score
+    values.save(tmp_path / "value.json")
+    assert ValueRead.load(tmp_path / "value.json") == values
+    cells = cell_values(node_set, values)
+    assert sum(c.nodes for c in cells) == len(rows)
+    assert all(c.lower <= c.value <= c.upper for c in cells if c.nodes > 1)
 
 
 @pytest.mark.slow
