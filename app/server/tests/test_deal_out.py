@@ -19,6 +19,7 @@ from server.runtime.places import (
     PlaceRefused,
     come_back,
     deal_out,
+    may_reclaim_seat,
     pass_the_deal,
     seat_the_deal,
     step_away,
@@ -322,3 +323,13 @@ async def test_the_first_hand_is_not_dealt_with_the_host_sitting_out(client):
 
     assert r.status_code == 400 and r.json()["detail"] == "host_not_seated"
     assert table.place_of("host") is not None
+
+
+def test_a_timed_out_player_dealt_back_in_may_still_take_their_hand_back():
+    table = _finished_table()
+    table.status = "playing"
+    time_out(table, "g1")
+
+    deal_out(table, "g1", False)
+
+    assert may_reclaim_seat(table, table.clients["g1"], 1)

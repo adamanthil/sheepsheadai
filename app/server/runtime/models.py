@@ -121,14 +121,17 @@ class Place:
     @property
     def reclaimable(self) -> bool:
         """The AI plays the owner's own hand for them, and they may take it
-        back mid-hand: their connection dropped, or the turn timer moved
-        them out."""
+        back mid-hand: their connection dropped, the turn timer moved them
+        out, or they sat out and have since asked to be dealt back in."""
         return (
             self.owner is not None
             and self.ai_plays
             and (
                 self.owner_state is OwnerState.DROPPED
                 or self.sits_out is SitOut.TIMED_OUT
+                or (
+                    self.owner_state is OwnerState.SITTING_OUT and self.sits_out is None
+                )
             )
         )
 
