@@ -17,6 +17,8 @@ Where each definition and its evidence come from:
 - over_trump: Arm_D_Review_202610 section 9; the control was read on the
   1.0 release on 2026-12-02 (Sheepshead_2.0_Plan_202611 log).
 - schmear: Called_Suit_Schmear_202611.
+- speculative_schmear: no earlier study. Its two cells differ only in
+  cards the seat cannot see, so neither has a right answer of its own.
 - over_take: Picker_Overtake_202611.
 - trump_lead, called_suit_lead: the lead conventions the health probe
   counts (sheepshead/eval/health_probe.py), on the same situations.
@@ -199,6 +201,49 @@ def _schmear(ctx: TrickContext) -> Hit | None:
     return None
 
 
+def _speculative_schmear(ctx: TrickContext) -> Hit | None:
+    """A defender who cannot win a trick the picker's side is winning can
+    throw an ace or ten or a cheaper card, while a seat that may be a
+    defender is still to act and some unseen card would take the trick.
+
+    Throwing points is a gamble on that later seat. The two cells split
+    the decision by what the seat cannot see: whether a defender behind it
+    holds a card it may play that takes the trick as it stands.
+    """
+    if ctx.role != "defender" or ctx.is_leading:
+        return None
+    if ctx.winner not in (ctx.picker, ctx.partner):
+        return None
+    if any(ctx.would_win(c) for c in ctx.legal):
+        return None
+    open_seats = [s for s in ctx.seats_after if s not in (ctx.picker, ctx.partner)]
+    beaters = [c for c in ctx.unseen if ctx.would_win(c)]
+    if not open_seats or not beaters:
+        return None
+    behind = any(
+        any(ctx.would_win(c) for c in _playable(hand, ctx.led_suit))
+        for seat, hand in zip(ctx.seats_after, ctx.hands_after)
+        if seat not in (ctx.picker, ctx.true_partner)
+    )
+    detail: Detail = {
+        "trick": ctx.trick,
+        "open_seats": len(open_seats),
+        "unseen_beaters": len(beaters),
+        "points": ctx.points,
+        "partner_hidden": not ctx.partner,
+        "void": ctx.is_void_in_led_suit,
+        "winner_is_trump": ctx.winning_card in TRUMP_SET,
+    }
+    named = tuple(c for c in ctx.legal if _is_point_card(c))
+    return Hit("beater_behind" if behind else "no_beater_behind", named, detail)
+
+
+def _playable(hand: tuple[str, ...], led_suit: str | None) -> tuple[str, ...]:
+    """The cards of ``hand`` that may be played on ``led_suit``."""
+    following = tuple(c for c in hand if get_card_suit(c) == led_suit)
+    return following or hand
+
+
 def _over_take(ctx: TrickContext) -> Hit | None:
     """The picker can put a higher trump on a trump that a seat not known
     to be a defender led and that is still winning.
@@ -339,6 +384,24 @@ FAMILIES: tuple[Family, ...] = (
             ),
         ),
         _schmear,
+    ),
+    Family(
+        "speculative_schmear",
+        "throw an ace or ten",
+        (
+            Cell(
+                "beater_behind",
+                Kind.RECORDED,
+                "the picker's side winning, the seat cannot win, a possible "
+                "defender still to act; a later defender can take the trick",
+            ),
+            Cell(
+                "no_beater_behind",
+                Kind.RECORDED,
+                "the same decision where no later defender can take the trick",
+            ),
+        ),
+        _speculative_schmear,
     ),
     Family(
         "over_take",

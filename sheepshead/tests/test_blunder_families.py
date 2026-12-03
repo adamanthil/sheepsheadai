@@ -166,6 +166,65 @@ def test_a_visible_loss_is_recorded():
     assert "schmear" not in cells(replace(lost, winner=3, winning_card="9S"))
 
 
+# Seat 3 cannot beat the picker's jack of clubs; seats 4 and 5 are behind.
+GAMBLE = replace(
+    BASE,
+    trick=2,
+    seat=3,
+    hand=("AH", "7H", "8D"),
+    legal=("AH", "7H", "8D"),
+    partner=2,
+    leader=1,
+    plays=((1, "JC"), (2, "7D")),
+    led_suit="T",
+    winner=1,
+    winning_card="JC",
+    seats_after=(4, 5),
+    points=2,
+    unseen=("QC", "QS", "9D", "KS"),
+    hands_after=(("9D", "KS"), ("QS", "8S")),
+)
+
+
+def test_a_speculative_schmear_splits_on_the_hands_behind():
+    hit = cells(replace(GAMBLE, hand=("AH", "7H"), legal=("AH", "7H")))
+    assert hit["speculative_schmear"] == ("beater_behind", ("AH",))
+    following = replace(GAMBLE, legal=("8D",))
+    assert "speculative_schmear" not in cells(following)  # no choice
+    none_behind = replace(GAMBLE, hands_after=(("9D", "KS"), ("JS", "8S")))
+    assert cells(none_behind)["speculative_schmear"][0] == "no_beater_behind"
+    # A fail trick: seat 5 holds a higher spade but must follow with it.
+    fail = replace(
+        GAMBLE,
+        hand=("AH", "7H"),
+        legal=("AH", "7H"),
+        plays=((1, "KS"), (2, "9S")),
+        led_suit="S",
+        winning_card="KS",
+        points=4,
+        unseen=("AS", "QC"),
+        hands_after=(("8S", "QC"), ("AS", "JD")),
+    )
+    assert cells(fail)["speculative_schmear"][0] == "beater_behind"
+    must_follow_low = replace(fail, hands_after=(("8S", "QC"), ("7S", "JD")))
+    assert cells(must_follow_low)["speculative_schmear"][0] == "no_beater_behind"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"role": "partner"},
+        {"winner": 2, "partner": 0},  # the winner is not known to be an opponent
+        {"hand": ("AH", "7H", "QD"), "legal": ("AH", "7H", "QD")},  # can win
+        {"seats_after": (), "hands_after": ()},
+        {"unseen": ("9D", "KS")},  # nothing unseen takes the trick
+        {"seats_after": (1,), "hands_after": (("QC",),), "picker": 1, "winner": 2},
+    ],
+)
+def test_no_speculative_schmear_decision(change):
+    assert "speculative_schmear" not in cells(replace(GAMBLE, **change))
+
+
 OVER_TAKE = replace(
     BASE,
     trick=0,
