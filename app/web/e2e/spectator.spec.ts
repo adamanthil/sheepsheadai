@@ -140,8 +140,13 @@ test("a spectator takes over a seat the AI was dealt", async ({
     request,
     "e2e-spectate-take",
   );
-  // Dropping before the deal hands the seat to an AI at once, so the AI
-  // is dealt it.
+  // Leaving before the deal gives the seat back to its AI, so the AI is
+  // dealt it. (A dropped connection's seat would be held for its return.)
+  const left = await request.post(`${apiBase}/api/tables/${tableId}/leave`, {
+    data: { client_id: humans[0].joined.client_id },
+    headers: { Authorization: `Bearer ${humans[0].joined.session_token}` },
+  });
+  expect(left.ok()).toBe(true);
   humans[0].ws.close();
   await expect(
     page.getByRole("group", { name: /^Seat \d$/ }).filter({
