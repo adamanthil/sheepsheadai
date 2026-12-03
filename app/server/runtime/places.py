@@ -69,8 +69,10 @@ def forget(table: Table, client_id: str) -> Optional[int]:
 
 
 def has_room(table: Table) -> bool:
-    """Whether the table may take another place."""
-    return len(table.live_places) < table.size
+    """Whether the table may take another place. A place on its way out
+    keeps its number until the hand is over, so a table of eight with one
+    leaving has no number to give until then."""
+    return len(table.live_places) < table.size and len(table.places) < MAX_TABLE_SIZE
 
 
 def open_ai_place(table: Table) -> Optional[Place]:
@@ -89,7 +91,8 @@ def add_place(table: Table, client_id: str) -> Place:
     """Give ``client_id`` a new place at the dealer's right, so they deal
     last in the round. Mid-game they are dealt in from the next deal;
     before the first, the places are seated again to include it."""
-    numbers = {p.number for p in table.live_places}
+    # A place on its way out still shows this hand: its number isn't free.
+    numbers = {p.number for p in table.places}
     place = Place(
         ai=new_ai_occupant(),
         number=next(n for n in range(1, MAX_TABLE_SIZE + 1) if n not in numbers),

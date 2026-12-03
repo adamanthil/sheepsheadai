@@ -247,6 +247,38 @@ def test_nobody_takes_the_seat_of_a_place_on_its_way_out():
     assert public[leaving.number]["takeable"] is False
 
 
+def test_a_new_place_never_shares_a_number_with_one_on_its_way_out():
+    table = _table(size=6, humans=6)
+    dealer = table.dealer
+    assert dealer is not None and dealer.owner is not None
+    forget(table, dealer.owner)  # sitting out as dealer: stays for the hand
+    assert dealer.retired and dealer in table.places
+
+    sit(table, None, "late")
+    seat_newcomer(table, "late", queue=True)
+
+    numbers = [p.number for p in table.places]
+    assert len(set(numbers)) == len(numbers)
+    public = table.to_public_dict()
+    dealing_now = [p for p in public["places"] if p["place"] == public["dealer"]]
+    assert [p["state"] for p in dealing_now] == ["left"]
+
+
+def test_a_table_of_eight_has_no_room_until_a_leaver_is_gone():
+    table = _table(size=8, humans=8)
+    leaving = next(p for p in table.lineup.values())
+    assert leaving.owner is not None
+    forget(table, leaving.owner)
+    sit(table, None, "late")
+
+    assert not seat_newcomer(table, "late", queue=True)
+
+    _play(table)
+    _next(table)
+    assert seat_newcomer(table, "late", queue=True)
+    assert sorted(p.number for p in table.places) == list(range(1, 9))
+
+
 def test_a_player_who_drops_while_sitting_out_is_not_dealt_in():
     table = _table(size=6, humans=6)
     dealer = table.dealer
