@@ -3,6 +3,7 @@ import { SeatAvatar, ds } from "../../../../lib/ds";
 import type { TableView } from "../../../../lib/types";
 import { handsInCurrentBlock } from "../lib/tableSelectors";
 import { placeName, type PlaceView } from "../../../../lib/places";
+import styles from "./Scoreboard.module.css";
 
 interface ScoreboardProps {
   table: TableView;
@@ -77,26 +78,10 @@ export default function Scoreboard({
         Running Scores
         {handCount ? ` · ${handCount} hand${handCount === 1 ? "" : "s"}` : ""}
       </div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         {rows.map((r) => (
-          <div
-            key={r.key}
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              flexWrap: "wrap",
-              gap: 6,
-            }}
-          >
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                minWidth: 0,
-              }}
-            >
+          <div key={r.key} className={styles.row}>
+            <div className={styles.who}>
               <span style={{ opacity: r.out ? 0.55 : 1, display: "flex" }}>
                 <SeatAvatar
                   name={r.name}
@@ -143,17 +128,6 @@ export default function Scoreboard({
                     @{r.account}
                   </div>
                 )}
-                {r.label.text && (
-                  <div
-                    className={ds.overline}
-                    style={{
-                      fontSize: 9,
-                      color: r.label.red ? "var(--accent-2)" : "var(--muted)",
-                    }}
-                  >
-                    {r.label.text}
-                  </div>
-                )}
               </div>
               {r.you && (
                 <span className={ds.badge} style={{ fontSize: 9 }}>
@@ -161,7 +135,17 @@ export default function Scoreboard({
                 </span>
               )}
             </div>
-            {placeControls?.(r.place)}
+            {r.label.text && (
+              <span
+                className={`${ds.overline} ${styles.status}`}
+                style={{
+                  color: r.label.red ? "var(--accent-2)" : "var(--muted)",
+                }}
+              >
+                {r.label.text}
+              </span>
+            )}
+            <span className={styles.controls}>{placeControls?.(r.place)}</span>
             <div
               style={{
                 fontFamily: "var(--font-mono)",

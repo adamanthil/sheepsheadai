@@ -30,7 +30,7 @@ export function RemovePlayerButton({
     );
   }
   return (
-    <span className={styles.confirm}>
+    <span className={styles.confirm} data-confirming>
       <span className={styles.prompt}>Remove {name}?</span>
       <button
         type="button"

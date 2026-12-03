@@ -1,0 +1,38 @@
+/* One place's row: who, then where they stand this hand, the host's
+   Remove, and the running total. Every row is as tall as one with an
+   account under the name, so the column keeps an even rhythm whoever has
+   one. */
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  min-height: 34px;
+}
+/* Takes what the status and total leave, never so little that the name
+   is lost. */
+.who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 0;
+  min-width: 84px;
+}
+.status {
+  font-size: 9px;
+  white-space: nowrap;
+}
+.controls {
+  display: flex;
+}
+.controls:empty {
+  display: none;
+}
+/* Remove asks to be confirmed in place: the question takes a line of its
+   own under the row, leaving the name and total where they were. */
+.row:has([data-confirming]) .controls {
+  order: 1;
+  flex-basis: 100%;
+  justify-content: flex-end;
+  padding-bottom: 4px;
+}
