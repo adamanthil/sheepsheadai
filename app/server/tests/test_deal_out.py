@@ -294,3 +294,31 @@ def test_a_player_who_asked_out_before_ever_playing_leaves_a_plain_ai_seat():
 
     assert table.place_of("out") is None
     assert table.lineup[2].owner is None
+
+
+async def test_the_first_hand_is_not_dealt_without_the_host(client):
+    table = ai_table("t", "first deal")
+    sit(table, 5, "host")
+    table.host_client_id = "host"
+    sit(table, 1, "g1").sockets.add(_Socket())  # type: ignore[arg-type]
+    tables.tables[table.id] = table
+    step_away(table, "host", OwnerState.DROPPED)
+
+    r = await _post(client, table, "host", "start")
+
+    assert r.status_code == 400 and r.json()["detail"] == "host_not_seated"
+    assert table.status == "open" and table.place_of("host") is not None
+
+
+async def test_the_first_hand_is_not_dealt_with_the_host_sitting_out(client):
+    table = ai_table("t", "first deal")
+    sit(table, 5, "host").sockets.add(_Socket())  # type: ignore[arg-type]
+    table.host_client_id = "host"
+    sit(table, 1, "g1").sockets.add(_Socket())  # type: ignore[arg-type]
+    tables.tables[table.id] = table
+    deal_out(table, "host", True)
+
+    r = await _post(client, table, "host", "start")
+
+    assert r.status_code == 400 and r.json()["detail"] == "host_not_seated"
+    assert table.place_of("host") is not None

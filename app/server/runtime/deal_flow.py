@@ -48,8 +48,10 @@ async def deal_first_hand(table: Table) -> None:
         # build two Games for one table.
         if table.status != "open":
             raise DealRefused("already_started")
-        # Past five the first dealer sits out, host or not.
-        if table.place_of(table.host_client_id) is None:
+        # Past five the first dealer sits out, host or not. A host who
+        # asked out of the deal, or whose connection dropped, isn't seated.
+        host_place = table.place_of(table.host_client_id)
+        if host_place is None or not table.plays_next_deal(host_place):
             raise DealRefused("host_not_seated")
         seat_the_deal(table, table.dealer or table.places[-1])
         game = _deal(table)
