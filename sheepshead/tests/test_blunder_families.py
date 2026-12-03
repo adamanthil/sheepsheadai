@@ -30,9 +30,10 @@ BASE = TrickContext(
     winning_card="JD",
     seats_after=(),
     points=17,
-    unseen_trump=(),
+    unseen=(),
     earlier_trump_leaders=(),
     true_partner=2,
+    hands_after=(),
 )
 
 
@@ -179,7 +180,7 @@ OVER_TAKE = replace(
     winning_card="QS",
     seats_after=(2, 3),
     points=3,
-    unseen_trump=("QH", "QD"),
+    unseen=("QH", "QD"),
     true_partner=4,
 )
 
@@ -188,7 +189,7 @@ def test_over_taking_an_early_safe_queen_is_the_wrong_cell():
     name, named = cells(OVER_TAKE)["over_take"]
     assert (name, named) == ("early_safe_queen", ("QC",))
     jack_led = replace(
-        OVER_TAKE, plays=((4, "JS"), (5, "7D")), winning_card="JS", unseen_trump=()
+        OVER_TAKE, plays=((4, "JS"), (5, "7D")), winning_card="JS", unseen=()
     )
     assert cells(jack_led)["over_take"] == ("early_safe_low", ("QC", "JC"))
 
@@ -205,7 +206,7 @@ def test_over_taking_late_is_the_control_cell():
 
 
 def test_other_over_take_cells_are_recorded():
-    assert cells(replace(OVER_TAKE, unseen_trump=("QC",)))["over_take"][0] == "unsafe"
+    assert cells(replace(OVER_TAKE, unseen=("QC",)))["over_take"][0] == "unsafe"
     revealed = replace(OVER_TAKE, partner=4)
     assert cells(revealed)["over_take"][0] == "partner_revealed"
 
@@ -239,7 +240,7 @@ LEAD = replace(
     winning_card="",
     seats_after=(3, 4, 5, 1),
     points=0,
-    unseen_trump=tuple(c for c in TRUMP if c not in ("JD", "9D")),
+    unseen=tuple(c for c in TRUMP if c not in ("JD", "9D")),
     true_partner=3,
 )
 

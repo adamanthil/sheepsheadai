@@ -18,8 +18,8 @@ from sheepshead.game import (
     ACTION_LOOKUP,
     CALLED_10S,
     CARD_POINTS,
+    DECK,
     PARTNER_BY_JD,
-    TRUMP,
     TRUMP_POWER,
     TRUMP_SET,
     UNDER_TOKEN,
@@ -63,14 +63,16 @@ class TrickContext:
     winning_card: str
     seats_after: tuple[int, ...]
     points: int
-    # Trump the seat has not seen: not played, not in its hand, and for the
+    # Cards the seat has not seen: not played, not in its hand, and for the
     # picker not in the bury or under.
-    unseen_trump: tuple[str, ...]
+    unseen: tuple[str, ...]
     # The leader of each earlier trick that opened with trump, in order.
     earlier_trump_leaders: tuple[int, ...]
     # Hidden from the seat: who holds the partner card (0 when nobody
     # outside the picker does).
     true_partner: int
+    # Hidden from the seat: the hand of each seat in ``seats_after``.
+    hands_after: tuple[tuple[str, ...], ...]
 
     @property
     def is_leading(self) -> bool:
@@ -80,6 +82,10 @@ class TrickContext:
     def led(self) -> str:
         """The led card (``UNDER_TOKEN`` for an under lead), or empty."""
         return self.plays[0][1] if self.plays else ""
+
+    @property
+    def unseen_trump(self) -> tuple[str, ...]:
+        return tuple(c for c in self.unseen if c in TRUMP_SET)
 
     @property
     def trump_in_hand(self) -> tuple[str, ...]:
@@ -159,13 +165,14 @@ def trick_context(game: Game, player: Player) -> TrickContext | None:
         winning_card=winner[1] if winner else "",
         seats_after=seats_after,
         points=sum(CARD_POINTS.get(c, 0) for _, c in plays),
-        unseen_trump=_unseen_trump(game, player),
+        unseen=_unseen(game, player),
         earlier_trump_leaders=tuple(
             game.leaders[t]
             for t in range(trick)
             if game.history[t][game.leaders[t] - 1] in TRUMP_SET
         ),
         true_partner=_true_partner(game),
+        hands_after=tuple(tuple(game.players[s - 1].hand) for s in seats_after),
     )
 
 
@@ -191,13 +198,13 @@ def _true_partner(game: Game) -> int:
     return 0
 
 
-def _unseen_trump(game: Game, player: Player) -> tuple[str, ...]:
+def _unseen(game: Game, player: Player) -> tuple[str, ...]:
     seen = {c for row in game.history for c in row if c} | set(player.hand)
     if player.is_picker:
         seen |= set(game.bury)
         if game.under_card:
             seen.add(game.under_card)
-    return tuple(c for c in TRUMP if c not in seen)
+    return tuple(c for c in DECK if c not in seen)
 
 
 def _called_10_takes_suit(
