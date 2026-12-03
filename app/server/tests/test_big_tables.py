@@ -5,23 +5,27 @@ that carry on as people come and go."""
 from __future__ import annotations
 
 import uuid
+from types import SimpleNamespace
 
 import httpx2
 import pytest
 from fastapi import Request
 
 import server.runtime.dealing as dealing
+import server.runtime.seating as seating
 from server.api.auth import PlayerIdentity, current_player
 from server.runtime.manager import tables
-from server.runtime.models import Table
+from server.runtime.models import OwnerState, Table
 from server.runtime.places import (
     PlaceRefused,
     add_place,
+    come_back,
     deal_out,
     forget,
     pass_the_deal,
     seat_newcomer,
     seat_the_deal,
+    step_away,
 )
 from server.runtime.scores import assign_score_columns
 from server.runtime.views import record_hand_result
@@ -241,6 +245,70 @@ def test_nobody_takes_the_seat_of_a_place_on_its_way_out():
     assert not table.seat_takeable(seat)
     public = {p["place"]: p for p in table.to_public_dict()["places"]}
     assert public[leaving.number]["takeable"] is False
+
+
+def test_a_player_who_drops_while_sitting_out_is_not_dealt_in():
+    table = _table(size=6, humans=6)
+    dealer = table.dealer
+    assert dealer is not None and dealer.owner is not None
+    away = dealer.owner
+    assert table.seat_of(away) is None  # the dealer sits this hand out
+
+    assert step_away(table, away, OwnerState.DROPPED) is None
+
+    assert dealer.owner_state is OwnerState.DROPPED
+    _play(table)
+    _next(table)
+    assert table.seat_of_place(dealer) is None and dealer.owner == away
+    assert table.place_state(dealer) == "watching"
+    # Back before the next deal, they are dealt into it.
+    assert come_back(table, away) is None
+    _play(table)
+    _next(table)
+    assert table.seat_of(away) is not None
+
+
+def test_coming_back_does_not_undo_a_choice_to_sit_out():
+    table = _table(size=5, humans=5)
+    deal_out(table, "p1", True)
+    _play(table)
+    _next(table)  # the AI stands in for p1
+    step_away(table, "p1", OwnerState.DROPPED)
+
+    assert come_back(table, "p1") is None
+
+    place = table.place_of("p1")
+    assert place is not None and place.ai_plays
+    assert place.owner_state is OwnerState.SITTING_OUT
+
+
+async def test_a_disconnect_while_sitting_out_marks_the_place_away(monkeypatch):
+    table = _table(size=6, humans=6)
+    dealer = table.dealer
+    assert dealer is not None and dealer.owner is not None
+    notices: list[str] = []
+
+    async def notice(table, conn, text, **kwargs):
+        notices.append(text)
+
+    async def noop(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(seating, "post_presence_notice", notice)
+    monkeypatch.setattr(seating, "broadcast_table_update", noop)
+    monkeypatch.setattr(seating, "schedule_ai_turns", lambda *a, **k: None)
+    monkeypatch.setattr(
+        seating,
+        "get_settings",
+        lambda: SimpleNamespace(sheepshead_disconnect_grace_seconds=0),
+    )
+
+    seating.schedule_ai_replacement_for_disconnected_human(table, dealer.owner)
+    await table.disconnect_tasks[dealer.owner]
+
+    assert dealer.owner_state is OwnerState.DROPPED
+    assert not table.plays_next_deal(dealer)
+    assert notices == []  # no seat changed hands
 
 
 @pytest.fixture

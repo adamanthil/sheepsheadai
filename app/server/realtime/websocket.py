@@ -266,7 +266,7 @@ async def _serve_connection(
                 if client_id == table.host_client_id:
                     schedule_host_handoff(table)
                 try:
-                    if table.seat_of(client_id) is not None:
+                    if table.place_of(client_id) is not None:
                         schedule_ai_replacement_for_disconnected_human(table, client_id)
                 except Exception:
                     logging.exception(

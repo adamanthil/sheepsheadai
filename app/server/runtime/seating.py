@@ -77,9 +77,15 @@ def schedule_ai_replacement_for_disconnected_human(
                     return
                 if conn.connected:
                     return
-                if step_away(table, client_id, OwnerState.DROPPED) is None:
+                # A place sitting this hand out is marked too, so the next
+                # deal doesn't seat someone who isn't there.
+                if table.place_of(client_id) is None:
                     return
-            await post_presence_notice(table, conn, "disconnected. Seat filled by AI.")
+                seat = step_away(table, client_id, OwnerState.DROPPED)
+            if seat is not None:
+                await post_presence_notice(
+                    table, conn, "disconnected. Seat filled by AI."
+                )
             await broadcast_table_update(table)
             schedule_ai_turns(table)
         except asyncio.CancelledError:

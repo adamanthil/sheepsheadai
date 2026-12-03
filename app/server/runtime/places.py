@@ -118,12 +118,14 @@ def _remove(table: Table, place: Place) -> None:
 
 
 def step_away(table: Table, client_id: str, state: OwnerState) -> Optional[int]:
-    """The AI plays ``client_id``'s place while they are away (``state``
-    says why), keeping it theirs. Returns the seat, or None if they
-    weren't playing."""
+    """``client_id`` is away from their place (``state`` says why), which
+    stays theirs: the AI plays it if it is in the hand, and a place sitting
+    this hand out is marked all the same, so the next deal knows. Returns
+    the seat they were playing, or None if they weren't playing one."""
     seat = table.seat_of(client_id)
-    if seat is not None:
-        table.lineup[seat].owner_state = state
+    place = table.place_of(client_id)
+    if place is not None:
+        place.owner_state = state
     return seat
 
 
@@ -132,6 +134,8 @@ def time_out(table: Table, client_id: str) -> Optional[int]:
     and they are dealt out from the next deal until they come back. Their
     place stays theirs. One who already chose to sit out stays out by
     choice. Returns the seat, or None if they weren't playing."""
+    if table.seat_of(client_id) is None:
+        return None
     seat = step_away(table, client_id, OwnerState.SITTING_OUT)
     if seat is not None and table.lineup[seat].sits_out is None:
         table.lineup[seat].sits_out = SitOut.TIMED_OUT
@@ -234,13 +238,17 @@ def seat_newcomer(table: Table, client_id: str, queue: bool) -> bool:
 
 
 def come_back(table: Table, client_id: str) -> Optional[int]:
-    """Seat ``client_id`` again in the place held for them while their
-    connection was down. Returns the seat, or None if nothing was held."""
+    """``client_id`` is back in the place held for them while their
+    connection was down: playing it, unless they are dealt out of the
+    hands to come. Returns the seat they take back, or None if they take
+    none."""
     place = table.place_of(client_id)
     if place is None or place.owner_state is not OwnerState.DROPPED:
         return None
-    place.owner_state = OwnerState.PLAYING
-    return table.seat_of_place(place)
+    place.owner_state = (
+        OwnerState.PLAYING if place.sits_out is None else OwnerState.SITTING_OUT
+    )
+    return table.seat_of(client_id)
 
 
 def home_seat(table: Table, conn: ClientConn) -> Optional[int]:
