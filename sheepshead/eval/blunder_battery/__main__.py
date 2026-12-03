@@ -1,0 +1,123 @@
+"""The blunder battery from the command line.
+
+    # 1. Freeze the decisions a driver checkpoint reaches (once).
+    uv run python -m sheepshead.eval.blunder_battery build \
+        --driver models/sheepsheadai-1.0-202610.pt --deals 100000 \
+        --out runs/blunder_battery/nodes.jsonl
+
+    # 2. Read a checkpoint on them.
+    uv run python -m sheepshead.eval.blunder_battery read \
+        --nodes runs/blunder_battery/nodes.jsonl \
+        --probe runs/202609_recall_rc/pi/iter5/bidding/final.pt \
+        --out runs/blunder_battery/theta5.json
+
+    # 3. One read's rates, several reads side by side, or the change
+    #    between consecutive reads with each family's verdict.
+    uv run python -m sheepshead.eval.blunder_battery report \
+        --nodes runs/blunder_battery/nodes.jsonl \
+        theta5=runs/blunder_battery/theta5.json \
+        theta6=runs/blunder_battery/theta6.json
+"""
+
+from __future__ import annotations
+
+import argparse
+
+from sheepshead.eval.blunder_battery.families import FAMILIES
+from sheepshead.eval.blunder_battery.node_set import NodeSet, Scan, build
+from sheepshead.eval.blunder_battery.policy_read import Read, read
+from sheepshead.eval.blunder_battery.verdict import (
+    cell_rates,
+    compare,
+    family_verdicts,
+)
+from sheepshead.game import PARTNER_BY_CALLED_ACE, PARTNER_BY_JD
+
+MODES = (PARTNER_BY_CALLED_ACE, PARTNER_BY_JD)
+
+
+def _build(args: argparse.Namespace) -> None:
+    scans = [Scan(mode, args.seed_start, args.deals) for mode in MODES]
+    node_set = build(args.driver, scans, args.workers)
+    node_set.save(args.out)
+    print(
+        f"{len(node_set.nodes())} nodes in {len(node_set.deals)} of "
+        f"{node_set.deals_played()} deals -> {args.out}"
+    )
+
+
+def _read(args: argparse.Namespace) -> None:
+    node_set = NodeSet.load(args.nodes)
+    read(args.probe, node_set, args.workers).save(args.out)
+    print(f"{args.probe}: {len(node_set.nodes())} nodes -> {args.out}")
+
+
+def _report(args: argparse.Namespace) -> None:
+    node_set = NodeSet.load(args.nodes)
+    reads = {
+        label: Read.load(path) for label, path in (r.split("=", 1) for r in args.reads)
+    }
+    labels = list(reads)
+    rates = {label: cell_rates(node_set, r) for label, r in reads.items()}
+    per_100 = 100.0 / node_set.deals_played()
+    print(
+        f"deployed probability of the named play, % "
+        f"({node_set.deals_played()} deals played by {node_set.driver})"
+    )
+    print(
+        f"{'':44s}{'nodes':>7s}{'/100 deals':>11s}"
+        + "".join(f"{x:>9s}" for x in labels)
+    )
+    for family in FAMILIES:
+        print(f"{family.name}: {family.named_play}")
+        for cell in family.cells:
+            key = (family.name, cell.name)
+            if key not in rates[labels[0]]:
+                continue
+            n = rates[labels[0]][key][0]
+            row = "".join(f"{100 * rates[x][key][1]:9.1f}" for x in labels)
+            print(
+                f"  {cell.kind.value:9s}{cell.name:33s}{n:7d}{n * per_100:11.2f}{row}"
+            )
+    for base, arm in zip(labels, labels[1:]):
+        changes = compare(node_set, reads[base], reads[arm])
+        verdicts = family_verdicts(changes)
+        print(f"\n{base} -> {arm}: change in points, with one-sided 95% bounds")
+        for c in changes:
+            mark = "fell" if c.fell else "rose" if c.rose else ""
+            print(
+                f"  {c.family:17s}{c.kind.value:9s}{c.cell:33s}"
+                f"{100 * c.change:+7.1f}  [{100 * c.lower:+6.1f}, {100 * c.upper:+6.1f}]  {mark}"
+            )
+        print("  " + "; ".join(f"{name}: {v.value}" for name, v in verdicts.items()))
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="blunder_battery", description=(__doc__ or "").split("\n")[0]
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    b = commands.add_parser("build", help="freeze a driver's named decisions")
+    b.add_argument("--driver", required=True, help="checkpoint that plays the deals")
+    b.add_argument("--deals", type=int, required=True, help="deals per partner mode")
+    b.add_argument("--seed-start", type=int, default=0)
+    b.add_argument("--workers", type=int, default=8)
+    b.add_argument("--out", required=True, help="node set file to write")
+    b.set_defaults(run=_build)
+    r = commands.add_parser("read", help="read a checkpoint on a node set")
+    r.add_argument("--nodes", required=True, help="node set file")
+    r.add_argument("--probe", required=True, help="checkpoint to read")
+    r.add_argument("--workers", type=int, default=8)
+    r.add_argument("--out", required=True, help="read file to write")
+    r.set_defaults(run=_read)
+    p = commands.add_parser("report", help="rates, changes and verdicts of reads")
+    p.add_argument("--nodes", required=True, help="node set file")
+    p.add_argument("reads", nargs="+", metavar="LABEL=READ", help="in order")
+    p.set_defaults(run=_report)
+    args = parser.parse_args(argv)
+    args.run(args)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
