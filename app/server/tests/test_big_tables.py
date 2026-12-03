@@ -230,6 +230,19 @@ def test_just_watch_never_leaves_fewer_than_five_places():
     assert len(table.places) == 5 and len(table.lineup) == 5
 
 
+def test_nobody_takes_the_seat_of_a_place_on_its_way_out():
+    table = _table(size=6, humans=6)
+    seat, leaving = next((s, p) for s, p in table.lineup.items())
+    assert leaving.owner is not None
+    forget(table, leaving.owner)
+    _play(table)
+
+    assert leaving.retired
+    assert not table.seat_takeable(seat)
+    public = {p["place"]: p for p in table.to_public_dict()["places"]}
+    assert public[leaving.number]["takeable"] is False
+
+
 @pytest.fixture
 async def client(app):
     def fake_player(request: Request) -> PlayerIdentity:

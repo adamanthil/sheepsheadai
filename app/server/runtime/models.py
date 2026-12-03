@@ -365,7 +365,8 @@ class Table:
         its seats count as AI-dealt, since nothing about it reaches stats.
         """
         place = self.lineup.get(seat)
-        if place is None or not place.ai_plays:
+        # A place whose player left goes at the next deal: nobody moves in.
+        if place is None or place.retired or not place.ai_plays:
             return False
         # Before the first deal any AI seat is free; after it, a player's
         # place stays theirs while they are away or sit out.
