@@ -101,7 +101,7 @@ def _report(args: argparse.Namespace) -> None:
         for c in changes:
             mark = "fell" if c.fell else "rose" if c.rose else ""
             print(
-                f"  {c.family:17s}{c.kind.value:9s}{c.cell:33s}"
+                f"  {c.family:21s}{c.kind.value:9s}{c.cell:33s}"
                 f"{100 * c.change:+7.1f}  [{100 * c.lower:+6.1f}, {100 * c.upper:+6.1f}]  {mark}"
             )
         print("  " + "; ".join(f"{name}: {v.value}" for name, v in verdicts.items()))
