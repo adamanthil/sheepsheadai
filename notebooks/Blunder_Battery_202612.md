@@ -376,8 +376,9 @@ already rebuilds every seat's view in every world; weighting the plays
 adds one actor-head pass per play, about 1% of a search's time.
 
 **Direction (operator, 2026-12-03): a low exponent (about 0.25), and a
-larger world pool, sized per node to reach a target effective sample size
-(ESS), instead of more search iterations.**
+larger world pool instead of more search iterations. The pool is sized
+per node to an effective sample size (ESS) of a quarter of the node's
+iterations, with at most 2,048 worlds (§8.2).**
 
 Why plays were left out of the first design: at full strength the product
 of per-play probabilities collapsed ESS to about 1
