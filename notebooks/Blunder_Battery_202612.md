@@ -305,24 +305,24 @@ the time and the hidden partner 96%.
 
 `analysis/pool_probe.py` builds the teacher's 256-world pool at battery
 nodes and compares hidden facts in the pool with the real deal. At the
-over_take wrong cell (229 nodes so far of 300):
+over_take wrong cell (300 nodes):
 
 | Weighting of worlds | Leader is the partner | Effective worlds of 256 |
 |---|---|---|
-| Truth in the real deals | 97.8% | |
-| None | 24.8% | |
-| Production: bids only | 27.8% | 177 |
-| Bids, and plays at exponent 0.25 | 92.3% | 43 |
-| Bids, and plays at exponent 0.5 | 97.6% | 32 |
-| Bids and plays | 98.3% | 24 |
+| Truth in the real deals | 98.0% | |
+| None | 24.9% | |
+| Production: bids only | 29.6% | 174 |
+| Bids, and plays at exponent 0.25 | 90.9% | 44 |
+| Bids, and plays at exponent 0.5 | 96.7% | 31 |
+| Bids and plays | 97.8% | 23 |
 
 The search believes the leader is a defender in nearly three worlds of
 four, and over-taking a defender's queen is worth about +2. On the same
 300 nodes and the same two cards, search values the over-take at +0.73
 ± 0.06 and playing it out gives −1.51 ± 0.17.
 
-At the control cell (128 nodes) the leader is the partner 67% of the
-time; the production pool says 36% and the play-weighted pool 66%.
+At the control cell (200 nodes) the leader is the partner 71% of the
+time; the production pool says 40% and the play-weighted pool 69%.
 
 ### 7.2 Family F: not role inference
 
@@ -342,19 +342,19 @@ incidence-weighted blend: search −0.16, played out +0.08. The bias is
 about a quarter point and does not depend on role uncertainty.
 
 Part of it is card belief. The pool's probability that a defender
-behind can take the trick (217 nodes so far):
+behind can take the trick (300 nodes):
 
 | Weighting | On beater_behind nodes | On no_beater_behind nodes | Blend at natural incidence |
 |---|---|---|---|
 | Truth | 100% | 0% | 55.9% |
-| None | 63.1% | 26.6% | 47.0% |
-| Production: bids only | 55.3% | 18.4% | 39.0% |
-| Bids and plays | 72.6% | 15.4% | 47.4% |
+| None | 64.2% | 28.2% | 48.3% |
+| Production: bids only | 56.8% | 19.7% | 40.4% |
+| Bids and plays | 72.7% | 15.8% | 47.6% |
 
-The production pool expects a teammate behind to take the trick 39% of
+The production pool expects a teammate behind to take the trick 40% of
 the time against a true 56%. With the played-out values that moves the
-gamble's expected value from +0.08 to +0.01, about 0.06 of the 0.23
-bias. Weighting plays recovers half of the belief gap, at 10 effective
+gamble's expected value from +0.08 to +0.02, about 0.06 of the 0.23
+bias. Weighting plays recovers half of the belief gap, at 12 effective
 worlds, which is too few to trust.
 
 The rest is not explained. Untested candidates, both inside a sampled
@@ -487,8 +487,6 @@ hold.
 
 ## 9. Still running
 
-- The world-pool probe on the remaining cells (schmear, over_trump,
-  trump_lead).
 - θ₀–θ₆ read on the θ₀-driven and g5-driven node sets, to see whether
   the trends in §4 keep their size on other models' decisions.
 - The gate of §8.4: the search verdict on 880 battery nodes with plays
