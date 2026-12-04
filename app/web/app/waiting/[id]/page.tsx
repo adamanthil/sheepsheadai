@@ -40,7 +40,9 @@ export default function WaitingRoom() {
   }, [params?.id, router]);
 
   const [table, setTable] = useState<TableSummary | null>(null);
-  const [isHost, setIsHost] = useState(false);
+  /** Null until the socket has said. */
+  const [hosting, setHosting] = useState<boolean | null>(null);
+  const isHost = hosting === true;
   /** The seats you may move into. */
   const [openSeats, setOpenSeats] = useState<number[]>([]);
   // Set during load() but never rendered; kept so the fetch path stays
@@ -117,7 +119,7 @@ export default function WaitingRoom() {
       socketHasTable.current = true;
       setTable(t);
       if (you) setOpenSeats(you.openSeats);
-      if (typeof hostFlag === "boolean") setIsHost(hostFlag);
+      if (typeof hostFlag === "boolean") setHosting(hostFlag);
       const rules = t.rules ?? {};
       if (rules.partnerMode !== undefined) setPartnerMode(rules.partnerMode);
       if (rules.allPassMode !== undefined) setAllPassMode(rules.allPassMode);
@@ -186,11 +188,13 @@ export default function WaitingRoom() {
     });
   }
 
-  /** Whether the viewer may change the table's settings. Told calmly, without
-   * asking the server: it is not an error to try. */
+  /** Whether to ask the server to change the table's settings. A guest is
+   * told calmly, without asking: it is not an error to try. While the page
+   * doesn't know who hosts, the server decides. */
   function mayChange(what: string): boolean {
-    setNotice(isHost ? null : `Only the host can change the ${what}.`);
-    return isHost;
+    const guest = hosting === false;
+    setNotice(guest ? `Only the host can change the ${what}.` : null);
+    return !guest;
   }
 
   /** PATCH some of the table's rules; false (with the error shown) when the

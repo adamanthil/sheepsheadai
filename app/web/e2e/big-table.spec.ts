@@ -126,6 +126,10 @@ test("a guest choosing a table size is told it is the host's", async ({
 }) => {
   const tableId = await createTable(page, "Host", "e2e-big-table-guest");
   const guest = await joinInNewPage(browser, tableId, "Guest");
+  // The seats on offer come with the word on who hosts.
+  await expect(
+    guest.getByRole("button", { name: "Take over" }).first(),
+  ).toBeVisible();
   await guest.getByText("Advanced").click();
   await guest
     .getByRole("group", { name: "Table size" })
