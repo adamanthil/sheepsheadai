@@ -132,12 +132,14 @@ export function buildSeats(
   lastState: TableStateMsg,
   table: TableView,
   yourSeat: number | null,
+  /** The seat the ring is seen from: your own, or for someone watching,
+   * the one the AI plays for them, else seat 1. No seat is marked as a
+   * watcher's. */
+  pov: number,
   started: boolean,
   /** Client ids of the others typing in the chat. */
   typing: string[] = [],
 ): SeatView[] {
-  // A spectator sees the ring from seat 1, with no seat marked as theirs.
-  const pov = yourSeat ?? 1;
   return GAME_SEATS.map((absSeat) => ({
     absSeat,
     rel: relSeat(absSeat, pov),

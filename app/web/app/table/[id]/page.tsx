@@ -295,8 +295,9 @@ export default function TablePage() {
   const table = lastState.table;
   const yourSeat = lastState.yourSeat;
   const myPlace = ownPlace(table, clientId);
-  // Spectators (yourSeat null) watch the ring from seat 1's point of view.
-  const viewSeat = yourSeat ?? 1;
+  // Out of the hand, you watch from your own seat while the AI plays it;
+  // with no seat at the table, from seat 1's point of view.
+  const viewSeat = yourSeat ?? myPlace?.seat ?? 1;
   const started = playStartedFn(lastState);
   const { phase } = derivePhase(lastState);
   const yourMode = interludeMode(validActionStrings);
@@ -310,6 +311,7 @@ export default function TablePage() {
     lastState,
     table,
     yourSeat,
+    viewSeat,
     started,
     isMobile && betweenHands ? [] : shownTypists.map((t) => t.clientId),
   );

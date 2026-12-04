@@ -34,6 +34,12 @@ test("a guest deals out, the AI plays for them, and they come back", async ({
   // Out of the hand: the AI plays their seat, named for them on the ring.
   await expect(guest.getByText("The AI plays your seat")).toBeVisible();
   await expect(page.getByText("· for Guest")).toBeVisible();
+  // They still watch from their own seat: it is the nearest on the ring.
+  const own = await guest.getByText(/· for Guest$/).boundingBox();
+  const seatLabels = await guest.getByText(/^Seat \d/).all();
+  for (const label of seatLabels) {
+    expect((await label.boundingBox())!.y).toBeLessThanOrEqual(own!.y);
+  }
 
   await guest.getByRole("button", { name: "Deal me back in" }).click();
   await expect(guest.getByText("Back in next hand")).toBeVisible();
