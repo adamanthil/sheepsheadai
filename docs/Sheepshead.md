@@ -53,6 +53,6 @@ The picker always has the option to call "Alone" instead of a partner, meaning t
 
 # Architecture Design
 
-Game logic is defined in sheepshead.py via the Game and Player classes.
+Game logic is defined in sheepshead/game.py via the Game and Player classes.
 
-In a given game, each player agent has 6-10 total actions. (6 if they don't have the opportunity to pick and simply play all 6 cards in their hand, 10 if they PICK).
+In a given game, each player agent has 6-11 total actions. (6 if they don't have the opportunity to pick and simply play all 6 cards in their hand, 10 for a standard PICK, 11 if they PICK and have to select an UNDER card).
