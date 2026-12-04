@@ -10,6 +10,11 @@ the relative spread bar, the JD reveal reads). One number changed in the build
 and wants the operator's eye before launch: the three panel tripwire floors
 were re-read on today's panel files and moved up (§5).
 
+**Update (2026-12-04): running as `202611_recall_v2`. The search changed before
+the first policy iteration:** it now draws more realistic hidden worlds, after the
+blunder battery showed the old ones taught two mistakes (§5, "The search's hidden
+worlds"; evidence in [`Blunder_Battery_202612.md`](Blunder_Battery_202612.md)).
+
 ## Open before launch
 
 Nothing is left to build. Two items are the operator's:
@@ -38,7 +43,8 @@ the model and the training recipe:
 
 Two recipe simplifications ride along, both decided from ablations on 1.0's corpora
 (§5): the corpus samples the policy at every node, and distillation targets are built
-from the search labels alone. Everything else about the trunk and program is unchanged: the `perceiver-recall`
+from the search labels alone. A third change was made during the run (12-04): the
+search's hidden worlds (§5). Everything else about the trunk and program is unchanged: the `perceiver-recall`
 encoder and play pointer, and the bootstrap → oracle → league → policy iteration
 phases.
 
@@ -47,7 +53,7 @@ phases.
 | Bootstrap | Seat is visible from episode 1; the bury head learns on its own |
 | Oracle pretraining | Fits the history oracle (and a recurrent control for the gate) |
 | League | History oracle is the GAE baseline; online gate over the first 200k episodes |
-| Policy iteration, corpus and distill | Leasters are searched; retention covers bidding heads only; the corpus samples the policy at every node (no committee acting); targets come from the search labels alone (no advantage model) |
+| Policy iteration, corpus and distill | Leasters are searched; retention covers bidding heads only; the corpus samples the policy at every node (no committee acting); targets come from the search labels alone (no advantage model); the search's hidden worlds are weighted by the plays, and the policy chooses the picker's bury in them (12-04) |
 | Policy iteration, bidding PPO | Bury trains alongside pick and partner |
 
 Release version and architecture name are independent, as they are for 1.0, so
@@ -60,7 +66,8 @@ the architecture name carries no release number.
 - An aux head locating the hidden partner in another seat: not indicated by the
   probe in the appendix.
 - Terminal-only bootstrap, uniform-window population, searched bury nodes and
-  belief-based search: tracked in `Training_Program_Redesign_202609.md` and
+  belief-based search (search over public belief states; the 12-04 change improves
+  the sampled worlds and is not this): tracked in `Training_Program_Redesign_202609.md` and
   `Arm_D_Review_202610.md`.
 - Possible improvements, left out to keep the recipe simple: referee-corrected
   search labels (`Arm_D_Review_202610.md` §9.12 option 2) and weighting search
@@ -404,6 +411,31 @@ Not covered by the ablation, and so watched in the run:
   at equal step size (play-logit spread 3.28 against 3.69 at iteration 1, 4.64 against
   5.07 at iteration 4) with no difference in strength or conventions. The spread is
   logged each iteration.
+
+**The search's hidden worlds (operator, 12-04).** Search samples deals of the cards a
+player cannot see and averages over them. The
+[blunder battery](Blunder_Battery_202612.md) found two ways those deals were wrong in
+1.0, and that policy iteration had taught a mistake from each:
+
+| What was wrong | What it taught | Fix |
+|---|---|---|
+| Deals ignored what the plays say about who holds what, so search often took a player leading trump, usually the partner, for a defender | The picker over-takes its partner's led queen: 42% at θ₀, 70% at θ₆ | Weight each deal by how likely the policy was to make the plays in it, to the power 0.25 |
+| The picker was dealt a random bury, often trump, which left it about 0.7 trump short | Defenders stop throwing points on a trick a teammate may still win: 64% to 33% (30M: 77%) | The policy chooses the bury in each deal, among those the hand allows |
+
+Weighting leaves fewer deals that count, so each search now deals more of them, until
+their effective number is a quarter of its iterations (at most 2,048). Settings, in
+`PolicyIterationConfig`: `play_weight_exponent` 0.25, `policy_discards` on,
+`pool_ess_fraction` 0.25, `pool_max_worlds` 2,048.
+
+- **Evidence** (1.0's θ₅ as the teacher, points, against playing the hands out). The
+  over-take: search said +0.76, now −1.00; played out −1.24. Throwing the points:
+  search said −0.06 with the plays weighted, now +0.06; played out +0.10. The other
+  judged plays keep their sign.
+- **Not tested:** distilling from these labels. Iteration 1's cert is the first test.
+- **Cost:** searching takes about 1.6 times as long (1.35 for the weighting and larger
+  pools, 1.2 for the bury), so a corpus goes from about 40 hours to about 65.
+- **Also fixed:** the determinizer sometimes dealt the called ace to a player whose plays
+  ruled it out, which made the search much slower at those decisions.
 
 **Spread bar: relative to θ_k (operator, 11-26).** The cert fails a candidate whose median play-logit
 spread is under 3.6. That number was the starting spread of an earlier lineage (3.56–3.60)
@@ -915,6 +947,7 @@ and limited critic, with the recurrent oracle.
 | Sampled strength at the end | `final sampled h2h` in `program.log`, `final/h2h_sampled_vs_v1_1.json` | 2.0 against 1.1, both under 1.1's deployed sampling: a lower bound until the sweep is rerun |
 | JD reveal | `jd_reveal` in `cert.json` | 1.1: mean reveal trick 2.57, 39.8% forced, trick-0 rate 16.6% (11.7% leading) |
 | Release read 3, called-suit over-trump | The command the final phase prints | θ₆: 21.9% ± 2.3 overall, 9.5% ± 3.0 at trick 0 |
+| Corner-case mistakes | The [blunder battery](Blunder_Battery_202612.md), run by hand on any checkpoint (`python -m sheepshead.eval.blunder_battery read`, then `report`). Informative only: it gates and extends nothing | §4 there. The two to watch from iteration 1 are the picker's over-take of its partner's queen, which 1.0 made worse every iteration, and defenders throwing points to a teammate |
 | Optional policy-iteration extension | By hand after the stop rule fires (§5) | |
 
 ### Expected timeline
@@ -923,10 +956,11 @@ Bootstrap about 8 hours, then two panel reads (1 hour); oracle dataset and the f
 gate fits about 4–6 hours (1.0's stage hours on this machine). League and corpus
 measured on 2.0 hybrid checkpoints on 11-29, CPU workers: each league generation
 about 16 hours (generation 1 about 21, with the shadow critic to 200k), three to eight
-generations (1.0 took eight; the cap was ten until 12-01); each policy iteration about 40 hours of corpus, then
-distill, cert and the bidding phase, so 2 to 2.5 days (1.0 took six iterations);
-final about an hour and the exploitability audit. About three to four weeks, against
-the six planned from 1.0's hours.
+generations (1.0 took eight; the cap was ten until 12-01); each policy iteration about 65 hours of corpus (40 before the 12-04 search change, §5;
+an estimate until the first one runs), then distill, cert and the bidding phase, so
+about 3 to 3.5 days (1.0 took six iterations); final about an hour and the
+exploitability audit. About four to five weeks, against the six planned from 1.0's
+hours.
 
 ### As built: where the code differs from the text above
 
@@ -946,6 +980,10 @@ the six planned from 1.0's hours.
   shares with the play pointer, whose parameter names are unchanged.
 - **L1.** Leaster search is `distill_corpus --search-leasters`
   (`PolicyIterationConfig.search_leasters`, on for 2.0); off is the 1.0 recipe.
+- **Search modules (12-04).** The determinizer moved from `game.py` to
+  `search/determinizer.py`, and building and weighting the hidden worlds to
+  `search/world_pool.py`. `_OracleCapture` is now `search/oracle_streams.py`. Line
+  numbers and method names above that point into `ismcts.py` or `game.py` are older.
 - **L4.** Every leaster seat's role is `solo` in the node class.
 - **Label-only target.** `target` reads the corpus's searched rows and no model. On a
   row with Q the target equals the ablation's. (As built, this was `--blend search`
@@ -1157,3 +1195,9 @@ read at the WRONG nodes (§7.1 there) has not been run.
     target. Deciding by a low-lead share read whether the generation after a step may
     hand off was built and dropped as more machinery than the case warrants; the
     settled-checkpoint rule is otherwise unchanged.
+- **2026-12-04.** The search's hidden worlds changed before the first policy iteration
+  (operator; §5, evidence in [`Blunder_Battery_202612.md`](Blunder_Battery_202612.md)).
+  The run was relaunched at the generation-6 boundary on `main`'s code (`e6e52762` on the
+  run's branch), so both fixes and the refactored search are in place for iteration 1. The
+  merge also brought the app's rule for a tied leaster (earliest trick, not a draw), about
+  1 hand in 1,000.
