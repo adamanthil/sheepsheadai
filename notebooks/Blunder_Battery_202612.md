@@ -422,21 +422,30 @@ random searches, as a multiple of the search now.
 | Weight the plays, pool 4× larger, same iterations | 1.73× |
 | Weight the plays, 4× the iterations | 4.16× |
 
-A pool sized per node to an ESS target, from those 56 decisions (pool in
-steps of 256, at most 1,024 worlds):
+Building worlds is almost all network replay: dealing the hidden cards
+takes about 20 microseconds a world. Replays lengthen as the hand goes on,
+so building is about 10% of a trick-0 lead search and 60% by trick 3.
 
-| ESS target | Mean pool | Nodes reaching the target | Search time (estimate) |
+ESS at leads, β 0.25, today's pool sizes (θ₅, 62 leads): trick 0 (1,024
+worlds) 179, trick 1 (512) 36, trick 2 (256) 20 with a worst tenth of 4.
+Trick 0 has no plays to weight, so only the bids cost it.
+
+Sizing the pool per node to an ESS target, priced on the natural mix of
+play decisions (78 for ESS, 35 for time, `analysis/pool_policy.py`; the
+time groups for leads past trick 0 hold one node each, so these are
+rough):
+
+| ESS target | Cap on worlds | Search time | Decisions reaching the target |
 |---|---|---|---|
-| 32 | 1.9× | 93% | about 1.2× |
-| 64 | 2.7× | 77% | about 1.4× |
-| 100 | 3.1× | 61% | about 1.5× |
+| 64 everywhere | 1,024 | 1.25× | 87% |
+| 64 everywhere | 2,048 | 1.34× | 91% |
+| a quarter of the iterations | 1,024 | 1.26× | 78% |
+| **a quarter of the iterations** | **2,048** | **1.37×** | **90%** |
+| an eighth of the iterations | 2,048 | 1.19× | 94% |
 
-A target of 64 gives each node about the ESS a median node has now on
-bids alone. It would take a 2.0 corpus from about 40 hours to about 56.
-Raising the cap to 2,048 worlds reaches the target at 93% of nodes for
-about 1.6×. These estimates assume pool building scales with the number
-of worlds, and the 56 nodes had no separate budgets for the first leads,
-which already use 512 and 1,024 worlds.
+A quarter of the iterations is the ESS ratio bids alone give now (243 of
+1,024 at a trick-0 lead, 66 of 256 at a trick-0 follow). At 1.37× a 2.0
+corpus goes from about 40 hours to about 55.
 
 ### 8.3 Prior art
 
