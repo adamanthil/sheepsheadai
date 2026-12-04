@@ -30,10 +30,12 @@ from sheepshead.game import (
     PARTNER_BY_CALLED_ACE,
     PARTNER_BY_JD,
     TRUMP_SET,
+    UNDER_TOKEN,
     Game,
     get_card_suit,
     turns,
 )
+from sheepshead.search.determinizer import Determinizer, NoConsistentDeal
 from sheepshead.search.ismcts import (
     ISMCTSConfig,
     ISMCTSTeacher,
@@ -182,14 +184,13 @@ def test_replay_equivalence_panel(play_weight_exponent, policy_discards):
     for game, observer, forced_public, label in _collect_panel_nodes():
         try:
             deals = [
-                game.sample_determinization(observer, rng)
-                for _ in range(_WORLDS_PER_NODE)
+                Determinizer(game, observer).deal(rng) for _ in range(_WORLDS_PER_NODE)
             ]
-        except RuntimeError:
+        except NoConsistentDeal:
             continue  # rare unsatisfiable node; panel breadth covers it
         if policy_discards and game.picker not in (0, observer):
             for deal in deals:
-                teacher._offer_discards(game, deal)
+                teacher._offer_discards(game, Determinizer(game, observer), deal)
             discards_drawn += 1
         seq_pool = teacher._build_pool_sequential(
             game, [copy.deepcopy(d) for d in deals], forced_public, observer
@@ -235,7 +236,7 @@ def test_play_weight_exponent_scales_only_the_plays():
         if label not in ("partner_ca", "play_boundary_jd") or label in labels:
             continue
         labels.add(label)
-        deals = [game.sample_determinization(observer, rng) for _ in range(4)]
+        deals = [Determinizer(game, observer).deal(rng) for _ in range(4)]
         bids, quarter, full = (
             log_weights(game, observer, forced_public, deals, exponent)
             for exponent in (0.0, 0.25, 1.0)
@@ -372,7 +373,7 @@ def test_world_weights_match_a_replay_without_the_search():
         if node is None:
             continue
         observer, forced_public = node
-        deals = [game.sample_determinization(observer, rng) for _ in range(6)]
+        deals = [Determinizer(game, observer).deal(rng) for _ in range(6)]
         pool = teacher._build_worlds_lockstep(
             game, copy.deepcopy(deals), forced_public, observer
         )
@@ -444,12 +445,12 @@ def test_discard_options_fit_the_public_record():
     for game, _, _ in _defender_play_nodes(60):
         picker = game.players[game.picker - 1]
         eight = list(picker.initial_hand) + list(game.blind)
-        options = game.picker_discard_options(eight)
+        options = Determinizer(game, game.picker).discard_options(eight)
         real = ([game.under_card] if game.is_called_under else []) + list(game.bury)
         assert tuple(real) in options
         assert len(set(options)) == len(options)
-        played = set(game._cards_played_by_seat()[game.picker])
-        void_suits = game._play_revealed_voids()[game.picker]
+        played = {trick[game.picker - 1] for trick in game.history} - {"", UNDER_TOKEN}
+        void_suits = Determinizer(game, game.picker).voids[game.picker]
         for option in options:
             kept = set(eight) - set(option)
             assert played <= kept
@@ -488,7 +489,7 @@ def test_the_policy_chooses_the_discards():
                 eight = world.players[game.picker - 1].initial_hand + world.blind
                 fail_options = [
                     option
-                    for option in game.picker_discard_options(eight)
+                    for option in Determinizer(game, game.picker).discard_options(eight)
                     if not TRUMP_SET & set(option[-2:])
                 ]
                 if fail_options:
@@ -512,8 +513,8 @@ def _find_corruptible_node_and_deal(agent, rng):
             continue
         observer, forced_public = out
         try:
-            deal = game.sample_determinization(observer, rng)
-        except RuntimeError:
+            deal = Determinizer(game, observer).deal(rng)
+        except NoConsistentDeal:
             continue
         # Cards each seat is recorded to play (public record).
         plays_by_seat = {s: [] for s in range(1, 6)}
@@ -677,7 +678,7 @@ def test_director_event_trace():
     assert len(cases) == 2, "could not build both director trace cases"
 
     for game, observer, forced_public in cases:
-        deal = game.sample_determinization(observer, rng)
+        deal = Determinizer(game, observer).deal(rng)
         world, events, _ = _drain_director(game, deal, forced_public, observer)
 
         public_events = [e for e in events if isinstance(e, PublicAction)]

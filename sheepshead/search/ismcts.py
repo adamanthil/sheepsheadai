@@ -14,7 +14,7 @@ Design (locked decisions, §3 of the plan)
   forced-replay mechanism, extended forward through the in-tree descent and the
   rollout).
 * **Determinization (scheme B):** each iteration samples one hidden-card world
-  with ``Game.sample_determinization`` (honours per-seat counts, play-revealed
+  with the ``Determinizer`` (honours per-seat counts, play-revealed
   voids, forced plays, called-ace placement). Worlds are *self-normalized
   importance-weighted by the bidding likelihood only* (pick / pass / call /
   alone). Plays enter as hard void constraints inside the determinizer and, with
@@ -114,6 +114,7 @@ from sheepshead.agent.observation import (
 )
 from sheepshead.game import ACTION_IDS, ACTIONS, Game
 from sheepshead.rewards import RETURN_SCALE
+from sheepshead.search.determinizer import Determinizer, NoConsistentDeal
 
 # Per-head iteration budgets and tree depths (plan §3).
 _DEFAULT_ITERS = {"pick": 48, "partner": 64, "bury": 96, "play": 96}
@@ -253,7 +254,7 @@ def _at_replay_root(real_game, world, public_actions, seat, observer, valid) -> 
 
 class PolicyDiscards:
     """The picker's hidden discards in one sampled world, drawn from the policy
-    among those the public record allows (``Game.picker_discard_options``).
+    among those the public record allows (``Determinizer.discard_options``).
 
     Only the discards that fit the record can be drawn, so the world's weight
     gains the policy's probability of drawing one of them. It loses their
@@ -382,8 +383,8 @@ class SearchResult(TypedDict):
 class ReplayInconsistency(Exception):
     """A determinized world could not be forced-replayed against the public record
     (a recorded action is illegal in that world, or the lockstep desynced). Rare:
-    ``sample_determinization`` is consistent by construction, but void inference is
-    not exhaustive, so an occasional redeal makes a recorded play illegal. The
+    the ``Determinizer`` deals only worlds the record fits, so one that fails is a
+    gap in its rules. The
     batched lockstep cannot skip one world mid-flight, so it raises this and the
     caller falls back to the per-world sequential build, which drops bad worlds.
 
@@ -1139,31 +1140,28 @@ class ISMCTSTeacher:
         the shared ``replay_events`` director; their equivalence is pinned by
         the pool tests and the replay goldens."""
         config = self.config
+        determinizer = Determinizer(real_game, observer, config.det_max_tries)
         deals = []
         for _ in range(n_worlds):
             try:
-                deals.append(
-                    real_game.sample_determinization(
-                        observer, self._rng, max_tries=config.det_max_tries
-                    )
-                )
-            except RuntimeError:
+                deals.append(determinizer.deal(self._rng))
+            except NoConsistentDeal:
                 self.fail[FAIL_DETERMINIZE] += 1
         if not deals:
             return []
         if config.policy_discards and real_game.picker not in (0, observer):
             for deal in deals:
-                self._offer_discards(real_game, deal)
+                self._offer_discards(real_game, determinizer, deal)
         return self._build_worlds_batched(real_game, deals, forced_public, observer)
 
-    def _offer_discards(self, real_game, deal) -> None:
+    def _offer_discards(self, real_game, determinizer, deal) -> None:
         """Leave the picker's discards in ``deal`` to the policy: the ones that
         fit the record, and the random numbers that will choose among them."""
         eight = deal["initial_hands"][real_game.picker] + deal["blind"]
         kinds = ("UNDER", "BURY", "BURY")[0 if real_game.is_called_under else 1 :]
         options = [
             tuple(ACTION_IDS[f"{kind} {card}"] for kind, card in zip(kinds, cards))
-            for cards in real_game.picker_discard_options(eight)
+            for cards in determinizer.discard_options(eight)
         ]
         deal["discards"] = options, [self._rng.random() for _ in kinds]
 

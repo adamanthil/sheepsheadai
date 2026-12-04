@@ -38,6 +38,7 @@ from sheepshead.game import (
     get_card_suit,
     turns,
 )
+from sheepshead.search.determinizer import Determinizer
 from sheepshead.search.ismcts import (
     infer_head,
     is_private_decision,
@@ -170,7 +171,7 @@ def _assert_deal_legal(game, deal, observer, kind):
         for c in pb[s]:
             assert c in pool, f"{kind}: seat {s} played {c} not in dealt cards"
     # Voids
-    voids = game._play_revealed_voids()
+    voids = Determinizer(game, 1).voids
     for s in range(1, 6):
         cur = set(eight if (picker and s == picker) else ih[s]) - set(pb[s])
         if picker and s == picker:
@@ -271,7 +272,7 @@ def test_determinizer_legality_and_replay():
             observer, fp = out
             found += 1
             for _ in range(6):
-                d = game.sample_determinization(observer, rng)
+                d = Determinizer(game, observer).deal(rng)
                 _assert_deal_legal(game, d, observer, head)
                 assert _replay_reproduces_history(game, d, fp, observer), (
                     f"{head}: replay did not reproduce history"
@@ -296,7 +297,7 @@ def test_private_root_replay_matches_completed_private_actions():
     agent = fresh_agent()
     teacher = ISMCTSTeacher(agent, ISMCTSConfig(det_max_tries=2000))
     rng = random.Random(SEED)
-    deal = game.sample_determinization(observer, rng)
+    deal = Determinizer(game, observer).deal(rng)
 
     world, log_w = teacher._build_world(game, copy.deepcopy(deal), fp, observer)
     assert world is not None and log_w is not None, "private replay failed"
@@ -343,7 +344,7 @@ def test_batched_pool_matches_sequential():
             continue
         observer, fp = out
         nodes += 1
-        deals = [game.sample_determinization(observer, rng) for _ in range(K)]
+        deals = [Determinizer(game, observer).deal(rng) for _ in range(K)]
 
         seq = []
         for d in deals:
@@ -405,7 +406,7 @@ def test_batched_pool_fallback_on_inconsistency():
         if out is None:
             continue
         observer, fp = out
-        deals = [game.sample_determinization(observer, rng) for _ in range(K)]
+        deals = [Determinizer(game, observer).deal(rng) for _ in range(K)]
 
         def _raise(*a, **k):
             raise ReplayInconsistency("forced for test")
@@ -641,7 +642,7 @@ def test_seat_policies_population_grounding():
             )
 
     # (3) lockstep == sequential with controllers active.
-    deals = [game.sample_determinization(observer, rng) for _ in range(8)]
+    deals = [Determinizer(game, observer).deal(rng) for _ in range(8)]
     teacher._seat_policies = dict(seat_policies)
     try:
         agent.reset_recurrent_state()

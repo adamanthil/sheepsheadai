@@ -16,6 +16,7 @@ from sheepshead.game import (
     get_card_suit,
     turns,
 )
+from sheepshead.search.determinizer import Determinizer
 from sheepshead.search.ismcts import (
     ISMCTSTeacher,
     PrivateDecision,
@@ -72,13 +73,13 @@ def test_a_sampled_world_can_replay_the_record(mode):
     for rng, game, observer, public in _play_nodes(mode, 150):
         if rng.random() < 0.5:
             continue
-        deal = game.sample_determinization(observer, rng)
+        deal = Determinizer(game, observer).deal(rng)
         assert _illegal_step(game, deal, public, observer) is None
         if game.picker in (0, observer):
             continue
         # The policy may bury something else from the picker's eight.
         eight = deal["initial_hands"][game.picker] + deal["blind"]
-        options = game.picker_discard_options(eight)
+        options = Determinizer(game, game.picker).discard_options(eight)
         kinds = ("UNDER", "BURY", "BURY")[0 if game.is_called_under else 1 :]
         option = rng.choice(options)
         discards = [ACTION_IDS[f"{kind} {card}"] for kind, card in zip(kinds, option)]
@@ -89,13 +90,14 @@ def test_the_rules_about_the_called_suit_never_exclude_the_real_deal():
     """The determinizer keeps the called card from the seats that showed they
     lack it, and a called-suit card with a picker that showed it kept one."""
     lacking = kept = 0
-    for _, game, _, _ in _play_nodes(PARTNER_BY_CALLED_ACE, 400):
+    for _, game, observer, _ in _play_nodes(PARTNER_BY_CALLED_ACE, 400):
         if not game.picker or not game.called_card:
             continue
-        for seat in game._seats_without_called_card():
+        determinizer = Determinizer(game, observer)
+        for seat in determinizer.lacks_called_card:
             lacking += 1
             assert game.called_card not in game.players[seat - 1].hand
-        if game._picker_kept_called_suit():
+        if determinizer.picker_kept_called_suit:
             kept += 1
             hand = game.players[game.picker - 1].hand
             assert game.called_suit in {get_card_suit(card) for card in hand}
