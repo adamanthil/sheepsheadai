@@ -11,6 +11,7 @@ import { STORAGE_KEYS, localStore } from "../lib/storage";
 import { createAndJoinTable } from "../lib/createTable";
 import { AccountSeal, PlayingCard, ds } from "../lib/ds";
 import { allPassModeLabel, partnerModeLabel } from "../lib/rules";
+import { playerCount } from "../lib/places";
 import { useIdentity } from "../lib/hooks/useIdentity";
 import { useBusy } from "../lib/hooks/useBusy";
 import Link from "next/link";
@@ -228,10 +229,6 @@ export default function HomePage() {
     // join is redefined every render; the id is what triggers this.
   }, [rejoinId, displayName]);
 
-  // Everyone with a place, dealt in this hand or not.
-  const humanFilledCount = (t: TableSummary) =>
-    t.places.filter((p) => p.ownerId && p.state !== "left").length;
-
   return (
     <div className={styles.page}>
       <SiteNav />
@@ -366,7 +363,7 @@ export default function HomePage() {
               </div>
             ) : (
               tables.map((t) => {
-                const humanFilled = humanFilledCount(t);
+                const humanFilled = playerCount(t);
                 const canJoin = humanFilled < t.tableSize;
                 const playing = t.status === "playing";
                 return (

@@ -9,6 +9,7 @@ import { useTableSocket } from "../../../lib/hooks/useTableSocket";
 import { useBusy } from "../../../lib/hooks/useBusy";
 import { useChatUnread } from "../../../lib/hooks/useChatUnread";
 import { STORAGE_KEYS, localStore } from "../../../lib/storage";
+import { playerCount } from "../../../lib/places";
 import { tableRoute } from "../../../lib/tableRoute";
 import styles from "./page.module.css";
 import { ChatPanel, useChatPanel } from "../../components/chat";
@@ -315,7 +316,7 @@ export default function WaitingRoom() {
     .toUpperCase()}`;
   const roomName = table?.name || params?.id || "Table";
   const hostName = table?.host || null;
-  const humanCount = table?.places.filter((p) => p.ownerId).length ?? 0;
+  const humanCount = playerCount(table);
   const inLine = !!table?.waiting.some((w) => w.clientId === clientId);
   const tableSize = table?.tableSize ?? 5;
   const chatUnread = useChatUnread(panel.messages, clientId, chatOpen);

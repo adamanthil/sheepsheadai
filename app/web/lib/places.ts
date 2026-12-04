@@ -37,6 +37,13 @@ export function livePlaces(table: WithPlaces): PlaceView[] {
   return (table?.places ?? []).filter((p) => p.state !== "left");
 }
 
+/** How many players are at the table: those with a place, dealt in this
+ * hand or not, but nobody who is away. */
+export function playerCount(table: WithPlaces): number {
+  return livePlaces(table).filter((p) => p.ownerId && p.state !== "away")
+    .length;
+}
+
 /** "Ann", "Ann and Bo", "Ann, Bo and Cy". */
 export function listNames(names: string[]): string {
   if (names.length <= 1) return names.join("");
