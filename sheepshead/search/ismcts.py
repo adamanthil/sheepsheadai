@@ -1246,7 +1246,8 @@ class ISMCTSTeacher:
         """The power a public action's probability enters the belief weight at."""
         return 1.0 if event.weighted else self.config.play_weight_exponent
 
-    def _fresh_world(self, real_game, deal):
+    @staticmethod
+    def _fresh_world(real_game, deal):
         """Fresh Game with the determinized hands + blind installed (pre-replay).
 
         The world's own RNG is seeded from the deal it holds. A world draws
