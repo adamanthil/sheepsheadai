@@ -757,6 +757,13 @@ class WaitingPublic(BaseModel):
     placeDue: bool
 
 
+class WatcherPublic(BaseModel):
+    """Someone at the table only to watch."""
+
+    clientId: str
+    name: str
+
+
 class TablePublic(BaseModel):
     id: str
     name: str
@@ -771,6 +778,8 @@ class TablePublic(BaseModel):
     places: List[PlacePublic]
     # Those waiting for one, first in line first.
     waiting: List[WaitingPublic] = []
+    # Those with no place who aren't waiting for one.
+    watching: List[WatcherPublic] = []
     # How many may sit at the table (rules.tableSize).
     tableSize: int = 5
     # The place number dealing this hand, and who the deal passes to.

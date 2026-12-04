@@ -262,7 +262,8 @@ async def _serve_connection(
             if not c.sockets:
                 c.disconnected_at = time.time()
                 await relay_typing(table, c, False)
-                if c.waiting:
+                if table.place_of(client_id) is None:
+                    # Nothing is held for them: they go from the table now.
                     await broadcast_table_update(table)
                 if client_id == table.host_client_id:
                     schedule_host_handoff(table)

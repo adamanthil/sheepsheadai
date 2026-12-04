@@ -195,6 +195,20 @@ def test_just_watch_gives_up_the_wait_for_a_seat():
     assert table.place_of("late") is None
 
 
+def test_those_only_watching_are_named():
+    table = _finished_table()
+    for name in ("queued", "watcher", "gone"):
+        wait_for_place(table, name).sockets.add(_Socket())  # type: ignore[arg-type]
+    deal_out(table, "watcher", True)
+    deal_out(table, "gone", True)
+    table.clients["gone"].sockets.clear()
+
+    public = public_table(table)
+
+    assert [w["clientId"] for w in public["watching"]] == ["watcher"]
+    assert [w["clientId"] for w in public["waiting"]] == ["queued"]
+
+
 def test_at_a_full_table_a_newcomer_is_in_line():
     table = _finished_table(humans=5)
     wait_for_place(table, "first")

@@ -72,6 +72,7 @@ export function tableState(overrides: Overrides = {}): TableStateMsg {
       closingAfterHand: false,
       tableSize: 5,
       waiting: [],
+      watching: [],
       places: placesNamed(["You", "Ann", "Bo", "Cy", "Di"]),
       ...table,
     },

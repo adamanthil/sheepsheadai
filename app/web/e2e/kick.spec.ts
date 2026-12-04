@@ -72,3 +72,20 @@ test("host removes a player from the running scores", async ({
     page.getByText("Pest was removed by the host").first(),
   ).toBeVisible();
 });
+
+// Someone only watching has no row in the scores, but is still named there.
+test("host removes someone who is only watching", async ({ browser, page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const tableId = await createTable(page, "Host", "e2e-kick-watcher");
+  await page.getByRole("button", { name: "Deal cards →" }).click();
+  await page.waitForURL(/\/table\//);
+  const watcher = await joinInNewPage(browser, tableId, "Wes");
+  await watcher.getByRole("button", { name: "Just watch" }).click();
+
+  await expect(page.getByText("Watching:")).toBeVisible();
+  await expect(watcher.getByText("you", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Remove Wes" }).click();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(page.getByText("Watching:")).toHaveCount(0);
+});

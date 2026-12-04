@@ -1686,6 +1686,14 @@
             },
             "title": "Waiting",
             "type": "array"
+          },
+          "watching": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/WatcherPublic"
+            },
+            "title": "Watching",
+            "type": "array"
           }
         },
         "required": [
@@ -3966,6 +3974,14 @@
             },
             "title": "Waiting",
             "type": "array"
+          },
+          "watching": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/WatcherPublic"
+            },
+            "title": "Watching",
+            "type": "array"
           }
         },
         "required": [
@@ -4158,6 +4174,25 @@
           "placeDue"
         ],
         "title": "WaitingPublic",
+        "type": "object"
+      },
+      "WatcherPublic": {
+        "description": "Someone at the table only to watch.",
+        "properties": {
+          "clientId": {
+            "title": "Clientid",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "clientId",
+          "name"
+        ],
+        "title": "WatcherPublic",
         "type": "object"
       }
     }

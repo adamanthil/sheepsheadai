@@ -83,7 +83,8 @@ function scoreRows(table: TableView): Row[] {
 }
 
 /** Running totals of everyone at the table, in deal order: the order
- * stays put as the deal goes round. Those waiting for a place follow. A name out of this hand is muted;
+ * stays put as the deal goes round. Those waiting for a place follow,
+ * then, in a line, those only watching. A name out of this hand is muted;
  * its total is not. */
 export default function Scoreboard({
   table,
@@ -183,6 +184,20 @@ export default function Scoreboard({
           );
         })}
       </div>
+      {table.watching.length > 0 && (
+        <div className={styles.watching}>
+          <span>Watching:</span>
+          {table.watching.map((w, i) => (
+            <React.Fragment key={w.clientId}>
+              <span>
+                {w.clientId === clientId ? "you" : w.name}
+                {i < table.watching.length - 1 && ","}
+              </span>
+              {rowControls?.(w.clientId, w.name)}
+            </React.Fragment>
+          ))}
+        </div>
+      )}
       {footer}
     </div>
   );

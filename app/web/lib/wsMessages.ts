@@ -66,6 +66,9 @@ const looseTable = z.looseObject({
       placeDue: z.boolean(),
     }),
   ),
+  watching: z
+    .array(z.object({ clientId: z.string(), name: z.string() }))
+    .default([]),
   tableSize: z.number().default(5),
   dealer: z.number().nullable().optional(),
   nextDealer: z.string().nullable().optional(),

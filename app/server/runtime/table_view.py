@@ -131,6 +131,11 @@ def public_table(table: Table) -> Dict[str, Any]:
             for client_id, conn in table.clients.items()
             if conn.waiting and conn.disconnected_at is None
         ],
+        "watching": [
+            {"clientId": client_id, "name": conn.display_name}
+            for client_id, conn in table.clients.items()
+            if conn.connected and not conn.waiting and table.place_of(client_id) is None
+        ],
         "tableSize": table.size,
         "dealer": table.dealer.number if table.dealer else None,
         "nextDealer": (

@@ -1301,6 +1301,11 @@ export interface components {
              * @default []
              */
             waiting: components["schemas"]["WaitingPublic"][];
+            /**
+             * Watching
+             * @default []
+             */
+            watching: components["schemas"]["WatcherPublic"][];
         };
         /** DealOutRequest */
         DealOutRequest: {
@@ -2083,6 +2088,11 @@ export interface components {
              * @default []
              */
             waiting: components["schemas"]["WaitingPublic"][];
+            /**
+             * Watching
+             * @default []
+             */
+            watching: components["schemas"]["WatcherPublic"][];
         };
         /** TableSizeRequest */
         TableSizeRequest: {
@@ -2146,6 +2156,16 @@ export interface components {
             name: string;
             /** Placedue */
             placeDue: boolean;
+        };
+        /**
+         * WatcherPublic
+         * @description Someone at the table only to watch.
+         */
+        WatcherPublic: {
+            /** Clientid */
+            clientId: string;
+            /** Name */
+            name: string;
         };
     };
     responses: never;
