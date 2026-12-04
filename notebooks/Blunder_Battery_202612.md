@@ -8,7 +8,7 @@ picker over-taking its partner's led queen (traced to the search's world
 sampling, which ignores what plays say about who the partner is), and
 defenders becoming too reluctant to throw points on a trick a teammate
 behind may take (family F, cause only partly found). Second-driver reads
-are still running (§9). The direction for the search is set: weight
+have finished (§4.2). The direction for the search is set: weight
 its worlds by the plays at a low exponent, from a larger pool sized per
 node (§8); it is not built. Whether training adopts a stop rule from the
 battery is undecided (§10).**
@@ -243,6 +243,30 @@ driver (2.0 g5 differs by 8 and 14 points on two cells, 30M by 9 on the
 over-take). How often a cell comes up also varies by model (over_trump
 wrong 2.4 per 100 deals for 30M, 4.2 for θ₀), so points estimates should
 use the model's own incidence. `driver_incidence.txt` has every cell.
+
+### 4.2 The 1.0 line read on three drivers' decisions
+
+θ₀–θ₆ were also read on the θ₀-driven and g5-driven sets (20,000 deals per
+mode each). Deployed probability of the named play, %, θ₀ → θ₆:
+
+| Cell | θ₆-driven | θ₀-driven | g5-driven |
+|---|---|---|---|
+| over_trump wrong | 30.5 → 13.1 | 27.3 → 10.4 | 27.2 → 12.8 |
+| over_trump control | 93.1 → 96.1 | 93.3 → 96.0 | 94.0 → 96.9 |
+| schmear wrong | 59.0 → 15.0 | 60.5 → 26.9 | 57.0 → 18.9 |
+| schmear control | 79.7 → 75.8 | 86.1 → 82.4 | 84.5 → 83.5 |
+| over_take wrong | 41.9 → 69.8 | 48.2 → 73.2 | 43.0 → 72.3 |
+| F beater_behind | 64.2 → 32.8 | 65.3 → 31.8 | 63.2 → 31.6 |
+| trump_lead control | 98.8 → 95.7 | 98.8 → 96.2 | 98.7 → 96.6 |
+
+Every trend keeps its direction and roughly its size, so the battery does
+not depend on θ₆ having chosen the decisions. The schmear wrong cell ends
+higher on θ₀'s deals (27% against 15%); it holds only 144 decisions there.
+
+**The verdict labels are not stable.** Labelling each θₖ → θₖ₊₁ step on
+the three sets gave the same label in 14 of 24 family-steps: over_take and
+trump_lead 5 of 6 each, over_trump 3 of 6, schmear 1 of 6. The smaller
+sets and the missing tolerance (§10) both contribute.
 
 ## 5. What each blunder costs
 
@@ -497,8 +521,6 @@ hold.
 
 ## 9. Still running
 
-- θ₀–θ₆ read on the θ₀-driven and g5-driven node sets, to see whether
-  the trends in §4 keep their size on other models' decisions.
 - The gate of §8.4: the search verdict on 880 battery nodes with plays
   weighted at β 0.25 and a fixed pool of four times the worlds.
 
@@ -514,6 +536,8 @@ Known problems with the verdict as built:
   the control fell 0.2 points while the wrong cell fell 2.2. On 100,000
   deals a tenth of a point is significant. A tolerance of about one
   point on the control is needed.
+- **Labels change with the node set.** The same training step got the
+  same label on three sets of deals only 14 times of 24 (§4.2).
 - **Probability, not points.** The verdict treats every cell alike.
   Pricing reads in points (§5) would rank them.
 - **Two families would mislead a stop rule.** The teacher pushes
