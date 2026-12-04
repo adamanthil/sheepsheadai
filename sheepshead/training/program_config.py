@@ -160,7 +160,7 @@ class PolicyIterationConfig:
     pool_max_worlds: int = 2048
     # Let the policy choose the picker's bury in the search's worlds instead
     # of a random one (Blunder_Battery_202612 section 9; about +20%).
-    policy_discards: bool = False
+    policy_discards: bool = True
     # The committee's batched encodes on another device ("mps"). None
     # keeps them on CPU, which measured 13-20% faster on perceiver-recall-v2
     # with history-oracle leaves (2026-11-29, M1 Max; identical nodes).

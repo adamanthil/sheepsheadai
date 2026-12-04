@@ -457,7 +457,6 @@ def test_an_orphaned_stage_keeps_the_lock(tmp_path, monkeypatch):
 
 def test_a_partial_corpus_is_resumed_not_restarted(tmp_path, monkeypatch):
     p = _program(tmp_path, monkeypatch)
-    p.cfg.policy_iteration.policy_discards = True
     corpus_dir = os.path.join(p.paths.iter_dir(1), "corpus")
     os.makedirs(corpus_dir)
     with open(os.path.join(corpus_dir, "manifest.json"), "w") as f:
@@ -475,7 +474,8 @@ def test_a_partial_corpus_is_resumed_not_restarted(tmp_path, monkeypatch):
     assert "--resume" in cmds[0]
     # The 2.0 corpus searches leasters.
     assert "--search-leasters" in cmds[0]
-    # Its search weights worlds by plays, from pools sized by ESS.
+    # Its search weights worlds by plays, from pools sized by ESS, and lets
+    # the policy choose the picker's bury.
     for flag in ("--play-weight-exponent", "--pool-ess-fraction"):
         assert cmds[0][cmds[0].index(flag) + 1] == "0.25"
     assert "--policy-discards" in cmds[0]
