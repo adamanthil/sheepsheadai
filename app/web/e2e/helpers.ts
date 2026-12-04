@@ -1,4 +1,9 @@
-import { expect, type Browser, type Page } from "@playwright/test";
+import {
+  expect,
+  type Browser,
+  type BrowserContextOptions,
+  type Page,
+} from "@playwright/test";
 
 /** Create a table from the home page and land in its waiting room. Returns
  * the table id. */
@@ -96,8 +101,9 @@ export async function joinInNewPage(
   browser: Browser,
   tableId: string,
   name: string,
+  device: BrowserContextOptions = {},
 ): Promise<Page> {
-  const context = await browser.newContext();
+  const context = await browser.newContext(device);
   const page = await context.newPage();
   const res = await page.request.post(`${apiBase}/api/tables/${tableId}/join`, {
     data: { display_name: name },

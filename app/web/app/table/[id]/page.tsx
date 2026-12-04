@@ -65,6 +65,7 @@ import {
   placeAtSeat,
   placeName,
   placeNumbered,
+  placeOf,
   placesSittingOut,
   listNames,
 } from "../../../lib/places";
@@ -588,6 +589,13 @@ export default function TablePage() {
           onDealOut: (on: boolean) => void setDealOut(on),
         }
       : null;
+  // A newcomer waiting on a seat at the next deal may give the wait up.
+  const justWatch =
+    !myPlace &&
+    !lastState.homeOccupant &&
+    placeOf(table, lastState.queuedOccupant)
+      ? () => void setDealOut(true)
+      : null;
   const placesTaken = table.places.filter((p) => p.state !== "left").length;
   const dealerPlace = placeNumbered(table, table.dealer);
   const nextDealerPlace = placeNumbered(table, table.nextDealer);
@@ -701,6 +709,7 @@ export default function TablePage() {
             leave={leave}
             close={close}
             dealOut={dealOut}
+            justWatch={justWatch}
             thisHand={thisHand}
             tableSize={
               isHost

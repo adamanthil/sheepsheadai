@@ -21,6 +21,8 @@ interface TableMenuProps {
   close: CloseControls | null;
   /** Only with a place of your own. */
   dealOut: DealOutControls | null;
+  /** For a newcomer due a seat at the next deal: give the wait up. */
+  justWatch: (() => void) | null;
   /** Who deals this hand, who sits it out, and who deals next. */
   thisHand: { dealer: string; sittingOut: string[]; nextDealer: string } | null;
   /** Host only: how many may sit at the table. */
@@ -38,6 +40,8 @@ const ICONS = {
   leave: "M8 4H4v12h4M12 6l4 4-4 4M16 10H8",
   close: "M7.5 7.5l5 5M12.5 7.5l-5 5",
   dealOut: "M6.5 3.5h7v13h-7z",
+  watch:
+    "M2.5 10s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5zM10 8a2 2 0 1 0 0 4 2 2 0 0 0 0-4z",
   size: "M4 6h12M4 10h12M4 14h12M7 4v4M13 8v4M9 12v4",
 };
 
@@ -52,6 +56,7 @@ export default function TableMenu({
   leave,
   close,
   dealOut,
+  justWatch,
   thisHand,
   tableSize,
   onClose,
@@ -250,6 +255,20 @@ export default function TableMenu({
         <span className={styles.grow}>Scores</span>
       </button>
       {dealOutRow}
+      {justWatch && (
+        <button
+          type="button"
+          className={styles.row}
+          onClick={() => {
+            onClose();
+            justWatch();
+          }}
+        >
+          <SheetIcon d={ICONS.watch} />
+          <span className={styles.grow}>Just watch</span>
+          <span className={styles.note}>no seat next hand</span>
+        </button>
+      )}
       {tableSize && (
         <>
           <button

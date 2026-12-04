@@ -1,12 +1,14 @@
 import React, { useState } from "react";
-import { ds } from "../../../../lib/ds";
+import { SeatAvatar, ds } from "../../../../lib/ds";
 import { useBusy } from "../../../../lib/hooks/useBusy";
 import type { TableView } from "../../../../lib/types";
 import { formatClock } from "../lib/tableSelectors";
 import { isAiSeat, isTakeableSeat, nameForSeat } from "../utils/seatMath";
 import styles from "./SpectatorBar.module.css";
 import { GAME_SEATS } from "../../../../lib/seats";
-import { placeOf, type PlaceView } from "../../../../lib/places";
+import { placeAtSeat, placeOf, type PlaceView } from "../../../../lib/places";
+import BottomSheet from "../../../components/BottomSheet";
+import sheet from "../../../components/BottomSheet.module.css";
 
 /** Time left on the acting player's turn clock, red for the last 5s. */
 function TurnClock({ secondsLeft }: { secondsLeft: number | null }) {
@@ -47,7 +49,8 @@ interface SpectatorBarProps {
 
 /** Stands in for the hand while you watch: one button per AI seat
  * that was dealt to the AI, each taking over that AI's hand where it
- * stands. A player the turn clock moved out is offered only their own seat
+ * stands (on a phone, one button opening a sheet of them, the bar being
+ * a single line there). A player the turn clock moved out is offered only their own seat
  * back while its AI still holds it (the server enforces both rules). A
  * newcomer who joined mid-hand is told whose seat they get at the next
  * deal, with Take seat now and Just watch as the quieter options. A
@@ -104,10 +107,10 @@ export default function SpectatorBar(props: SpectatorBarProps) {
       {dealChoice.label}
     </button>
   );
+  const queuedText = (seat: number) =>
+    `You take over from ${nameForSeat(seat, props.table)} next hand`;
   const queuedNote = queuedSeat !== undefined && (
-    <span className={styles.helper}>
-      You take over from {nameForSeat(queuedSeat, props.table)} next hand
-    </span>
+    <span className={styles.helper}>{queuedText(queuedSeat)}</span>
   );
   const status =
     props.waitingNote ??
@@ -136,20 +139,29 @@ export default function SpectatorBar(props: SpectatorBarProps) {
   ));
   if (props.isMobile) {
     return (
-      <div className={styles.mob}>
-        <div className={styles.mobHelper}>
-          {props.lastTrick && (
-            <span className={styles.lastTrick}>{props.lastTrick}</span>
-          )}
-          {status}
-          <TurnClock secondsLeft={props.secondsLeft} />
-        </div>
-        <div className={styles.mobRow}>
-          {queuedNote}
-          {seatButtons}
-          {dealButton}
-        </div>
-      </div>
+      <MobileBar
+        {...props}
+        status={
+          queuedSeat === undefined || props.table.closingAfterHand
+            ? status
+            : props.waitingNote
+              ? `You're in next hand · ${props.waitingNote.replace(/^W/, "w")}`
+              : queuedText(queuedSeat)
+        }
+        // Seats to choose between open a sheet; your own seat, held or
+        // earmarked, is one tap.
+        ownSeat={homeSeat ?? queuedSeats[0]}
+        isHome={homeSeat !== undefined}
+        freeSeats={
+          homeSeat === undefined && queuedSeat === undefined ? aiSeats : []
+        }
+        // Just watch, for a newcomer, is in the table menu.
+        dealChoice={queuedSeat === undefined ? dealChoice : null}
+        dealing={dealing}
+        taking={taking}
+        pressed={pressed}
+        onPress={setPressed}
+      />
     );
   }
 
@@ -168,6 +180,127 @@ export default function SpectatorBar(props: SpectatorBarProps) {
         )}
         {dealButton}
       </div>
+    </div>
+  );
+}
+
+type Busy = ReturnType<typeof useBusy>;
+
+interface MobileBarProps extends SpectatorBarProps {
+  status: string;
+  /** Your own seat to sit back down in now, if the AI holds one. */
+  ownSeat: number | undefined;
+  /** It is the seat the turn clock moved you out of. */
+  isHome: boolean;
+  /** AI seats anyone may take. */
+  freeSeats: number[];
+  dealChoice: { label: string; out: boolean } | null;
+  dealing: Busy;
+  taking: Busy;
+  pressed: number | null;
+  onPress: (seat: number) => void;
+}
+
+/** The phone's bar: one line under the table, what is happening on the
+ * left and at most one thing to do on the right. Choosing among free
+ * seats happens in a sheet. */
+function MobileBar(props: MobileBarProps) {
+  const [choosing, setChoosing] = useState(false);
+  const { taking, dealing, dealChoice, ownSeat, freeSeats } = props;
+  const take = (seat: number) => {
+    props.onPress(seat);
+    void taking.run(() => props.onTakeSeat(seat), { hold: true });
+  };
+  let action: React.ReactNode = null;
+  if (ownSeat !== undefined) {
+    action = (
+      <button
+        className={`${ds.btn} ${ds.btnSm} ${props.isHome ? ds.btnAccent : ds.btnGhost} ${taking.busy ? ds.btnBusy : ""}`}
+        onClick={() => take(ownSeat)}
+        disabled={taking.busy}
+        aria-busy={taking.busy}
+      >
+        {props.isHome ? "Take back seat" : "Sit now"}
+      </button>
+    );
+  } else if (freeSeats.length) {
+    action = (
+      <button
+        className={`${ds.btn} ${ds.btnSm} ${ds.btnAccent}`}
+        onClick={() => setChoosing(true)}
+        aria-haspopup="dialog"
+      >
+        Take a seat
+      </button>
+    );
+  } else if (dealChoice) {
+    action = (
+      <button
+        className={`${ds.btn} ${ds.btnSm} ${dealChoice.out ? ds.btnGhost : ds.btnAccent} ${dealing.busy ? ds.btnBusy : ""}`}
+        onClick={() => void dealing.run(() => props.onDealOut(dealChoice.out))}
+        disabled={dealing.busy}
+        aria-busy={dealing.busy}
+      >
+        {dealChoice.label}
+      </button>
+    );
+  }
+  return (
+    <div className={styles.mob}>
+      {props.lastTrick && (
+        <span className={styles.lastTrick}>{props.lastTrick}</span>
+      )}
+      <div className={styles.mobStatus}>
+        {props.status}
+        <TurnClock secondsLeft={props.secondsLeft} />
+      </div>
+      {action}
+      {choosing && freeSeats.length > 0 && (
+        <BottomSheet label="Take a seat" onClose={() => setChoosing(false)}>
+          <div className={sheet.head}>
+            <span className={sheet.title}>Take a seat</span>
+            <span className={styles.sheetSub}>
+              You take over the AI&rsquo;s hand where it stands.
+            </span>
+          </div>
+          {freeSeats.map((seat) => {
+            const place = placeAtSeat(props.table, seat);
+            const name = nameForSeat(seat, props.table);
+            const busy = taking.busy && seat === props.pressed;
+            return (
+              <div key={seat} className={sheet.row}>
+                <SeatAvatar
+                  name={name}
+                  isAI
+                  account={place?.account ?? null}
+                  size={30}
+                />
+                <span className={`${sheet.grow} ${styles.sheetWho}`}>
+                  <span className={ds.nameClamp}>{name}</span>
+                  <span className={ds.overline}>Seat {seat}</span>
+                </span>
+                <button
+                  className={`${ds.btn} ${ds.btnAccent} ${busy ? ds.btnBusy : ""}`}
+                  onClick={() => take(seat)}
+                  disabled={taking.busy}
+                  aria-busy={busy}
+                  aria-label={`Sit in seat ${seat}, ${name}`}
+                >
+                  Sit
+                </button>
+              </div>
+            );
+          })}
+          <div className={sheet.rule} />
+          <button
+            type="button"
+            className={`${sheet.row} ${sheet.cancel}`}
+            onClick={() => setChoosing(false)}
+          >
+            <span className={sheet.grow}>Back to the table</span>
+          </button>
+        </BottomSheet>
+      )}
     </div>
   );
 }
