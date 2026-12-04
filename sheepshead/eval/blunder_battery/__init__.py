@@ -1,8 +1,8 @@
 """The blunder battery: how often a policy makes a few known mistakes, read
 on a frozen set of decisions so that checkpoints compare state for state.
 
-A match score cannot see these mistakes: each is worth a few thousandths
-of a point per deal, below what a head-to-head read resolves. Each FAMILY
+A match score cannot see these mistakes: each moves the score by a few
+thousandths per deal, below what a head-to-head read resolves. Each FAMILY
 here names one kind of decision and splits it into cells: a WRONG cell,
 where the named play loses and its probability should fall toward zero,
 and a CONTROL cell, where the same play is right and its probability must
@@ -17,8 +17,8 @@ The pieces, in the order data flows through them:
   family names is frozen as a node.
 - ``policy_read``: a probe checkpoint replays those deals and reports its
   probability of the named play at each node.
-- ``value_read`` and ``points``: both plays played out at the nodes, and what
+- ``value_read`` and ``prices``: both plays played out at the nodes, and what
   that makes each cell worth.
 - ``verdict``: two reads compared cell by cell, and each family's change in
-  points.
+  score.
 """

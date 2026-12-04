@@ -427,7 +427,7 @@ their effective number is a quarter of its iterations (at most 2,048). Settings,
 `PolicyIterationConfig`: `play_weight_exponent` 0.25, `policy_discards` on,
 `pool_ess_fraction` 0.25, `pool_max_worlds` 2,048.
 
-- **Evidence** (1.0's θ₅ as the teacher, points, against playing the hands out). The
+- **Evidence** (1.0's θ₅ as the teacher, in game score, against playing the hands out). The
   over-take: search said +0.76, now −1.00; played out −1.24. Throwing the points:
   search said −0.06 with the plays weighted, now +0.06; played out +0.10. The other
   judged plays keep their sign.

@@ -1,8 +1,8 @@
-"""What each cell is worth, so reads compare in points and not only in
-probabilities.
+"""What each cell is worth, so reads compare in score and not only in
+probabilities. Score is what a seat wins or loses in a hand, not card points.
 
 A cell's PRICE is how often its decision comes up times what the named play
-scores against the alternative (``value_read``): points per 100 deals for the
+scores against the alternative (``value_read``): score per 100 deals for the
 acting seat if it always made the play. Policies differ in how often they make
 it, so a policy collects the price times its probability.
 """
@@ -19,7 +19,7 @@ Prices = dict[tuple[str, str], float]
 
 
 def cell_prices(node_set: NodeSet, values: ValueRead) -> Prices:
-    """Points per 100 deals from always making the named play, by (family,
+    """Score per 100 deals from always making the named play, by (family,
     cell). Cells with no valued node have no price."""
     nodes: dict[tuple[str, str], int] = {}
     for _, node in node_set.nodes():
@@ -31,10 +31,10 @@ def cell_prices(node_set: NodeSet, values: ValueRead) -> Prices:
     }
 
 
-def points_missed(
+def score_missed(
     family: Family, prices: Prices, rates: dict[tuple[str, str], float]
 ) -> float | None:
-    """Points per 100 deals the policy leaves on the table in ``family``,
+    """Score per 100 deals the policy leaves on the table in ``family``,
     against making the named play exactly where it pays. Where the seat cannot
     see which cell it is in, against the better of always and never. None if
     the family has no price."""

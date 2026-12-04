@@ -20,7 +20,7 @@
     uv run python -m sheepshead.eval.blunder_battery value-report \
         --nodes runs/blunder_battery/nodes.jsonl runs/blunder_battery/value.json
 
-    # 4. One or more reads side by side: rates, points missed, and the change
+    # 4. One or more reads side by side: rates, score missed, and the change
     #    between consecutive reads with each family's verdict.
     uv run python -m sheepshead.eval.blunder_battery report \
         --nodes runs/blunder_battery/nodes.jsonl \
@@ -35,8 +35,8 @@ import argparse
 
 from sheepshead.eval.blunder_battery.families import FAMILIES
 from sheepshead.eval.blunder_battery.node_set import NodeSet, Scan, build
-from sheepshead.eval.blunder_battery.points import cell_prices, points_missed
 from sheepshead.eval.blunder_battery.policy_read import Read, read
+from sheepshead.eval.blunder_battery.prices import cell_prices, score_missed
 from sheepshead.eval.blunder_battery.value_read import (
     ValueRead,
     cell_values,
@@ -97,10 +97,10 @@ def _report(args: argparse.Namespace) -> None:
                 f"  {cell.kind.value:9s}{cell.name:33s}{n:7d}{n * per_100:11.2f}{row}"
             )
     prices = cell_prices(node_set, ValueRead.load(args.value))
-    print("\npoints missed per 100 deals, against the best play in each decision")
+    print("\nscore missed per 100 deals, against the best play in each decision")
     for family in FAMILIES:
         missed = [
-            points_missed(family, prices, {k: p for k, (_, p, _) in rates[x].items()})
+            score_missed(family, prices, {k: p for k, (_, p, _) in rates[x].items()})
             for x in labels
         ]
         if None not in missed:
@@ -114,11 +114,9 @@ def _report(args: argparse.Namespace) -> None:
                 f"  {c.family:21s}{c.kind.value:9s}{c.cell:33s}"
                 f"{100 * c.change:+7.1f}  [{100 * c.lower:+6.1f}, {100 * c.upper:+6.1f}]  {mark}"
             )
-        print("  in points per 100 deals, with standard errors")
+        print("  in score per 100 deals, with standard errors")
         for f in family_changes(node_set, reads[base], reads[arm], prices):
-            print(
-                f"  {f.family:21s}{f.points:+7.2f} ± {f.error:.2f}  {f.verdict.value}"
-            )
+            print(f"  {f.family:21s}{f.score:+7.2f} ± {f.error:.2f}  {f.verdict.value}")
 
 
 def _value(args: argparse.Namespace) -> None:
@@ -163,7 +161,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--workers", type=int, default=8)
     r.add_argument("--out", required=True, help="read file to write")
     r.set_defaults(run=_read)
-    p = commands.add_parser("report", help="rates, points missed and changes of reads")
+    p = commands.add_parser("report", help="rates, score missed and changes of reads")
     p.add_argument("--nodes", required=True, help="node set file")
     p.add_argument("--value", required=True, help="value read file that prices cells")
     p.add_argument("reads", nargs="+", metavar="LABEL=READ", help="in order")
