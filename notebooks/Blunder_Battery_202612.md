@@ -1,7 +1,8 @@
 # The Blunder Battery and What It Found — December 2026
 
-**Status (2026-12-04): validation complete, decisions open. The battery
-is built. The instrument repeats, and no cell's label changes sign
+**Status (2026-12-04): validation complete. The battery is built and stays
+an informative read (operator, 2026-12-04: no gate, no automatic
+extension). The instrument repeats, and no cell's label changes sign
 when the hands are played out under three different continuations. It
 found two places where the 1.0 search teacher taught the wrong thing: the
 picker over-taking its partner's led queen (traced to the search's world
@@ -9,8 +10,8 @@ sampling, which ignores what plays say about who the partner is), and
 defenders becoming too reluctant to throw points on a trick a teammate
 behind may take (family F, cause only partly found). Weighting the
 search's worlds by the plays corrects the first and barely moves the
-second (§8.4). Whether training adopts a stop rule from the
-battery is undecided (§10).**
+second (§8.4); it is built and set in the 2.0 program config. Family F's cause
+is being traced (§9).**
 
 A match score cannot see corner-case mistakes: each is worth a few
 thousandths of a point per deal, below what a head-to-head read resolves.
@@ -385,7 +386,7 @@ world: the seat behind is sampled from the raw policy in the search and
 plays its likeliest card in the played-out read, and the search reads a
 leaf value after one further play.
 
-## 8. Weighting the search's worlds by the plays (direction set, not built)
+## 8. Weighting the search's worlds by the plays (built)
 
 Who the partner is is a fact about card location (the called ace or the
 jack of diamonds), so no role-specific logic is needed. Weight each
@@ -543,32 +544,64 @@ is the cell's value from §3.1.
   −0.12 (paired change +0.04 ± 0.02) against +0.08 played out. Weighting
   closes about a sixth of the gap, so policy iteration would still teach
   defenders to hold back.
-- **Not covered:** 2.0's own policy as the teacher, leasters, the
-  per-node pool rule, and whether a distilled model improves.
+- **Not covered by the gate:** 2.0's own policy as the teacher, leasters,
+  and whether a distilled model improves.
+
+### 8.5 As built
+
+`ISMCTSConfig` has `play_weight_exponent`, `pool_ess_fraction` and
+`pool_max_worlds`, off by default; `distill_corpus` takes them as flags and
+the program config sets 0.25, 0.25 and 2,048. Default searches are
+bit-identical to before. On the 200 over_take nodes the built search gives
+−1.06 ± 0.11 at the wrong cell and +0.60 ± 0.17 at the control, as the gate
+did. At 14 random 2.0 (g5) decisions it took 1.35 times the CPU time, and
+one process peaked at 2.3 GB.
 
 ## 9. Still running
 
-Nothing.
+Family F's cause. `analysis/f_ladder.py` values the same 600 decisions and
+the same two cards under variants of the search: sampled worlds or the real
+deal, the early leaf value or playing to the end, sampled or likeliest plays
+by every seat, and with or without the search optimising later plays.
 
-## 10. The verdict rule and a stop rule (undecided)
+## 10. The verdict, and why there is no stop rule
 
-The proposed amendment to the program's stop rule: an iteration is not
-counted flat while any family is GAINING and none shows a BLANKET PUSH.
-It could only extend training, never stop it early.
+**Decision (operator, 2026-12-04):** the battery informs. It is not a gate
+and does not extend or stop training.
 
-Known problems with the verdict as built:
+The verdict as built has three problems. It has no tolerance, so on 100,000
+deals a tenth of a point is "significant" (θ₅→θ₆ over_trump is called a
+blanket push for a 0.2 point fall in the control against a 2.2 point fall in
+the wrong cell). It changes with the node set (14 of 24 steps agree, §4.2).
+It treats every cell alike, whatever the mistake costs.
 
-- **No tolerance.** θ₅→θ₆ over_trump is labelled a blanket push because
-  the control fell 0.2 points while the wrong cell fell 2.2. On 100,000
-  deals a tenth of a point is significant. A tolerance of about one
-  point on the control is needed.
-- **Labels change with the node set.** The same training step got the
-  same label on three sets of deals only 14 times of 24 (§4.2).
-- **Probability, not points.** The verdict treats every cell alike.
-  Pricing reads in points (§5) would rank them.
-- **Two families would mislead a stop rule.** The teacher pushes
-  over_take and family F the wrong way, so more iterations make them
-  worse. A rule that extends training on "gaining" cannot fix these.
+**Proposal: price the change in points.** A family's change between two
+reads is, summed over its cells, how often the decision comes up × the
+played-out value of the named play × the change in its probability: points
+per 100 deals for the acting seat. Better or worse needs a change past a
+tolerance and a 90% interval that excludes zero. A control that falls with
+the wrong cell now nets out, so "blanket push" is no longer needed.
+
+Tested on the 24 θₖ→θₖ₊₁ steps of the judged families, the three node sets
+agree on (`analysis/points_verdict.py`):
+
+| Verdict | Steps where all three sets agree | Sets that contradict (better against worse) |
+|---|---|---|
+| Labels as built | 14 of 24 | not counted |
+| Points, no tolerance | 21 of 24 | 1 |
+| Points, tolerance 0.02 | 21 of 24 | 1 |
+| Points, tolerance 0.05 | 19 of 24 | 0 |
+| Points, tolerance 0.1 | 22 of 24 | 0 |
+
+Contradictions are counted over the 30 steps with family F. Most of the gain
+comes from the pricing. The tolerance mostly moves borderline steps to
+"flat", and the threshold was chosen after seeing these numbers. 0.05 is
+the suggestion: the smallest that never contradicts. The θ₆-set values are
+the prices on every set, so they are not themselves part of the test.
+
+In points the 1.0 line shows something the probabilities hid: trump_lead
+gained 0.2 over θ₀→θ₄, then lost 0.11 at θ₅ and 0.12 at θ₆, as the
+partner's trump lead fell.
 
 ## 11. Recommendations
 
@@ -586,13 +619,11 @@ Known problems with the verdict as built:
 7. **Report family F as points against always schmearing,** not as a
    wrong and control pair.
 8. **Weight the search's worlds by the plays before 2.0's first policy
-   iteration.** It corrects the over-take, the largest judged loss.
+   iteration.** It corrects the over-take, the largest judged loss. Set in
+   the program config (§8.5); the live run needs the code and a relaunch.
 9. **Find the rest of family F's cause before that iteration too.** It
    costs more than the judged blunders together and weighting does not
    fix it. The two untested candidates are in §7.2.
-10. **Do not attach a stop rule to the verdict labels yet.** They change
-    with the node set (§4.2). Use the battery as a report until items 6
-    and 7 are in and the labels repeat.
+10. **Keep the battery as a report** (decided, §10).
 
-Items 1–7, the stop rule and the orchestrator wiring are the operator's
-decisions and are not implemented.
+Items 1–7 are not implemented.
