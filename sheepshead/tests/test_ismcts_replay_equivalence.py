@@ -231,6 +231,66 @@ def test_play_weight_exponent_scales_only_the_plays():
     assert len(labels) == 2
 
 
+@pytest.mark.parametrize(
+    "ess_fraction, max_worlds, expected",
+    [
+        (0.0, 2048, 64),  # sizing off: one world per iteration
+        (0.1, 2048, 64),  # the first pool already reaches the target
+        (0.25, 2048, 128),  # grown until ESS is a quarter of the iterations
+        (0.5, 100, 100),  # stopped by the cap
+        (0.5, 32, 64),  # a cap below the iterations never shrinks the pool
+    ],
+)
+def test_search_pool_grows_to_its_ess_target(
+    monkeypatch, ess_fraction, max_worlds, expected
+):
+    """One world in eight carries all the weight, so a pool of n worlds has
+    an effective sample size of n / 8."""
+    teacher = ISMCTSTeacher(
+        fresh_agent(),
+        ISMCTSConfig(pool_ess_fraction=ess_fraction, pool_max_worlds=max_worlds),
+    )
+    monkeypatch.setattr(
+        teacher,
+        "_build_pool",
+        lambda game, observer, forced_public, n: [
+            (None, {}, 0.0 if i % 8 == 0 else -50.0) for i in range(n)
+        ],
+    )
+    pool = teacher._build_search_pool(None, 1, [], 64)
+    assert len(pool) == expected
+
+
+@pytest.mark.parametrize("committee", [False, True])
+def test_both_searches_use_the_grown_pool(monkeypatch, committee):
+    """A grown pool adds worlds and leaves the iterations alone."""
+    _seed()
+    config = ISMCTSConfig(pool_ess_fraction=0.5, pool_max_worlds=64)
+    config.iters["play"] = 32
+    teacher = ISMCTSTeacher(fresh_agent(), config)
+    build = teacher._build_pool
+
+    def one_world_carries_the_weight(*args):
+        (world, memory, _), *rest = build(*args)
+        return [(world, memory, 50.0), *rest]
+
+    monkeypatch.setattr(teacher, "_build_pool", one_world_carries_the_weight)
+    game = Game(partner_selection_mode=PARTNER_BY_CALLED_ACE, seed=3)
+    node = _drive_to_node(game, random.Random(SEED), "play")
+    assert node is not None
+    observer, forced_public = node
+    if committee:
+        (result,) = teacher.search_committee(
+            game, observer, forced_public, [random.Random(7)], d_rollout=1
+        )
+    else:
+        result = teacher.search(
+            game, observer, forced_public, random.Random(7), d_rollout=1
+        )
+    assert result["n_iter"] == 64
+    assert sum(result["root_n"].values()) <= 32
+
+
 def _find_corruptible_node_and_deal(agent, rng):
     """A play node plus (good_deal, corrupted_deal): the corrupted deal removes
     from a non-observer, non-picker seat the card it is recorded to play and

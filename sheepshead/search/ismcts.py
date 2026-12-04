@@ -382,6 +382,12 @@ class ISMCTSConfig:
     # effective worlds; 0.25 corrects the belief and keeps more of them
     # (notebooks/Blunder_Battery_202612.md section 8).
     play_weight_exponent: float = 0.0
+    # Belief-pool size. The pool starts at one world per iteration and, while
+    # its effective sample size is below this share of the iterations, grows
+    # to at most ``pool_max_worlds`` (never below the iterations). 0 keeps
+    # one world per iteration.
+    pool_ess_fraction: float = 0.0
+    pool_max_worlds: int = 2048
     # Deterministic uniform mix into the ROOT prior only:
     # P_root(a) = (1 - f) * P(a) + f / n_legal. Guarantees the search explores
     # *every* root option even when the (possibly collapsed / leaked) policy
@@ -463,6 +469,10 @@ class ISMCTSConfig:
         if self.play_weight_exponent < 0:
             raise ValueError(
                 f"play_weight_exponent must be >= 0, got {self.play_weight_exponent}"
+            )
+        if not 0 <= self.pool_ess_fraction < 1:
+            raise ValueError(
+                f"pool_ess_fraction must be in [0, 1), got {self.pool_ess_fraction}"
             )
         if self.batch_size < 1:
             raise ValueError(f"batch_size must be >= 1, got {self.batch_size}")
@@ -983,7 +993,7 @@ class ISMCTSTeacher:
         # belief from visit allocation: weighting the tree counts directly would
         # collapse the effective visit budget to the (low, mid-game) ESS and the
         # target would just echo the policy. ESS is reported for the abort gate.
-        pool = self._build_pool(real_game, observer, forced_public, m_iters)
+        pool = self._build_search_pool(real_game, observer, forced_public, m_iters)
         ess = self._pool_ess(pool)
         if pool:
             probs = self._pool_probs(pool)
@@ -1036,7 +1046,7 @@ class ISMCTSTeacher:
             ctx.qmax = -math.inf
             ctx.fail = defaultdict(int)
             self._load_replicate(ctx)
-            ctx.pool = self._build_pool(
+            ctx.pool = self._build_search_pool(
                 real_game, observer, list(forced_public), m_iters
             )
             ctx.ess = self._pool_ess(ctx.pool)
@@ -1121,6 +1131,24 @@ class ISMCTSTeacher:
             )
             self._save_replicate(ctx)
         return results
+
+    def _build_search_pool(self, real_game, observer, forced_public, n_iters):
+        """The pool a search of ``n_iters`` iterations draws from: one world per
+        iteration, grown toward ``config.pool_ess_fraction``. Each growth step
+        assumes the worlds so far are typical, and is at least a batch wide."""
+        config = self.config
+        pool = self._build_pool(real_game, observer, forced_public, n_iters)
+        target = config.pool_ess_fraction * n_iters
+        dealt = n_iters
+        while pool and dealt < config.pool_max_worlds:
+            ess = pool_ess(pool)
+            if ess >= target:
+                break
+            wanted = math.ceil(dealt * target / ess) - dealt
+            step = min(max(wanted, config.batch_size), config.pool_max_worlds - dealt)
+            pool += self._build_pool(real_game, observer, forced_public, step)
+            dealt += step
+        return pool
 
     def _build_pool(self, real_game, observer, forced_public, n_worlds):
         """Sample up to ``n_worlds`` determinized worlds and rebuild all of them
