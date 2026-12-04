@@ -364,6 +364,10 @@ def stage_policy_iteration() -> dict:
         "--iters-schedule",
         "t0-lead:16",
         "--search-leasters",
+        "--play-weight-exponent",
+        "0.25",
+        "--pool-ess-fraction",
+        "0.25",
     ]
     try:
         if distill_corpus.main() != 0:
