@@ -223,6 +223,27 @@ What the reads say:
   49% with its control holding, schmear control up 15 points, and a
   defender's first-trick trump lead at 7.0% from 0.5%.
 
+### 4.1 Does it depend on θ₆ driving the deals
+
+Four other checkpoints drove their own 20,000 deals per mode. The table
+compares each model's own games with its argmax read on the frozen θ₆
+nodes: the percentage playing the named card (own games / frozen set).
+
+| Cell | 30M | θ₀ | θ₃ | θ₆ | 2.0 g5 |
+|---|---|---|---|---|---|
+| over_trump wrong | 8 / 9 | 28 / 31 | 18 / 20 | 12 / 13 | 42 / 50 |
+| over_take wrong | 26 / 17 | 48 / 42 | 67 / 64 | 69 / 70 | 45 / 49 |
+| F beater_behind | 80 / 78 | 68 / 67 | 38 / 38 | not built | 72 / 72 |
+| schmear visible_loss | 5 / 6 | 16 / 16 | 3 / 3 | 1 / 1 | 24 / 22 |
+| called_suit_lead | 95 / 94 | 99 / 99 | 100 / 100 | 100 / 100 | 61 / 75 |
+
+The frozen set predicts on-policy behavior, and the 1.0 line's trends
+hold in each model's own games. It is less exact for a model unlike the
+driver (2.0 g5 differs by 8 and 14 points on two cells, 30M by 9 on the
+over-take). How often a cell comes up also varies by model (over_trump
+wrong 2.4 per 100 deals for 30M, 4.2 for θ₀), so points estimates should
+use the model's own incidence. `driver_incidence.txt` has every cell.
+
 ## 5. What each blunder costs
 
 Each node's deployed probability of the named play times the played-out
@@ -363,45 +384,59 @@ of per-play probabilities collapsed ESS to about 1
 (`ISMCTS_Teacher_Refactor_Plan.md`, "scheme C"). A low exponent was not
 tried.
 
-### 8.1 Exponent, floor and pool size (partial)
+### 8.1 Exponent, floor and pool size
 
 `analysis/pool_weights.py` builds one 1,024-world pool per node with the
 θ₅ teacher and scores a grid of exponents and uniform floors. Over-take
-wrong cell, 21 nodes so far, all with the leader as the true partner:
+wrong cell, 80 nodes, the leader the true partner at 98.8%:
 
 | Weighting | Leader is the partner | ESS of 256 worlds (median, worst tenth) | ESS of 1,024 |
 |---|---|---|---|
-| Bids only (now) | 26.5% | 182, 125 | 743, 508 |
-| β 0.25 | 95.3% | 46, 20 | 180, 70 |
-| β 0.25, floor 1% | 63.4% | 85, 57 | 335, 234 |
-| β 0.25, floor 5% | 53.8% | 114, 82 | 436, 330 |
-| β 0.5, floor 1% | 88.3% | 38, 16 | 156, 73 |
-| β 1 | 100% | 25, 5 | 106, 21 |
+| Bids only (now) | 30% | 169, 118 | 675, 484 |
+| β 0.25 | 92% | 43, 25 | 183, 92 |
+| β 0.25, floor 1% | 65% | 84, 51 | 335, 213 |
+| β 0.5 | 98% | 31, 12 | 129, 51 |
+| β 0.5, floor 1% | 88% | 41, 18 | 163, 73 |
+| β 1 | 99% | 21, 5 | 89, 22 |
 
 - **A floor undoes a low exponent.** The correction comes from defenders
   almost never leading trump, and a floor caps how much that can count.
-  If a floor is wanted, it needs a higher exponent.
-- **ESS grows in proportion to the pool.** β 0.25 with 1,024 worlds has
-  as many effective worlds here as bids alone have with 256.
-- **Family F gains less.** On the cell where a defender behind can take
-  the trick (15 nodes), the pool's belief goes from 60% (bids) to 67% at
-  β 0.25 and 77% at β 1. Plays carry only part of that information.
+- **ESS grows in proportion to the pool,** so a bigger pool buys back
+  what the weighting costs.
+- **Family F improves little.** On nodes where a defender behind can take
+  the trick (truth 100%), the pool says 55% on bids, 64% at β 0.25 and
+  71% at β 1. Where none can (truth 0%), 20%, 17% and 15%.
 
-### 8.2 What it costs (partial)
+At 56 random play decisions (the teacher's typical node), ESS of 256
+worlds is 66 on bids and 32 at β 0.25 (worst tenth 27 and 8). With 1,024
+worlds β 0.25 gives 115 (worst tenth 34).
 
-Process CPU time per search on the 2.0 model (g5), production budgets, 2
-searches so far. World building is about a quarter of a search now.
+### 8.2 What it costs
+
+Process CPU time on the 2.0 model (g5) with the production budgets, 18
+random searches, as a multiple of the search now.
 
 | Change | Search time |
 |---|---|
-| Weight the plays | 1.01× |
-| Weight the plays, pool 4× larger, same iterations | 1.97× |
-| Weight the plays, 4× the iterations | 4.23× |
+| Weight the plays | 1.00× |
+| Weight the plays, pool 4× larger, same iterations | 1.73× |
+| Weight the plays, 4× the iterations | 4.16× |
 
-More iterations would take a 2.0 corpus from about 40 hours to about 170.
-A pool sized to an ESS target pays only at the nodes that need it, so it
-should cost less than the fixed 4× pool; the estimate waits for the
-random-decision read.
+A pool sized per node to an ESS target, from those 56 decisions (pool in
+steps of 256, at most 1,024 worlds):
+
+| ESS target | Mean pool | Nodes reaching the target | Search time (estimate) |
+|---|---|---|---|
+| 32 | 1.9× | 93% | about 1.2× |
+| 64 | 2.7× | 77% | about 1.4× |
+| 100 | 3.1× | 61% | about 1.5× |
+
+A target of 64 gives each node about the ESS a median node has now on
+bids alone. It would take a 2.0 corpus from about 40 hours to about 56.
+Raising the cap to 2,048 worlds reaches the target at 93% of nodes for
+about 1.6×. These estimates assume pool building scales with the number
+of worlds, and the 56 nodes had no separate budgets for the first leads,
+which already use 512 and 1,024 worlds.
 
 ### 8.3 Prior art
 
@@ -453,11 +488,11 @@ hold.
 ## 9. Still running
 
 - The world-pool probe on the remaining cells (schmear, over_trump,
-  trump_lead), and the weighting and cost probes of §8.1 and §8.2.
-- Node sets driven by θ₀, 2.0 g5, 30M and θ₃ (20,000 deals per mode),
-  then θ₀–θ₆ read on the θ₀-driven and g5-driven sets. These answer
-  whether the trends in §4 depend on θ₆ having chosen the decisions, and
-  give each driver's own incidence of each blunder.
+  trump_lead).
+- θ₀–θ₆ read on the θ₀-driven and g5-driven node sets, to see whether
+  the trends in §4 keep their size on other models' decisions.
+- The gate of §8.4: the search verdict on 880 battery nodes with plays
+  weighted at β 0.25 and a fixed pool of four times the worlds.
 
 ## 10. The verdict rule and a stop rule (undecided)
 
