@@ -33,7 +33,7 @@
   position: relative;
 }
 
-/* Stands in for the hand while spectating (see page.tsx). */
+/* Stands in for the hand while spectating (see DesktopTable.tsx). */
 .spectatorSpacer {
   flex: 1;
 }
@@ -141,4 +141,22 @@
 .railFoot b {
   font-weight: 600;
   color: var(--ink);
+}
+
+/* Trouble with the connection, across the top. */
+.connection {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1000;
+  text-align: center;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #fff;
+  background: #92400e;
+}
+.connectionFailed {
+  background: #7f1d1d;
 }
