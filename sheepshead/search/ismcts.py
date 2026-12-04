@@ -17,10 +17,12 @@ Design (locked decisions, §3 of the plan)
   with ``Game.sample_determinization`` (honours per-seat counts, play-revealed
   voids, forced plays, called-ace placement). Worlds are *self-normalized
   importance-weighted by the bidding likelihood only* (pick / pass / call /
-  alone). Plays enter as hard void constraints inside the determinizer, never as
-  soft weights. The observer's own bidding actions cancel in self-normalization
-  (its hand is fixed), so the weight is dominated by P(picker would pick this
-  determinized hand) — exactly the inference that corrects the trick-0 bias.
+  alone). Plays enter as hard void constraints inside the determinizer and, with
+  ``play_weight_exponent`` above zero, as softened weights too (what a play says
+  about its player's cards; off by default). The observer's own actions cancel in
+  self-normalization (its hand is fixed), so the bidding weight is dominated by
+  P(picker would pick this determinized hand) — exactly the inference that
+  corrects the trick-0 bias.
 * **Selection:** PUCT with the network prior ``P(a)``. Availability-count PUCT at
   non-lead (follow-suit) play nodes — where the legal set varies across worlds —
   and plain PUCT everywhere else (the observer's own decision set is fixed).
@@ -142,9 +144,9 @@ def _is_play_action(action_id: int) -> bool:
 
 
 def is_weighted_bidding_action(action_id: int) -> bool:
-    """Scheme B: only public BIDDING actions (pick / pass / call / alone /
-    jd-partner) carry belief weight during the forced replay; plays are forced
-    but never weighted, private bury/under never weighted."""
+    """Scheme B: public BIDDING actions (pick / pass / call / alone /
+    jd-partner) carry full belief weight during the forced replay. Plays carry
+    ``ISMCTSConfig.play_weight_exponent``, private bury/under none."""
     return not _is_play_action(action_id)
 
 
@@ -259,8 +261,8 @@ class PrivateDecision:
 @dataclass(frozen=True)
 class PublicAction:
     """Director event: ``seat`` must take the recorded public ``action_id``
-    (identical across worlds). ``weighted`` marks scheme-B bidding actions
-    whose policy log-prob enters the world's belief weight."""
+    (identical across worlds). ``weighted`` marks scheme-B bidding actions,
+    whose policy log-prob enters the world's belief weight in full."""
 
     seat: int
     action_id: int
@@ -373,6 +375,13 @@ class ISMCTSConfig:
     tau_target: float = 1.0
     ess_floor: float = 4.0
     det_max_tries: int = 2000
+    # How much a public play counts toward a world's belief weight: each play's
+    # policy probability enters raised to this power (bids enter at 1). 0 is
+    # scheme B, plays as hard constraints only, which leaves the search blind
+    # to who a trump lead says the partner is. Full weight (1) leaves few
+    # effective worlds; 0.25 corrects the belief and keeps more of them
+    # (notebooks/Blunder_Battery_202612.md section 8).
+    play_weight_exponent: float = 0.0
     # Deterministic uniform mix into the ROOT prior only:
     # P_root(a) = (1 - f) * P(a) + f / n_legal. Guarantees the search explores
     # *every* root option even when the (possibly collapsed / leaked) policy
@@ -451,6 +460,10 @@ class ISMCTSConfig:
             )
         if not self.tau_target > 0:
             raise ValueError(f"tau_target must be > 0, got {self.tau_target}")
+        if self.play_weight_exponent < 0:
+            raise ValueError(
+                f"play_weight_exponent must be >= 0, got {self.play_weight_exponent}"
+            )
         if self.batch_size < 1:
             raise ValueError(f"batch_size must be >= 1, got {self.batch_size}")
         for name, mapping in (("iters", self.iters), ("max_depth", self.max_depth)):
@@ -1113,7 +1126,7 @@ class ISMCTSTeacher:
         """Sample up to ``n_worlds`` determinized worlds and rebuild all of them
         to the root by a single LOCKSTEP forced replay. Returns a list of
         ``(game_at_root, memory_snapshot, log_weight)``; ``log_weight`` is the
-        scheme-B bidding log-likelihood.
+        world's belief weight (``_belief_exponent``).
 
         Every world replays the *identical* public action sequence
         (``forced_public``) and the same per-decision structure (the private
@@ -1138,6 +1151,10 @@ class ISMCTSTeacher:
         if not deals:
             return []
         return self._build_worlds_batched(real_game, deals, forced_public, observer)
+
+    def _belief_exponent(self, event: PublicAction) -> float:
+        """The power a public action's probability enters the belief weight at."""
+        return 1.0 if event.weighted else self.config.play_weight_exponent
 
     def _fresh_world(self, real_game, deal):
         """Fresh Game with the determinized hands + blind installed (pre-replay).
@@ -1317,15 +1334,15 @@ class ISMCTSTeacher:
         else:
             action_id = event.action_id
             states, encoded = self._encode_seat_batched(games, seat, seat_memories)
-            # Weight bidding actions only (scheme B); plays are forced
-            # but never weighted. The actor head runs only here.
-            if event.weighted:
+            # The actor head runs only for actions that carry weight.
+            exponent = self._belief_exponent(event)
+            if exponent > 0:
                 valid_lists = [
                     game.players[seat - 1].get_valid_action_ids() for game in games
                 ]
                 probs = self._actor_probs_batched(encoded, states, valid_lists, seat)
                 action_probs = probs[:, action_id - 1].clamp_min(1e-8)
-                log_weights = log_weights + torch.log(action_probs)
+                log_weights = log_weights + exponent * torch.log(action_probs)
             for i, game in enumerate(games):
                 world_valid = game.players[seat - 1].get_valid_action_ids()
                 if action_id not in world_valid:
@@ -1988,10 +2005,9 @@ class ISMCTSTeacher:
 
         ``log_weight`` is the sum of policy log-probs of every forced PUBLIC
         *bidding* action (pick / pass / call / alone / jd-partner) under the
-        rebuilt memory + determinized hands (scheme B). Plays are forced (to
-        rebuild memory and reproduce the record) but never weighted. Private
-        bury/under are forced from the determinization and never weighted.
-        Equivalence with ``_build_worlds_lockstep`` is pinned by the pool
+        rebuilt memory + determinized hands (scheme B), plus each forced
+        play's times ``config.play_weight_exponent``. Private bury/under are
+        forced from the determinization and never weighted. Equivalence with ``_build_worlds_lockstep`` is pinned by the pool
         tests and the replay goldens."""
         world = self._fresh_world(real_game, deal)
         self.agent.reset_recurrent_state()
@@ -2047,9 +2063,10 @@ class ISMCTSTeacher:
             probs, _ = ctrl.get_action_probs_with_logits(
                 observation_for(player, ctrl), valid, player_id=event.seat
             )
-            if event.weighted:
+            exponent = self._belief_exponent(event)
+            if exponent > 0:
                 action_prob = float(probs[0][action_id - 1].item())
-                log_weight = math.log(max(action_prob, 1e-8))
+                log_weight = exponent * math.log(max(action_prob, 1e-8))
         if event.seat == observer:
             self._oracle.record_decision(oracle_prefix, player)
         player.act(action_id)

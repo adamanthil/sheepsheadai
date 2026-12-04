@@ -155,12 +155,16 @@ def assert_pools_equivalent(seq_pool, batched_pool, label=""):
                 )
 
 
-def test_replay_equivalence_panel():
+@pytest.mark.parametrize("play_weight_exponent", [0.0, 0.25])
+def test_replay_equivalence_panel(play_weight_exponent):
     """Sequential and lockstep builds agree world-by-world at every root
     category (the control-flow surface the unified director must cover)."""
     _seed()
     agent = fresh_agent()
-    teacher = ISMCTSTeacher(agent, ISMCTSConfig(det_max_tries=2000))
+    teacher = ISMCTSTeacher(
+        agent,
+        ISMCTSConfig(det_max_tries=2000, play_weight_exponent=play_weight_exponent),
+    )
     rng = random.Random(SEED)
     checked = 0
     for game, observer, forced_public, label in _collect_panel_nodes():
@@ -192,6 +196,39 @@ def test_replay_equivalence_panel():
                 )
         checked += 1
     assert checked >= len(_PANEL_SPECS), f"only {checked} panel nodes checked"
+
+
+def test_play_weight_exponent_scales_only_the_plays():
+    """A world's log-weight is its bids' log-likelihood plus the exponent
+    times its plays', so it is linear in the exponent; before any play the
+    exponent changes nothing."""
+    _seed()
+    agent = fresh_agent()
+    rng = random.Random(SEED)
+
+    def log_weights(game, observer, forced_public, deals, exponent):
+        teacher = ISMCTSTeacher(agent, ISMCTSConfig(play_weight_exponent=exponent))
+        pool = teacher._build_worlds_lockstep(
+            game, copy.deepcopy(deals), forced_public, observer
+        )
+        return np.array([log_weight for _, _, log_weight in pool])
+
+    labels = set()
+    for game, observer, forced_public, label in _collect_panel_nodes():
+        if label not in ("partner_ca", "play_boundary_jd") or label in labels:
+            continue
+        labels.add(label)
+        deals = [game.sample_determinization(observer, rng) for _ in range(4)]
+        bids, quarter, full = (
+            log_weights(game, observer, forced_public, deals, exponent)
+            for exponent in (0.0, 0.25, 1.0)
+        )
+        if label == "partner_ca":
+            np.testing.assert_array_equal(bids, full)
+        else:
+            assert np.all(full < bids)
+            np.testing.assert_allclose(quarter, bids + 0.25 * (full - bids), atol=1e-4)
+    assert len(labels) == 2
 
 
 def _find_corruptible_node_and_deal(agent, rng):
