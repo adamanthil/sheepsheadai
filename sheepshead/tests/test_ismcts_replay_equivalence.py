@@ -24,10 +24,20 @@ import numpy as np
 import pytest
 import torch
 
-from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, PARTNER_BY_JD, Game, turns
+from sheepshead.agent.ppo import PPOAgent
+from sheepshead.game import (
+    ACTIONS,
+    PARTNER_BY_CALLED_ACE,
+    PARTNER_BY_JD,
+    TRUMP_SET,
+    Game,
+    get_card_suit,
+    turns,
+)
 from sheepshead.search.ismcts import (
     ISMCTSConfig,
     ISMCTSTeacher,
+    PolicyDiscards,
     infer_head,
     is_private_decision,
 )
@@ -155,14 +165,20 @@ def assert_pools_equivalent(seq_pool, batched_pool, label=""):
                 )
 
 
-def test_replay_equivalence_panel():
+@pytest.mark.parametrize(
+    "play_weight_exponent, policy_discards", [(0.0, False), (0.25, False), (0.25, True)]
+)
+def test_replay_equivalence_panel(play_weight_exponent, policy_discards):
     """Sequential and lockstep builds agree world-by-world at every root
     category (the control-flow surface the unified director must cover)."""
     _seed()
     agent = fresh_agent()
-    teacher = ISMCTSTeacher(agent, ISMCTSConfig(det_max_tries=2000))
-    rng = random.Random(SEED)
-    checked = 0
+    teacher = ISMCTSTeacher(
+        agent,
+        ISMCTSConfig(det_max_tries=2000, play_weight_exponent=play_weight_exponent),
+    )
+    rng = teacher._rng = random.Random(SEED)
+    checked = discards_drawn = 0
     for game, observer, forced_public, label in _collect_panel_nodes():
         try:
             deals = [
@@ -171,6 +187,10 @@ def test_replay_equivalence_panel():
             ]
         except RuntimeError:
             continue  # rare unsatisfiable node; panel breadth covers it
+        if policy_discards and game.picker not in (0, observer):
+            for deal in deals:
+                teacher._offer_discards(game, deal)
+            discards_drawn += 1
         seq_pool = teacher._build_pool_sequential(
             game, [copy.deepcopy(d) for d in deals], forced_public, observer
         )
@@ -192,6 +212,290 @@ def test_replay_equivalence_panel():
                 )
         checked += 1
     assert checked >= len(_PANEL_SPECS), f"only {checked} panel nodes checked"
+    assert bool(discards_drawn) == policy_discards
+
+
+def test_play_weight_exponent_scales_only_the_plays():
+    """A world's log-weight is its bids' log-likelihood plus the exponent
+    times its plays', so it is linear in the exponent; before any play the
+    exponent changes nothing."""
+    _seed()
+    agent = fresh_agent()
+    rng = random.Random(SEED)
+
+    def log_weights(game, observer, forced_public, deals, exponent):
+        teacher = ISMCTSTeacher(agent, ISMCTSConfig(play_weight_exponent=exponent))
+        pool = teacher._build_worlds_lockstep(
+            game, copy.deepcopy(deals), forced_public, observer
+        )
+        return np.array([log_weight for _, _, log_weight in pool])
+
+    labels = set()
+    for game, observer, forced_public, label in _collect_panel_nodes():
+        if label not in ("partner_ca", "play_boundary_jd") or label in labels:
+            continue
+        labels.add(label)
+        deals = [game.sample_determinization(observer, rng) for _ in range(4)]
+        bids, quarter, full = (
+            log_weights(game, observer, forced_public, deals, exponent)
+            for exponent in (0.0, 0.25, 1.0)
+        )
+        if label == "partner_ca":
+            np.testing.assert_array_equal(bids, full)
+        else:
+            assert np.all(full < bids)
+            np.testing.assert_allclose(quarter, bids + 0.25 * (full - bids), atol=1e-4)
+    assert len(labels) == 2
+
+
+@pytest.mark.parametrize(
+    "ess_fraction, max_worlds, expected",
+    [
+        (0.0, 2048, 64),  # sizing off: one world per iteration
+        (0.1, 2048, 64),  # the first pool already reaches the target
+        (0.25, 2048, 128),  # grown until ESS is a quarter of the iterations
+        (0.5, 100, 100),  # stopped by the cap
+        (0.5, 32, 64),  # a cap below the iterations never shrinks the pool
+    ],
+)
+def test_search_pool_grows_to_its_ess_target(
+    monkeypatch, ess_fraction, max_worlds, expected
+):
+    """One world in eight carries all the weight, so a pool of n worlds has
+    an effective sample size of n / 8."""
+    teacher = ISMCTSTeacher(
+        fresh_agent(),
+        ISMCTSConfig(pool_ess_fraction=ess_fraction, pool_max_worlds=max_worlds),
+    )
+    monkeypatch.setattr(
+        teacher,
+        "_build_pool",
+        lambda game, observer, forced_public, n: [
+            (None, {}, 0.0 if i % 8 == 0 else -50.0) for i in range(n)
+        ],
+    )
+    pool = teacher._build_search_pool(None, 1, [], 64)
+    assert len(pool) == expected
+
+
+def test_a_pool_that_cannot_grow_stops():
+    """Deals that fail leave the pool short of its target; growth still ends."""
+    teacher = ISMCTSTeacher(fresh_agent(), ISMCTSConfig(pool_ess_fraction=0.5))
+    built = []
+
+    def build(game, observer, forced_public, n):
+        built.append(n)
+        return [(None, {}, -50.0 * i) for i in range(n)] if len(built) == 1 else []
+
+    teacher._build_pool = build
+    assert len(teacher._build_search_pool(None, 1, [], 64)) == 64
+    assert sum(built) == 2048
+    built.clear()
+    teacher._build_pool = lambda game, observer, forced_public, n: []
+    assert teacher._build_search_pool(None, 1, [], 64) == []
+
+
+@pytest.mark.parametrize(
+    "bad", [{"play_weight_exponent": -0.1}, {"pool_ess_fraction": 1.0}]
+)
+def test_config_refuses_settings_out_of_range(bad):
+    with pytest.raises(ValueError, match=next(iter(bad))):
+        ISMCTSConfig(**bad)
+
+
+def test_a_grown_pool_searches_alike_alone_and_in_committee(monkeypatch):
+    """A grown pool adds worlds and leaves the iterations alone, and one
+    replicate in lockstep still equals the serial search. Oracle leaves are
+    armed, so the added worlds need their event streams too."""
+    _seed()
+    config = ISMCTSConfig(
+        play_weight_exponent=0.25, pool_ess_fraction=0.5, pool_max_worlds=64
+    )
+    config.iters["play"] = 32
+    agent = PPOAgent(len(ACTIONS), critic_mode="oracle")
+    teacher = ISMCTSTeacher(agent, config)
+    build = teacher._build_pool
+    missing = []
+
+    def uneven_pool(*args):
+        pool = build(*args)
+        missing.extend(
+            world for world, _, _ in pool if not teacher._oracle.seq_for_world(world)
+        )
+        # One world in sixteen carries the weight, so the pool must grow.
+        return [
+            (w, m, 0.0 if i % 16 == 0 else -50.0) for i, (w, m, _) in enumerate(pool)
+        ]
+
+    monkeypatch.setattr(teacher, "_build_pool", uneven_pool)
+    game = Game(partner_selection_mode=PARTNER_BY_CALLED_ACE, seed=3)
+    node = _drive_to_node(game, random.Random(SEED), "play", min_public=12)
+    assert node is not None
+    observer, forced_public = node
+    serial = teacher.search(
+        game, observer, forced_public, random.Random(7), d_rollout=1
+    )
+    (lockstep,) = teacher.search_committee(
+        game, observer, forced_public, [random.Random(7)], d_rollout=1
+    )
+    for result in (serial, lockstep):
+        assert result["n_iter"] == 64
+        assert sum(result["root_n"].values()) <= 32
+    assert lockstep["root_n"] == serial["root_n"]
+    assert lockstep["root_q"] == serial["root_q"]
+    assert lockstep["ess"] == serial["ess"]
+    assert not missing
+
+
+def test_world_weights_match_a_replay_without_the_search():
+    """Under a policy uniform over the legal actions, a public action's
+    probability is one over the legal count, which plain game rules give. The
+    pool's weights must equal that count's product, plays at the exponent."""
+    _seed()
+    teacher = ISMCTSTeacher(fresh_agent(), ISMCTSConfig(play_weight_exponent=0.25))
+
+    def uniform_policy(encoded, states, valid_lists, seat):
+        probs = torch.zeros((len(valid_lists), len(ACTIONS)))
+        for row, valid in enumerate(valid_lists):
+            for action_id in valid:
+                probs[row, action_id - 1] = 1.0 / len(valid)
+        return probs
+
+    teacher._actor_probs_batched = uniform_policy
+    rng = random.Random(SEED)
+    spreads = []
+    for game_seed in range(300):
+        game = Game(partner_selection_mode=PARTNER_BY_CALLED_ACE, seed=game_seed)
+        node = _drive_to_node(
+            game, random.Random(SEED + game_seed), "play", min_public=14
+        )
+        if node is None:
+            continue
+        observer, forced_public = node
+        deals = [game.sample_determinization(observer, rng) for _ in range(6)]
+        pool = teacher._build_worlds_lockstep(
+            game, copy.deepcopy(deals), forced_public, observer
+        )
+        expected, own_plays = [], []
+        for deal in deals:
+            _, _, legal = _drain_director(game, deal, forced_public, observer)
+            expected.append(
+                sum(
+                    -np.log(n) * (0.25 if ACTIONS[a - 1].startswith("PLAY ") else 1.0)
+                    for _, a, n in legal
+                )
+            )
+            own_plays.append([n for seat, _, n in legal if seat == observer])
+        weights = [log_weight for _, _, log_weight in pool]
+        np.testing.assert_allclose(weights, expected, atol=1e-4)
+        # The observer's own hand is the same in every world, so its own
+        # actions cannot tell worlds apart.
+        assert all(counts == own_plays[0] for counts in own_plays)
+        spreads.append(np.ptp(weights))
+        if len(spreads) == 4:
+            break
+    assert len(spreads) == 4 and max(spreads) > 0.1
+
+
+def test_discard_weights_undo_the_draw():
+    """Drawing a discard and weighting it must leave the policy's probability
+    of that discard, over the number the determinizer chose among."""
+    options = [(1, 2), (2, 1), (1, 3), (3, 1)]
+    probs = [0.1, 0.2, 0.3, 0.4]  # action 4 is legal but no longer possible
+    n = 400
+    found: dict[tuple[int, ...], float] = {}
+    for i in range(n):
+        for j in range(n):
+            discards = PolicyDiscards(options, [(i + 0.5) / n, (j + 0.5) / n])
+            (first, w1), (second, w2) = discards.draw(probs), discards.draw(probs)
+            key = (first, second)
+            found[key] = found.get(key, 0.0) + np.exp(w1 + w2) / n**2
+    expected = {(a, b): probs[a - 1] * probs[b - 1] / len(options) for a, b in options}
+    assert found.keys() == expected.keys()
+    for key, value in expected.items():
+        assert found[key] == pytest.approx(value, rel=0.02)
+
+
+def _defender_play_nodes(count):
+    """Mid-hand play decisions of someone other than the picker, with the
+    picker's real eight and discards."""
+    found = []
+    for mode in (PARTNER_BY_JD, PARTNER_BY_CALLED_ACE):
+        in_mode = 0
+        for game_seed in range(400):
+            game = Game(partner_selection_mode=mode, seed=game_seed)
+            node = _drive_to_node(
+                game, random.Random(SEED + game_seed), "play", min_public=14
+            )
+            if node is None or game.picker == node[0]:
+                continue
+            found.append((game, *node))
+            in_mode += 1
+            if in_mode == count:
+                break
+        assert in_mode == count
+    return found
+
+
+def test_discard_options_fit_the_public_record():
+    """The picker's real discards are always an option. Every option keeps the
+    cards the picker has played since and empties the suits it has shown void."""
+    unders = voids = 0
+    for game, _, _ in _defender_play_nodes(60):
+        picker = game.players[game.picker - 1]
+        eight = list(picker.initial_hand) + list(game.blind)
+        options = game.picker_discard_options(eight)
+        real = ([game.under_card] if game.is_called_under else []) + list(game.bury)
+        assert tuple(real) in options
+        assert len(set(options)) == len(options)
+        played = set(game._cards_played_by_seat()[game.picker])
+        void_suits = game._play_revealed_voids()[game.picker]
+        for option in options:
+            kept = set(eight) - set(option)
+            assert played <= kept
+            assert not {get_card_suit(c) for c in kept - played} & void_suits
+        unders += game.is_called_under
+        voids += bool(void_suits)
+    assert unders and voids
+
+
+def test_the_policy_chooses_the_discards():
+    """With a policy that buries only fail, no sampled world buries trump while
+    the picker had fail to bury. The determinizer's own discards do."""
+    _seed()
+    agent = fresh_agent()
+    trump_buried = {False: 0, True: 0}
+    for policy_discards in trump_buried:
+        teacher = ISMCTSTeacher(agent, ISMCTSConfig(policy_discards=policy_discards))
+        teacher._rng = random.Random(SEED)
+
+        def buries_fail(encoded, states, valid_lists, seat):
+            probs = torch.zeros((len(valid_lists), len(ACTIONS)))
+            for row, valid in enumerate(valid_lists):
+                for action_id in valid:
+                    kind, _, card = ACTIONS[action_id - 1].partition(" ")
+                    avoid = kind == "BURY" and card in TRUMP_SET
+                    probs[row, action_id - 1] = 1e-6 if avoid else 1.0
+            return probs / probs.sum(dim=1, keepdim=True)
+
+        teacher._actor_probs_batched = buries_fail
+        for game, observer, forced_public in _defender_play_nodes(6):
+            pool = teacher._build_pool(game, observer, forced_public, 24)
+            assert len(pool) == 24
+            for world, _, _ in pool:
+                assert world.history == game.history
+                assert len(world.bury) == 2
+                eight = world.players[game.picker - 1].initial_hand + world.blind
+                fail_options = [
+                    option
+                    for option in game.picker_discard_options(eight)
+                    if not TRUMP_SET & set(option[-2:])
+                ]
+                if fail_options:
+                    trump_buried[policy_discards] += bool(TRUMP_SET & set(world.bury))
+        assert not teacher.fail
+    assert trump_buried[False] > 20
+    assert trump_buried[True] == 0
 
 
 def _find_corruptible_node_and_deal(agent, rng):
@@ -307,7 +611,8 @@ def test_batched_fallback_on_organic_inconsistency():
 def _drain_director(real_game, deal, forced_public, observer):
     """Network-free run of the replay director: apply each yielded event to a
     fresh determinized world directly (no encodes, no weights); return the
-    event trace and the finished world."""
+    finished world, the event trace, and (seat, action, legal count) of each
+    public action."""
     from collections import deque
 
     from sheepshead.search.ismcts import (
@@ -325,6 +630,7 @@ def _drain_director(real_game, deal, forced_public, observer):
     det_bury = deque(deal["bury"])
     det_under = deal["under_card"]
     events = []
+    legal = []
     for event in replay_events(real_game, world, forced_public, observer):
         events.append(event)
         player = world.players[event.seat - 1]
@@ -334,9 +640,11 @@ def _drain_director(real_game, deal, forced_public, observer):
             )
         else:
             action_id = event.action_id
+            n_legal = len(player.get_valid_action_ids())
+            legal.append((event.seat, action_id, n_legal))
         assert action_id in player.get_valid_action_ids()
         player.act(action_id)
-    return world, events
+    return world, events, legal
 
 
 def test_director_event_trace():
@@ -370,7 +678,7 @@ def test_director_event_trace():
 
     for game, observer, forced_public in cases:
         deal = game.sample_determinization(observer, rng)
-        world, events = _drain_director(game, deal, forced_public, observer)
+        world, events, _ = _drain_director(game, deal, forced_public, observer)
 
         public_events = [e for e in events if isinstance(e, PublicAction)]
         assert [(e.seat, e.action_id) for e in public_events] == list(forced_public), (

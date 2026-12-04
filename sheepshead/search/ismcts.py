@@ -17,10 +17,12 @@ Design (locked decisions, §3 of the plan)
   with ``Game.sample_determinization`` (honours per-seat counts, play-revealed
   voids, forced plays, called-ace placement). Worlds are *self-normalized
   importance-weighted by the bidding likelihood only* (pick / pass / call /
-  alone). Plays enter as hard void constraints inside the determinizer, never as
-  soft weights. The observer's own bidding actions cancel in self-normalization
-  (its hand is fixed), so the weight is dominated by P(picker would pick this
-  determinized hand) — exactly the inference that corrects the trick-0 bias.
+  alone). Plays enter as hard void constraints inside the determinizer and, with
+  ``play_weight_exponent`` above zero, as softened weights too (what a play says
+  about its player's cards; off by default). The observer's own actions cancel in
+  self-normalization (its hand is fixed), so the bidding weight is dominated by
+  P(picker would pick this determinized hand) — exactly the inference that
+  corrects the trick-0 bias.
 * **Selection:** PUCT with the network prior ``P(a)``. Availability-count PUCT at
   non-lead (follow-suit) play nodes — where the legal set varies across worlds —
   and plain PUCT everywhere else (the observer's own decision set is fixed).
@@ -142,9 +144,10 @@ def _is_play_action(action_id: int) -> bool:
 
 
 def is_weighted_bidding_action(action_id: int) -> bool:
-    """Scheme B: only public BIDDING actions (pick / pass / call / alone /
-    jd-partner) carry belief weight during the forced replay; plays are forced
-    but never weighted, private bury/under never weighted."""
+    """Scheme B: public BIDDING actions (pick / pass / call / alone /
+    jd-partner) carry full belief weight during the forced replay. Plays carry
+    ``ISMCTSConfig.play_weight_exponent``, private bury/under see
+    ``ISMCTSConfig.policy_discards``."""
     return not _is_play_action(action_id)
 
 
@@ -248,10 +251,47 @@ def _at_replay_root(real_game, world, public_actions, seat, observer, valid) -> 
     )
 
 
+class PolicyDiscards:
+    """The picker's hidden discards in one sampled world, drawn from the policy
+    among those the public record allows (``Game.picker_discard_options``).
+
+    Only the discards that fit the record can be drawn, so the world's weight
+    gains the policy's probability of drawing one of them. It loses their
+    number, because the determinizer deals the picker an eight in proportion
+    to how many discards fit it. Each draw owes its share of both."""
+
+    def __init__(self, options: list[tuple[int, ...]], draws: list[float]):
+        self._options = options  # action ids, in the order they are taken
+        self._draws = draws  # one uniform per discard
+        self._taken = 0
+
+    def draw(self, probs) -> tuple[int, float]:
+        """The next discard under the policy's ``probs`` (indexed by action id
+        - 1), and its share of the world's log-weight."""
+        step = self._taken
+        allowed = sorted({option[step] for option in self._options})
+        if not allowed:
+            raise ReplayInconsistency(FAIL_BAD_PRIVATE, "replay: no discard fits")
+        mass = [max(float(probs[action_id - 1]), 1e-12) for action_id in allowed]
+        point = self._draws[step] * sum(mass)
+        action_id = allowed[-1]
+        for candidate, share in zip(allowed, mass):
+            point -= share
+            if point < 0:
+                action_id = candidate
+                break
+        left = [option for option in self._options if option[step] == action_id]
+        log_weight = math.log(sum(mass) * len(left) / len(self._options))
+        self._options = left
+        self._taken += 1
+        return action_id, log_weight
+
+
 @dataclass(frozen=True)
 class PrivateDecision:
-    """Director event: ``seat`` faces a forced bury/under decision. Each world
-    resolves its OWN card from its determinization; never belief-weighted."""
+    """Director event: ``seat`` faces a private bury/under decision. Each world
+    resolves its OWN card, from its determinization or from the policy
+    (``ISMCTSConfig.policy_discards``)."""
 
     seat: int
 
@@ -259,8 +299,8 @@ class PrivateDecision:
 @dataclass(frozen=True)
 class PublicAction:
     """Director event: ``seat`` must take the recorded public ``action_id``
-    (identical across worlds). ``weighted`` marks scheme-B bidding actions
-    whose policy log-prob enters the world's belief weight."""
+    (identical across worlds). ``weighted`` marks scheme-B bidding actions,
+    whose policy log-prob enters the world's belief weight in full."""
 
     seat: int
     action_id: int
@@ -373,6 +413,24 @@ class ISMCTSConfig:
     tau_target: float = 1.0
     ess_floor: float = 4.0
     det_max_tries: int = 2000
+    # How much a public play counts toward a world's belief weight: each play's
+    # policy probability enters raised to this power (bids enter at 1). 0 is
+    # scheme B, plays as hard constraints only, which leaves the search blind
+    # to who a trump lead says the partner is. Full weight (1) leaves few
+    # effective worlds; 0.25 corrects the belief and keeps more of them
+    # (notebooks/Blunder_Battery_202612.md section 8).
+    play_weight_exponent: float = 0.0
+    # Who chooses the picker's hidden discards (bury and under) in a sampled
+    # world. False keeps the determinizer's, a random draw from the unseen
+    # cards: it buries trump as readily as anything, so it leaves the picker
+    # too weak. True lets the policy choose them from the picker's eight.
+    policy_discards: bool = False
+    # Belief-pool size. The pool starts at one world per iteration and, while
+    # its effective sample size is below this share of the iterations, grows
+    # to at most ``pool_max_worlds`` (never below the iterations). 0 keeps
+    # one world per iteration.
+    pool_ess_fraction: float = 0.0
+    pool_max_worlds: int = 2048
     # Deterministic uniform mix into the ROOT prior only:
     # P_root(a) = (1 - f) * P(a) + f / n_legal. Guarantees the search explores
     # *every* root option even when the (possibly collapsed / leaked) policy
@@ -451,6 +509,14 @@ class ISMCTSConfig:
             )
         if not self.tau_target > 0:
             raise ValueError(f"tau_target must be > 0, got {self.tau_target}")
+        if self.play_weight_exponent < 0:
+            raise ValueError(
+                f"play_weight_exponent must be >= 0, got {self.play_weight_exponent}"
+            )
+        if not 0 <= self.pool_ess_fraction < 1:
+            raise ValueError(
+                f"pool_ess_fraction must be in [0, 1), got {self.pool_ess_fraction}"
+            )
         if self.batch_size < 1:
             raise ValueError(f"batch_size must be >= 1, got {self.batch_size}")
         for name, mapping in (("iters", self.iters), ("max_depth", self.max_depth)):
@@ -970,7 +1036,7 @@ class ISMCTSTeacher:
         # belief from visit allocation: weighting the tree counts directly would
         # collapse the effective visit budget to the (low, mid-game) ESS and the
         # target would just echo the policy. ESS is reported for the abort gate.
-        pool = self._build_pool(real_game, observer, forced_public, m_iters)
+        pool = self._build_search_pool(real_game, observer, forced_public, m_iters)
         ess = self._pool_ess(pool)
         if pool:
             probs = self._pool_probs(pool)
@@ -1023,7 +1089,7 @@ class ISMCTSTeacher:
             ctx.qmax = -math.inf
             ctx.fail = defaultdict(int)
             self._load_replicate(ctx)
-            ctx.pool = self._build_pool(
+            ctx.pool = self._build_search_pool(
                 real_game, observer, list(forced_public), m_iters
             )
             ctx.ess = self._pool_ess(ctx.pool)
@@ -1109,11 +1175,29 @@ class ISMCTSTeacher:
             self._save_replicate(ctx)
         return results
 
+    def _build_search_pool(self, real_game, observer, forced_public, n_iters):
+        """The pool a search of ``n_iters`` iterations draws from: one world per
+        iteration, grown toward ``config.pool_ess_fraction``. Each growth step
+        assumes the worlds so far are typical, and is at least a batch wide."""
+        config = self.config
+        pool = self._build_pool(real_game, observer, forced_public, n_iters)
+        target = config.pool_ess_fraction * n_iters
+        dealt = n_iters
+        while pool and dealt < config.pool_max_worlds:
+            ess = pool_ess(pool)
+            if ess >= target:
+                break
+            wanted = math.ceil(dealt * target / ess) - dealt
+            step = min(max(wanted, config.batch_size), config.pool_max_worlds - dealt)
+            pool += self._build_pool(real_game, observer, forced_public, step)
+            dealt += step
+        return pool
+
     def _build_pool(self, real_game, observer, forced_public, n_worlds):
         """Sample up to ``n_worlds`` determinized worlds and rebuild all of them
         to the root by a single LOCKSTEP forced replay. Returns a list of
         ``(game_at_root, memory_snapshot, log_weight)``; ``log_weight`` is the
-        scheme-B bidding log-likelihood.
+        world's belief weight (``_belief_exponent``).
 
         Every world replays the *identical* public action sequence
         (``forced_public``) and the same per-decision structure (the private
@@ -1137,9 +1221,33 @@ class ISMCTSTeacher:
                 self.fail[FAIL_DETERMINIZE] += 1
         if not deals:
             return []
+        if config.policy_discards and real_game.picker not in (0, observer):
+            for deal in deals:
+                self._offer_discards(real_game, deal)
         return self._build_worlds_batched(real_game, deals, forced_public, observer)
 
-    def _fresh_world(self, real_game, deal):
+    def _offer_discards(self, real_game, deal) -> None:
+        """Leave the picker's discards in ``deal`` to the policy: the ones that
+        fit the record, and the random numbers that will choose among them."""
+        eight = deal["initial_hands"][real_game.picker] + deal["blind"]
+        kinds = ("UNDER", "BURY", "BURY")[0 if real_game.is_called_under else 1 :]
+        options = [
+            tuple(ACTION_IDS[f"{kind} {card}"] for kind, card in zip(kinds, cards))
+            for cards in real_game.picker_discard_options(eight)
+        ]
+        deal["discards"] = options, [self._rng.random() for _ in kinds]
+
+    @staticmethod
+    def _fresh_discards(deal) -> PolicyDiscards | None:
+        """One replay's own ``PolicyDiscards``: a deal may be replayed twice."""
+        return PolicyDiscards(*deal["discards"]) if "discards" in deal else None
+
+    def _belief_exponent(self, event: PublicAction) -> float:
+        """The power a public action's probability enters the belief weight at."""
+        return 1.0 if event.weighted else self.config.play_weight_exponent
+
+    @staticmethod
+    def _fresh_world(real_game, deal):
         """Fresh Game with the determinized hands + blind installed (pre-replay).
 
         The world's own RNG is seeded from the deal it holds. A world draws
@@ -1255,6 +1363,7 @@ class ISMCTSTeacher:
         oracle_prefixes: list[list] = [[] for _ in games]
         det_buries = [deque(deal["bury"]) for deal in deals]
         det_unders = [deal["under_card"] for deal in deals]
+        discards = [self._fresh_discards(deal) for deal in deals]
         mem_width = self.agent.state_size
         seat_memories = {
             seat: torch.zeros((n_worlds, mem_width), device=self.device)
@@ -1268,6 +1377,7 @@ class ISMCTSTeacher:
                     event,
                     det_buries,
                     det_unders,
+                    discards,
                     observer,
                     seat_memories,
                     log_weights,
@@ -1286,6 +1396,7 @@ class ISMCTSTeacher:
         event,
         det_buries,
         det_unders,
+        discards,
         observer,
         seat_memories,
         log_weights,
@@ -1297,14 +1408,29 @@ class ISMCTSTeacher:
         ``ReplayInconsistency`` out of the whole build (all-or-nothing)."""
         seat = event.seat
         if isinstance(event, PrivateDecision):
-            # Forced bury/under: encode (advance memory), then act each
-            # world with its own determinized card. Not weighted.
-            self._encode_seat_batched(games, seat, seat_memories)
-            for i, game in enumerate(games):
-                world_valid = game.players[seat - 1].get_valid_action_ids()
-                action_id = self._forced_private(
-                    world_valid, det_buries[i], det_unders[i]
+            # Encode (advance memory), then act each world with its own card:
+            # the determinized one, unweighted, or the policy's choice.
+            states, encoded = self._encode_seat_batched(games, seat, seat_memories)
+            valid_lists = [
+                game.players[seat - 1].get_valid_action_ids() for game in games
+            ]
+            probs = None
+            if discards[0] is not None:
+                probs = (
+                    self._actor_probs_batched(encoded, states, valid_lists, seat)
+                    .detach()
+                    .cpu()
+                    .numpy()
                 )
+            shares = [0.0] * len(games)
+            for i, game in enumerate(games):
+                world_valid = valid_lists[i]
+                if probs is None:
+                    action_id = self._forced_private(
+                        world_valid, det_buries[i], det_unders[i]
+                    )
+                else:
+                    action_id, shares[i] = discards[i].draw(probs[i])
                 if action_id is None or action_id not in world_valid:
                     raise ReplayInconsistency(
                         FAIL_BAD_PRIVATE, "batched replay: bad forced private action"
@@ -1314,18 +1440,19 @@ class ISMCTSTeacher:
                         oracle_prefixes[i], game.players[seat - 1]
                     )
                 game.players[seat - 1].act(action_id)
+            log_weights = log_weights + log_weights.new_tensor(shares)
         else:
             action_id = event.action_id
             states, encoded = self._encode_seat_batched(games, seat, seat_memories)
-            # Weight bidding actions only (scheme B); plays are forced
-            # but never weighted. The actor head runs only here.
-            if event.weighted:
+            # The actor head runs only for actions that carry weight.
+            exponent = self._belief_exponent(event)
+            if exponent > 0:
                 valid_lists = [
                     game.players[seat - 1].get_valid_action_ids() for game in games
                 ]
                 probs = self._actor_probs_batched(encoded, states, valid_lists, seat)
                 action_probs = probs[:, action_id - 1].clamp_min(1e-8)
-                log_weights = log_weights + torch.log(action_probs)
+                log_weights = log_weights + exponent * torch.log(action_probs)
             for i, game in enumerate(games):
                 world_valid = game.players[seat - 1].get_valid_action_ids()
                 if action_id not in world_valid:
@@ -1988,11 +2115,12 @@ class ISMCTSTeacher:
 
         ``log_weight`` is the sum of policy log-probs of every forced PUBLIC
         *bidding* action (pick / pass / call / alone / jd-partner) under the
-        rebuilt memory + determinized hands (scheme B). Plays are forced (to
-        rebuild memory and reproduce the record) but never weighted. Private
-        bury/under are forced from the determinization and never weighted.
-        Equivalence with ``_build_worlds_lockstep`` is pinned by the pool
-        tests and the replay goldens."""
+        rebuilt memory + determinized hands (scheme B), plus each forced
+        play's times ``config.play_weight_exponent``. The private bury/under
+        are forced from the determinization, unweighted, unless the policy
+        chooses them (``PolicyDiscards``). Equivalence with
+        ``_build_worlds_lockstep`` is pinned by the pool tests and the replay
+        goldens."""
         world = self._fresh_world(real_game, deal)
         self.agent.reset_recurrent_state()
         if self._seat_policies:
@@ -2000,12 +2128,19 @@ class ISMCTSTeacher:
                 policy.reset_recurrent_state()
         det_bury = deque(deal["bury"])
         det_under = deal["under_card"]
+        discards = self._fresh_discards(deal)
         log_weight = 0.0
         oracle_prefix: list = []
         try:
             for event in replay_events(real_game, world, forced_public, observer):
                 log_weight += self._apply_event_sequential(
-                    world, event, det_bury, det_under, observer, oracle_prefix
+                    world,
+                    event,
+                    det_bury,
+                    det_under,
+                    discards,
+                    observer,
+                    oracle_prefix,
                 )
         except ReplayInconsistency as exc:
             self.fail[exc.key] += 1
@@ -2017,7 +2152,7 @@ class ISMCTSTeacher:
         return world, log_weight
 
     def _apply_event_sequential(
-        self, world, event, det_bury, det_under, observer, oracle_prefix
+        self, world, event, det_bury, det_under, discards, observer, oracle_prefix
     ) -> float:
         """Apply one director event to a sequential world (batch-1 encode via
         the seat controller, which advances its ``_player_memories``) and run
@@ -2027,16 +2162,19 @@ class ISMCTSTeacher:
         valid = player.get_valid_action_ids()
         log_weight = 0.0
         if isinstance(event, PrivateDecision):
-            action_id = self._forced_private(valid, det_bury, det_under)
+            # Advance this seat's memory through the decision.
+            ctrl = self._controller(event.seat)
+            probs, _ = ctrl.get_action_probs_with_logits(
+                observation_for(player, ctrl), valid, player_id=event.seat
+            )
+            if discards is None:
+                action_id = self._forced_private(valid, det_bury, det_under)
+            else:
+                action_id, log_weight = discards.draw(probs[0])
             if action_id is None or action_id not in valid:
                 raise ReplayInconsistency(
                     FAIL_BAD_PRIVATE, "replay: bad forced private action"
                 )
-            # Advance this seat's memory through the forced decision.
-            ctrl = self._controller(event.seat)
-            ctrl.get_action_probs_with_logits(
-                observation_for(player, ctrl), valid, player_id=event.seat
-            )
         else:
             action_id = event.action_id
             if action_id not in valid:
@@ -2047,9 +2185,10 @@ class ISMCTSTeacher:
             probs, _ = ctrl.get_action_probs_with_logits(
                 observation_for(player, ctrl), valid, player_id=event.seat
             )
-            if event.weighted:
+            exponent = self._belief_exponent(event)
+            if exponent > 0:
                 action_prob = float(probs[0][action_id - 1].item())
-                log_weight = math.log(max(action_prob, 1e-8))
+                log_weight = exponent * math.log(max(action_prob, 1e-8))
         if event.seat == observer:
             self._oracle.record_decision(oracle_prefix, player)
         player.act(action_id)

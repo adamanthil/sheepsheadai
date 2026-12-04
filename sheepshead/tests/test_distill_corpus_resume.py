@@ -111,6 +111,39 @@ def _run(monkeypatch, tmp_path, *extra, crash_after=None):
     return dc.main()
 
 
+def test_the_search_flags_reach_every_teacher(tmp_path, monkeypatch):
+    """From the command line, through the worker's init arguments, into the
+    search config of the default budget and of each scheduled one."""
+    from sheepshead.agent import ppo
+    from sheepshead.game import ACTIONS
+
+    seen = []
+    pool = _FakeContext.Pool
+
+    def capture(self, processes, initializer, initargs):
+        seen.append(initargs)
+        return pool(self, processes, initializer, initargs)
+
+    monkeypatch.setattr(_FakeContext, "Pool", capture)
+    flags = ["--play-weight-exponent", "0.25", "--pool-ess-fraction", "0.125"]
+    flags += ["--pool-max-worlds", "512", "--iters-schedule", "t0-lead:1024"]
+    flags += ["--policy-discards"]
+    assert _run(monkeypatch, tmp_path, *flags) == 0
+
+    agent = ppo.PPOAgent(len(ACTIONS), critic_mode="oracle")
+    monkeypatch.setattr(ppo, "load_agent", lambda path: agent)
+    try:
+        dc.worker_init(*seen[0])
+        assert set(dc._W["teachers"]) == {dc.CorpusArgs.iters, 1024}
+        for teacher in dc._W["teachers"].values():
+            assert teacher.config.play_weight_exponent == 0.25
+            assert teacher.config.pool_ess_fraction == 0.125
+            assert teacher.config.pool_max_worlds == 512
+            assert teacher.config.policy_discards
+    finally:
+        dc.clear_worker_state()
+
+
 def _games_in_shards(out):
     games = []
     for f in sorted(os.listdir(out)):

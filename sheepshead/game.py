@@ -1,4 +1,5 @@
 import random
+from itertools import permutations
 
 import numpy as np
 
@@ -539,6 +540,42 @@ class Game:
         elif self.was_trick_just_completed:
             self.was_trick_just_completed = False
 
+    def _led_suit(self, trick):
+        """The suit led to ``trick``, or None if nothing has been led to it. A
+        led under stands for the called suit."""
+        leader = self.leaders[trick]
+        card = self.history[trick][leader - 1] if leader else None
+        if not card:
+            return None
+        return self.called_suit if card == UNDER_TOKEN else get_card_suit(card)
+
+    def _seats_without_called_card(self):
+        """The seats whose plays show they do not hold the called card: its
+        holder must play it when its suit is led, and may lead no other card
+        of that suit."""
+        return {
+            seat
+            for trick, cards in enumerate(self.history)
+            if self.called_suit and self._led_suit(trick) == self.called_suit
+            for seat, card in enumerate(cards, start=1)
+            if card and card != self.called_card
+        }
+
+    def _picker_kept_called_suit(self):
+        """Whether the picker's plays show it still holds a card of the called
+        suit: until that suit is led it may not throw off its last one, except
+        on the last trick."""
+        kept = False
+        for trick, cards in enumerate(self.history):
+            card = cards[self.picker - 1]
+            if not self.called_suit or not card:
+                break
+            if trick == 5 or self._led_suit(trick) == self.called_suit:
+                return False
+            if card != UNDER_TOKEN and get_card_suit(card) == self.called_suit:
+                kept = True
+        return kept
+
     def _play_revealed_voids(self):
         """Infer, from the public play record, the suits each seat is known void
         in: a seat that discarded off-suit when a suit was led must hold no card
@@ -547,20 +584,12 @@ class Game:
         (the token is not a real card and represents the called suit)."""
         voids = {s: set() for s in range(1, 6)}
         for t in range(len(self.history)):
-            leader = self.leaders[t]
-            if not leader:
-                continue
-            led_card = self.history[t][leader - 1]
-            if not led_card:
-                continue
-            led_suit = (
-                self.called_suit if led_card == UNDER_TOKEN else get_card_suit(led_card)
-            )
+            led_suit = self._led_suit(t)
             if not led_suit:
                 continue
             for s in range(1, 6):
                 c = self.history[t][s - 1]
-                if not c or c == UNDER_TOKEN or s == leader:
+                if not c or c == UNDER_TOKEN or s == self.leaders[t]:
                     continue
                 if get_card_suit(c) != led_suit:
                     voids[s].add(led_suit)
@@ -611,6 +640,33 @@ class Game:
             hand.remove(b)
         return True
 
+    def picker_discard_options(self, eight):
+        """Every ordered discard the picker could have made from these eight
+        cards (the under first, if one was called, then the two buried), given
+        the plays since: it kept each card it has played, it kept nothing in a
+        suit it has shown void, and it kept a card of the called suit if it had
+        to (``_picker_kept_called_suit``)."""
+        played = self._cards_played_by_seat()[self.picker]
+        void_suits = self._play_revealed_voids()[self.picker]
+        free = [card for card in eight if card not in played]
+        gone = {card for card in free if get_card_suit(card) in void_suits}
+        called_suit = (
+            set(filter_by_suit(free, self.called_suit))
+            if self._picker_kept_called_suit()
+            else None
+        )
+        size = 3 if self.is_called_under else 2
+        options = []
+        for discards in permutations(free, size):
+            under = discards[0] if self.is_called_under else None
+            if called_suit is not None and called_suit.issubset(discards):
+                continue
+            if gone.issubset(discards) and self._picker_discards_legal(
+                eight, under, discards[-2:]
+            ):
+                options.append(discards)
+        return options
+
     def _determinization_context(self, observer_position):
         """Precompute the per-call invariants shared by every sampling attempt:
         the hidden-card pool, per-seat void sets and target counts, the
@@ -648,19 +704,6 @@ class Game:
             called = self.called_card
 
         called_suit = get_card_suit(called) if called else None
-        # A seat cannot be the secret partner if it LED a called-suit card: a
-        # secret partner may only lead the (still-hidden) called card itself or
-        # an off-called-suit card, so such a lead would be illegal in any world
-        # where that seat held the called ace.
-        partner_forbidden = set()
-        if called is not None:
-            for trick_index in range(len(self.history)):
-                ldr = self.leaders[trick_index]
-                if not ldr:
-                    continue
-                lc = self.history[trick_index][ldr - 1]
-                if lc and lc != UNDER_TOKEN and get_card_suit(lc) == called_suit:
-                    partner_forbidden.add(ldr)
 
         fill_seats = [seat for seat in range(1, 6) if seat != obs]
         return {
@@ -674,7 +717,8 @@ class Game:
             "unseen": unseen,
             "called": called,
             "called_suit": called_suit,
-            "partner_forbidden": partner_forbidden,
+            "partner_forbidden": self._seats_without_called_card(),
+            "picker_kept_called_suit": self._picker_kept_called_suit(),
             # The recorded CALL is replayed during bidding regardless of whether
             # the ace is still hidden, so the picker's 8 must justify it (e.g. an
             # under-call requires the picker be void in the called suit) whenever
@@ -748,6 +792,10 @@ class Game:
                 eight = eight + [under]
             if called is not None and called in eight:
                 return None  # the still-hidden ace cannot sit with the picker
+            if context["picker_kept_called_suit"] and not filter_by_suit(
+                dealt_by_seat[picker], self.called_suit
+            ):
+                return None
             if context["validate_call"] and not self._call_is_legal(
                 eight, self.called_card
             ):
