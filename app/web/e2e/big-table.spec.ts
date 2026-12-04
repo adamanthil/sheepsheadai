@@ -66,12 +66,12 @@ test("seven at the table, five dealt, and a late eighth joins", async ({
     .click();
   await expect(rail.getByText("Table size 8")).toBeVisible();
   sockets.push(await joinWithSocket(request, tableId, "Late"));
-  await expect(rail.getByText("Joins next hand")).toBeVisible();
+  await expect(rail.getByText("Joining", { exact: true })).toBeVisible();
 
   const nextHand = page.getByRole("button", { name: "Next hand →" });
   await expect(nextHand).toBeVisible({ timeout: 100_000 });
   await nextHand.click();
-  await expect(rail.getByText("Joins next hand")).toHaveCount(0);
+  await expect(rail.getByText("Joining", { exact: true })).toHaveCount(0);
 
   // The late joiner's column shows they weren't there for hand 1.
   await page.getByRole("button", { name: "Scores" }).click();

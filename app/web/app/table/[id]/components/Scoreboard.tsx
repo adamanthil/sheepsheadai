@@ -19,14 +19,10 @@ interface ScoreboardProps {
 /** Where a place stands this hand, as a label beside its total; red for
  * what is about to change. Plain dealt-in places carry none, the dealer
  * among them: only past five, where the dealer sits the hand out, does
- * dealing set a place apart. */
+ * dealing set a place apart. What someone has asked for from the next
+ * deal on is not said here: the row says how the hand stands now. */
 export function placeLabel(place: PlaceView): { text: string; red: boolean } {
   const seated = place.seat != null && place.state !== "ai_playing";
-  if (seated && place.dealtOutNext) return { text: "Out next hand", red: true };
-  if (!seated && !place.dealtOutNext && place.ownerId) {
-    if (place.state === "watching" || place.state === "ai_playing")
-      return { text: "Back next hand", red: true };
-  }
   switch (place.state) {
     case "dealing":
       return seated ? { text: "", red: false } : { text: "Dealing", red: true };
@@ -37,7 +33,7 @@ export function placeLabel(place: PlaceView): { text: string; red: boolean } {
     case "ai_playing":
       return { text: "AI playing", red: false };
     case "joining":
-      return { text: "Joins next hand", red: true };
+      return { text: "Joining", red: true };
     default:
       return { text: "", red: false };
   }
