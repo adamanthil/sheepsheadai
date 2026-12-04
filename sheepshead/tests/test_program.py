@@ -474,6 +474,9 @@ def test_a_partial_corpus_is_resumed_not_restarted(tmp_path, monkeypatch):
     assert "--resume" in cmds[0]
     # The 2.0 corpus searches leasters.
     assert "--search-leasters" in cmds[0]
+    # Its search weights worlds by plays, from pools sized by ESS.
+    for flag in ("--play-weight-exponent", "--pool-ess-fraction"):
+        assert cmds[0][cmds[0].index(flag) + 1] == "0.25"
 
 
 # --------------------------------------------------------------------------- #
