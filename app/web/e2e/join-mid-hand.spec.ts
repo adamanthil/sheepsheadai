@@ -71,3 +71,32 @@ test("a watcher on a phone takes a seat from a sheet", async ({
   await expect(guest.getByText(/^Watching/)).toHaveCount(0);
   await expect(sheet).toHaveCount(0);
 });
+
+// The chat opens between hands, and someone writing there who is not in
+// the next hand keeps it when the hand is dealt.
+test("a watcher writing in the chat keeps it when the next hand is dealt", async ({
+  browser,
+  page,
+}) => {
+  await createTableAndDeal(page, "Host", "e2e-watch-chat");
+  const tableId = page.url().split("/table/")[1];
+  const guest = await joinInNewPage(browser, tableId, "Guest", PHONE);
+  await guest.waitForURL(/\/table\//);
+  await guest.getByRole("button", { name: "Table menu" }).click();
+  await guest.getByRole("button", { name: /^Just watch/ }).click();
+
+  const nextHand = page.getByRole("button", { name: "Next hand →" });
+  await expect(nextHand).toBeVisible({ timeout: 100_000 });
+  const input = guest.getByPlaceholder("Type a message...");
+  await input.fill("good hand");
+  await nextHand.click();
+
+  const back = guest.getByRole("button", { name: "Back to the table" });
+  await expect(back).toBeVisible();
+  await expect(input).toHaveValue("good hand");
+  await expect(input).toBeFocused();
+  // Sending it goes back to the table, as the button would.
+  await input.press("Enter");
+  await expect(input).toHaveCount(0);
+  await expect(guest.getByText(/^Watching/)).toBeVisible();
+});

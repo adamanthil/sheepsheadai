@@ -88,6 +88,23 @@
 .mobHandOver {
   padding: 6px 12px;
 }
+/* Kept in the chat past the deal, the chat has the screen: the hand under
+   way is not shown small above it. */
+.mobHeldStage {
+  display: none;
+}
+/* Kept in the chat past the deal: what happened, and the way back. */
+.mobHeld {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 16px 8px;
+  font-family: var(--font-display);
+  font-style: italic;
+  font-size: 14px;
+  color: var(--muted);
+}
 .mobChat {
   flex: 4 1 0;
   min-height: 220px;

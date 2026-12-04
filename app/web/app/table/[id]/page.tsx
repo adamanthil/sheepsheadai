@@ -236,11 +236,30 @@ export default function TablePage() {
   const betweenHands =
     !!final && animTrick === null && (!showPrev || lastTrickOpen);
 
+  // On a phone, someone writing in the chat between hands who is not in
+  // the next one keeps the chat when it is dealt, to finish the message;
+  // the table is a tap away. Anyone dealt in goes to their hand.
+  const between = betweenHands && !departure;
+  const [chatFocused, setChatFocused] = useState(false);
+  const [chatHeld, setChatHeld] = useState(false);
+  const [wasBetween, setWasBetween] = useState(false);
+  if (between !== wasBetween) {
+    setWasBetween(between);
+    setChatHeld(
+      !between &&
+        isMobile &&
+        !departure &&
+        lastState?.yourSeat === null &&
+        (chatFocused || chatDraft.trim() !== ""),
+    );
+  }
+  const holdingChat = chatHeld && !between && lastState?.yourSeat === null;
   // On a phone the chat is on screen between hands, so it is read there too.
+  const chatDocked = isMobile && (betweenHands || holdingChat);
   const chatUnread = useChatUnread(
     mutes.visible(chatMessages),
     clientId,
-    showMobileLog || (isMobile && betweenHands),
+    showMobileLog || chatDocked,
   );
   const lastTrickPlay =
     isYourTurn &&
@@ -305,15 +324,15 @@ export default function TablePage() {
   // What your turn asks of you, for the turn line.
   const kind = computeKind(phase, yourMode);
 
-  // On a phone between hands the chat is on screen, and says who is
-  // typing; the seats don't repeat it.
+  // With the chat on screen on a phone, it says who is typing; the seats
+  // don't repeat it.
   const seats = buildSeats(
     lastState,
     table,
     yourSeat,
     viewSeat,
     started,
-    isMobile && betweenHands ? [] : shownTypists.map((t) => t.clientId),
+    chatDocked ? [] : shownTypists.map((t) => t.clientId),
   );
   const yourRole = getYourRole(lastState);
 
@@ -358,7 +377,12 @@ export default function TablePage() {
   };
   const chat = {
     messages: shownChat,
-    onSendMessage: sendChatMessage,
+    // Sending the message you stayed in the chat to finish takes you back
+    // to the table.
+    onSendMessage: (message: string) => {
+      setChatHeld(false);
+      return sendChatMessage(message);
+    },
     authorActions,
     muted: mutes.muted,
     onUnmute: mutes.unmute,
@@ -469,7 +493,6 @@ export default function TablePage() {
   // Between hands, the next step takes the hand's place; for a spectator
   // the SpectatorBar says what the table waits on instead, unless they
   // are the host and it is theirs to deal.
-  const between = betweenHands && !departure;
   const watchingBetween = between && yourSeat === null && !isHost;
   const handOver = between && !watchingBetween && (
     <HandOverBar
@@ -671,12 +694,12 @@ export default function TablePage() {
     return (
       <div className={styles.root}>
         {header}
-        {between ? (
+        {between || holdingChat ? (
           // Between hands the chat takes the hand's place, open: the time
           // between hands is when the table talks.
           <div className={`${styles.mobBody} ${styles.mobBetween}`}>
             <div
-              className={`${styles.mobBetweenStage} ${yourSeat === null ? styles.mobBetweenWatching : ""}`}
+              className={`${styles.mobBetweenStage} ${yourSeat === null ? styles.mobBetweenWatching : ""} ${holdingChat ? styles.mobHeldStage : ""}`}
             >
               {stage}
             </div>
@@ -689,7 +712,27 @@ export default function TablePage() {
                 of the hand in play, and the phone needs the room. */}
             {handOver && <div className={styles.mobHandOver}>{handOver}</div>}
             {spectatorBar}
-            <div className={styles.mobChat}>
+            {holdingChat && (
+              <div className={styles.mobHeld}>
+                <span>The next hand is under way</span>
+                <button
+                  type="button"
+                  className={`${ds.btn} ${ds.btnGhost} ${ds.btnSm}`}
+                  // Keep the input's focus through the press: losing it
+                  // brings the table back and moves this button from
+                  // under the finger.
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setChatHeld(false)}
+                >
+                  Back to the table
+                </button>
+              </div>
+            )}
+            <div
+              className={styles.mobChat}
+              onFocus={() => setChatFocused(true)}
+              onBlur={() => setChatFocused(false)}
+            >
               <ChatPanel {...chat} />
             </div>
           </div>
