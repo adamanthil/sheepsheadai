@@ -105,7 +105,8 @@ export default function Scoreboard({
                   title={r.name}
                   style={{
                     fontFamily: "var(--font-display)",
-                    fontSize: compact ? 16 : 16,
+                    fontSize: 16,
+                    lineHeight: "18px",
                     color: r.out
                       ? "var(--muted)"
                       : r.you
@@ -123,6 +124,7 @@ export default function Scoreboard({
                     style={{
                       fontFamily: "var(--font-ui)",
                       fontSize: 10,
+                      lineHeight: "12px",
                       color: "var(--muted)",
                       ["--name-clamp" as string]: compact ? "12ch" : "14ch",
                     }}

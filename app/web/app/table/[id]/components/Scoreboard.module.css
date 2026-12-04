@@ -1,13 +1,13 @@
 /* One place's row: who, then where they stand this hand, the host's
    Remove, and the running total. Every row is as tall as one with an
-   account under the name, so the column keeps an even rhythm whoever has
+   account under the name (the two lines set tight), so the column keeps an even rhythm whoever has
    one. */
 .row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 2px 8px;
-  min-height: 34px;
+  min-height: 30px;
 }
 /* Takes what the status and total leave, never so little that the name
    is lost. */
