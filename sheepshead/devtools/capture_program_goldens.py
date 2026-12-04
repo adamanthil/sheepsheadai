@@ -368,6 +368,7 @@ def stage_policy_iteration() -> dict:
         "0.25",
         "--pool-ess-fraction",
         "0.25",
+        "--policy-discards",
     ]
     try:
         if distill_corpus.main() != 0:
