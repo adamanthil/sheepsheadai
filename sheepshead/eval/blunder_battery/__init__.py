@@ -17,6 +17,8 @@ The pieces, in the order data flows through them:
   family names is frozen as a node.
 - ``policy_read``: a probe checkpoint replays those deals and reports its
   probability of the named play at each node.
-- ``verdict``: two reads compared cell by cell, and what the comparison
-  says about each family.
+- ``value_read`` and ``points``: both plays played out at the nodes, and what
+  that makes each cell worth.
+- ``verdict``: two reads compared cell by cell, and each family's change in
+  points.
 """

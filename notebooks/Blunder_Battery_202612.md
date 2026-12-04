@@ -19,12 +19,14 @@ thousandths of a point per deal, below what a head-to-head read resolves.
 The battery reads how often a policy makes a few named mistakes on a
 frozen set of decisions, so checkpoints compare state for state.
 
-Code: `sheepshead/eval/blunder_battery/` on branch `blunder-battery`
-(unmerged). Commands:
+Code: `sheepshead/eval/blunder_battery/`. Nothing runs it automatically. To
+compare a new checkpoint, `read` it and `report` it beside saved reads, with
+`nodes_theta6_100k.jsonl` and `value100k_theta6.json` from the run directory.
+Commands:
 
     python -m sheepshead.eval.blunder_battery build  --driver CKPT --deals N --out NODES
     python -m sheepshead.eval.blunder_battery read   --nodes NODES --probe CKPT --out READ
-    python -m sheepshead.eval.blunder_battery report --nodes NODES LABEL=READ ...
+    python -m sheepshead.eval.blunder_battery report --nodes NODES --value VALUE LABEL=READ ...
     python -m sheepshead.eval.blunder_battery value  --nodes NODES --continuation CKPT --out VALUE
     python -m sheepshead.eval.blunder_battery value-report --nodes NODES VALUE [--by DETAIL]
 
@@ -658,35 +660,44 @@ with the policy's:
 **Decision (operator, 2026-12-04):** the battery informs. It is not a gate
 and does not extend or stop training.
 
-The verdict as built has three problems. It has no tolerance, so on 100,000
-deals a tenth of a point is "significant" (θ₅→θ₆ over_trump is called a
-blanket push for a 0.2 point fall in the control against a 2.2 point fall in
-the wrong cell). It changes with the node set (14 of 24 steps agree, §4.2).
-It treats every cell alike, whatever the mistake costs.
+The first verdict compared probabilities. It had no tolerance, so a tenth of
+a point was "significant"; it changed with the node set (14 of 24 steps agreed,
+§4.2); and it treated every cell alike, whatever the mistake costs.
 
-**Proposal: price the change in points.** A family's change between two
-reads is, summed over its cells, how often the decision comes up × the
-played-out value of the named play × the change in its probability: points
-per 100 deals for the acting seat. Better or worse needs a change past a
-tolerance and a 90% interval that excludes zero. A control that falls with
-the wrong cell now nets out, so "blanket push" is no longer needed.
+**As built (12-04): each family's change is priced in points.** It is, summed
+over the family's cells, how often the decision comes up × the played-out value
+of the named play × the change in its probability: points per 100 deals for the
+acting seat. Better or worse needs a change past 0.05 and a 90% interval that
+excludes zero. A control that falls with its wrong cell nets out.
 
-Tested on the 24 θₖ→θₖ₊₁ steps of the judged families, the three node sets
-agree on (`analysis/points_verdict.py`):
+Tested on the 24 θₖ→θₖ₊₁ steps of the judged families, the three node sets agree
+on 19, and none contradict another (`analysis/verdict_agreement.py`):
 
 | Verdict | Steps where all three sets agree | Sets that contradict (better against worse) |
 |---|---|---|
-| Labels as built | 14 of 24 | not counted |
-| Points, no tolerance | 21 of 24 | 1 |
-| Points, tolerance 0.02 | 21 of 24 | 1 |
+| Labels as first built | 14 of 24 | not counted |
 | Points, tolerance 0.05 | 19 of 24 | 0 |
-| Points, tolerance 0.1 | 22 of 24 | 0 |
 
-Contradictions are counted over the 30 steps with family F. Most of the gain
-comes from the pricing. The tolerance mostly moves borderline steps to
-"flat", and the threshold was chosen after seeing these numbers. 0.05 is
-the suggestion: the smallest that never contradicts. The θ₆-set values are
-the prices on every set, so they are not themselves part of the test.
+The tolerance was chosen after seeing these numbers, as the smallest that never
+contradicts. Prices come from the θ₆ set with θ₆ playing on, so they are the same
+for every set and are not themselves part of the test.
+
+The report also prints **points missed**: what a checkpoint leaves on the table
+in each family against the best play in each decision. For family F, whose cells
+differ only in hidden cards, the best play is the better of always and never
+throwing the points.
+
+| Points missed per 100 deals | g4 | g5 | θ₀ | θ₆ | 30M |
+|---|---|---|---|---|---|
+| over_trump | 2.04 | 1.86 | 1.61 | 1.07 | 0.69 |
+| schmear | 0.87 | 1.04 | 0.73 | 0.07 | 0.32 |
+| speculative_schmear (family F) | 1.68 | 1.14 | 1.05 | 2.19 | 0.16 |
+| over_take | 1.19 | 1.22 | 1.27 | 1.68 | 0.71 |
+| trump_lead | 2.30 | 2.94 | 0.61 | 0.62 | 0.31 |
+| called_suit_lead | 1.28 | 1.21 | 0.19 | 0.00 | 0.22 |
+
+These price every decision in a cell alike, where §5 and §6 scored each decision
+by its own outcome, so the numbers differ a little.
 
 In points the 1.0 line shows something the probabilities hid: trump_lead
 gained 0.2 over θ₀→θ₄, then lost 0.11 at θ₅ and 0.12 at θ₆, as the
@@ -697,16 +708,17 @@ partner's trump lead fell.
 1. **Keep over_trump, schmear and trump_lead as built.** Their labels
    hold under three continuations and under search.
 2. **Keep the over_take wrong cell, narrowed to Q♠ and Q♥.** Q♦ is weak.
+   Done 12-04.
 3. **Narrow the over_take control** to a jack or Q♦ led, or drop it. A
-   late safe Q♠ or Q♥ is worth about zero.
+   late safe Q♠ or Q♥ is worth about zero. Narrowed 12-04.
 4. **Consider adding over-trumping the picker on a 5+ point trick to the
    over_trump control.**
 5. **Treat trump_lead wrong and called_suit_lead as regression guards**
    for the 1.0 line. They are informative for 2.0 league generations.
 6. **Add a tolerance to the verdict and report points beside
-   probability.**
+   probability.** Done 12-04 (§10).
 7. **Report family F as points against always schmearing,** not as a
-   wrong and control pair.
+   wrong and control pair. Done 12-04 (§10).
 8. **Weight the search's worlds by the plays before 2.0's first policy
    iteration.** It corrects the over-take, the largest judged loss. Set in
    the program config (§8.5).
@@ -715,4 +727,5 @@ partner's trump lead fell.
    corrects most of it (§9). Set in the program config.
 10. **Keep the battery as a report** (decided, §10).
 
-Items 1–7 are not implemented.
+Item 4 is open. The tables in §3–§7 use the over_take cells from before
+the change: Q♦ leads were in its wrong cell and late Q♠ and Q♥ leads in its control.

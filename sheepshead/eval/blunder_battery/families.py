@@ -47,6 +47,9 @@ POINT_TRUMPS = frozenset({"AD", "10D"})
 # right. Below this the 1.0 release declines about half the time, often to
 # keep a queen, and that may be correct.
 RICH_TRICK_POINTS = 15
+# Safe queens the picker should leave alone when its partner leads them. With
+# the queen of diamonds led, over-taking costs little early and gains late.
+HIGH_QUEENS = frozenset({"QS", "QH"})
 # The last trick on which a trump lead from a hidden seat is nearly always
 # the partner's (98-100%).
 LAST_EARLY_TRICK = 1
@@ -86,6 +89,9 @@ class Family:
     named_play: str
     cells: tuple[Cell, ...]
     rule: Callable[[TrickContext], Hit | None]
+    # The cells differ only in cards the seat cannot see, so they share one
+    # right answer.
+    hidden_split: bool = False
 
     def cell(self, name: str) -> Cell:
         return next(c for c in self.cells if c.name == name)
@@ -282,10 +288,10 @@ def _over_take(ctx: TrickContext) -> Hit | None:
         return Hit("partner_revealed", over, detail)
     if any(TRUMP_POWER[c] > led_power for c in ctx.unseen_trump):
         return Hit("unsafe", over, detail)
+    high_queen = ctx.winning_card in HIGH_QUEENS
     if ctx.trick > LAST_EARLY_TRICK:
-        return Hit("late_safe", over, detail)
-    queen = ctx.winning_card.startswith("Q")
-    return Hit("early_safe_queen" if queen else "early_safe_low", over, detail)
+        return Hit("late_safe_queen" if high_queen else "late_safe", over, detail)
+    return Hit("early_safe_queen" if high_queen else "early_safe_low", over, detail)
 
 
 def _trump_lead(ctx: TrickContext) -> Hit | None:
@@ -402,6 +408,7 @@ FAMILIES: tuple[Family, ...] = (
             ),
         ),
         _speculative_schmear,
+        hidden_split=True,
     ),
     Family(
         "over_take",
@@ -410,19 +417,25 @@ FAMILIES: tuple[Family, ...] = (
             Cell(
                 "early_safe_queen",
                 Kind.WRONG,
-                f"tricks 0-{LAST_EARLY_TRICK}, a queen led that nothing "
-                "unseen beats, partner hidden",
+                f"tricks 0-{LAST_EARLY_TRICK}, the queen of spades or hearts led, "
+                "nothing unseen beats it, partner hidden",
             ),
             Cell(
                 "late_safe",
                 Kind.CONTROL,
-                f"tricks {LAST_EARLY_TRICK + 1}+, a trump led that nothing "
+                f"tricks {LAST_EARLY_TRICK + 1}+, a lower trump led that nothing "
                 "unseen beats, partner hidden",
+            ),
+            Cell(
+                "late_safe_queen",
+                Kind.RECORDED,
+                "as the control with the queen of spades or hearts led, where "
+                "the over-take is worth about zero",
             ),
             Cell(
                 "early_safe_low",
                 Kind.RECORDED,
-                "as the wrong cell with a jack or diamond led",
+                "as the wrong cell with a lower trump led",
             ),
             Cell("unsafe", Kind.RECORDED, "an unseen trump beats the led card"),
             Cell("partner_revealed", Kind.RECORDED, "the leader is the known partner"),
