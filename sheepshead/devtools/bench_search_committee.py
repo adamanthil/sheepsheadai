@@ -55,7 +55,7 @@ TEACHER_D_ROLLOUT = 1
 def find_play_node(agent, max_seeds: int = 200):
     """Replay deterministically to a mid-game PLAY decision with >= 2 legal
     actions -- the node class the CE teacher actually labels."""
-    from sheepshead.search.ismcts import is_private_action
+    from sheepshead.search.decisions import is_private_action
 
     for seed in range(max_seeds):
         game = Game(partner_selection_mode=PARTNER_BY_CALLED_ACE, seed=seed)
@@ -99,10 +99,7 @@ def setup(opts: dict, announce: bool = True):
     """Load the agent and replay to the node every client searches."""
     from sheepshead.agent.ppo import PPOAgent
     from sheepshead.rl.training_utils import set_all_seeds
-    from sheepshead.search.ismcts import (
-        ISMCTSConfig,
-        ISMCTSTeacher,
-    )
+    from sheepshead.search.ismcts import ISMCTSConfig, ISMCTSTeacher
 
     set_all_seeds(42)
     agent = PPOAgent(

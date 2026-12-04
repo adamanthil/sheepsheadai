@@ -19,6 +19,7 @@ from sheepshead.agent.ppo import PPOAgent, load_agent
 from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, PARTNER_BY_JD
 from sheepshead.rl.pfsp_runtime import play_population_game
 from sheepshead.search.ismcts import ISMCTSConfig, ISMCTSTeacher
+from sheepshead.search.oracle_streams import OracleStreams
 from sheepshead.tests.ppo_test_helpers import play_episodes, seed_all
 from sheepshead.tests.test_card_locations import play_random_game
 from sheepshead.tests.test_ismcts_oracle_leaves import _to_first_play_node
@@ -279,7 +280,7 @@ def test_search_evaluates_history_leaves_without_capturing_a_stream():
     agent.oracle_critic.forward_sequences = spy
     result = teacher.search(game, observer, forced_public, random.Random(1))
     assert result["ok"]
-    assert teacher._oracle.enabled and not teacher._oracle.records
+    assert teacher.oracle_leaves() and not OracleStreams(True, agent).records
     # Every leaf stream is the leaf state alone.
     assert seen and set(seen) == {1}
 

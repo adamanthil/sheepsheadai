@@ -40,7 +40,8 @@ import torch
 from sheepshead.agent.observation import observation_for
 from sheepshead.agent.ppo import load_agent
 from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, Game, turns
-from sheepshead.search.ismcts import ISMCTSConfig, ISMCTSTeacher, is_private_action
+from sheepshead.search.decisions import is_private_action
+from sheepshead.search.ismcts import ISMCTSConfig, ISMCTSTeacher, TreeSearch
 from sheepshead.training.distill_corpus import lead_features
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -95,30 +96,26 @@ def play_to_node(agent, seed):
     return None
 
 
-class TracingTeacher(ISMCTSTeacher):
-    """Records the belief pool and every finished simulation of a search."""
+class TracingSearch(TreeSearch):
+    """Records the world pool and every finished simulation."""
 
-    def _search_inner(self, real_game, observer, forced_public):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
         self.traced_sims = []
         self.traced_pool = []
         self._pool_index = {}
         self._leaf_kind = None
-        return super()._search_inner(real_game, observer, forced_public)
 
-    def _build_pool(self, real_game, observer, forced_public, n_worlds):
-        pool = super()._build_pool(real_game, observer, forced_public, n_worlds)
-        self.traced_pool = pool
-        return pool
+    def _spawn_sims(self, tree):
+        start = tree.cursor
+        super()._spawn_sims(tree)
+        self.traced_pool = tree.pool
+        for sim, index in zip(tree.sims, tree.indices[start:]):
+            self._pool_index[id(sim)] = index
 
-    def _spawn_sims(self, chunk, pool, root):
-        sims = super()._spawn_sims(chunk, pool, root)
-        for sim, pool_idx in zip(sims, chunk):
-            self._pool_index[id(sim)] = pool_idx
-        return sims
-
-    def _finish_terminal(self, sim, observer):
+    def _finish_terminal(self, sim):
         self._leaf_kind = "end"
-        super()._finish_terminal(sim, observer)
+        super()._finish_terminal(sim)
 
     def _finish_value(self, sim, value):
         kind, self._leaf_kind = self._leaf_kind or "critic", None
@@ -138,8 +135,19 @@ class TracingTeacher(ISMCTSTeacher):
         super()._finish_value(sim, value)
 
 
+class TracingTeacher(ISMCTSTeacher):
+    """Keeps its latest search, for its trace."""
+
+    search_class = TracingSearch
+    latest: TracingSearch
+
+    def new_search(self, *args, **kwargs):
+        self.latest = super().new_search(*args, **kwargs)
+        return self.latest
+
+
 def export_world(pool, used, index):
-    game = pool[index][0]
+    game = pool[index].game
     partner = next((p.position for p in game.players if game.called_card in p.hand), 0)
     return {
         "h": [list(p.hand) for p in game.players],
@@ -196,7 +204,7 @@ def trace(agent, seed):
         )
         results.append(result)
         if replicate == 0:
-            sims, pool = teacher.traced_sims, teacher.traced_pool
+            sims, pool = teacher.latest.traced_sims, teacher.latest.traced_pool
     valid = results[0]["valid"]
     cards = [card(a) for a in valid]
     index = {c: i for i, c in enumerate(cards)}

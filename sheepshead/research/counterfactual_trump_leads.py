@@ -20,7 +20,7 @@ weakest to strongest, and report all three side by side:
 
 2b. **Paired Monte-Carlo over the BELIEF pool**. Identical to (2), but each rollout
    is played from a determinized world sampled from the ISMCTS belief pool
-   (``_build_pool`` / ``_pool_probs``) instead of the true deal. This is the middle
+   (``build_belief_pool``) instead of the true deal. This is the middle
    rung of a 3-rung ladder: (2) true-deal-MC, (2b) belief-MC, (3) ISMCTS. The
    (2)->(2b) gap isolates hindsight (the true deal vs the agent's posterior); the
    (2b)->(3) gap isolates search-continuation optimism (the search plays a better
@@ -100,7 +100,7 @@ def _device() -> torch.device:
 def _is_private_decision(valid_actions) -> bool:
     """True when the decision is a private bury/under (excluded from the public
     record fed to the ISMCTS teacher's forced replay)."""
-    from sheepshead.search.ismcts import is_private_action
+    from sheepshead.search.decisions import is_private_action
 
     return any(is_private_action(a) for a in valid_actions)
 
@@ -522,10 +522,7 @@ def _belief_mc(
 
     Returns ``(BeliefMcBranch_a, BeliefMcBranch_b)`` or ``(None, None)``.
     """
-    from sheepshead.search.ismcts import (
-        pool_ess,
-        pool_probs,
-    )
+    from sheepshead.search.world_pool import pool_ess, pool_probs
 
     saved = snapshot_memory(agent)
     try:
@@ -547,7 +544,7 @@ def _belief_mc(
 
         trump_m, fail_m = [], []
         for i in idxs:
-            world_game, world_mem, _ = pool[i]
+            world_game, world_mem = pool[i].game, pool[i].memory
             trump_m.append(_rollout_world(world_game, world_mem, card_a))
             fail_m.append(_rollout_world(world_game, world_mem, card_b))
     finally:
@@ -1240,10 +1237,7 @@ def main() -> int:
     # the determinizer / belief-weighting). Build it if either is enabled.
     teacher = None
     if args.explore_sweep or not (args.no_search and args.no_belief_mc):
-        from sheepshead.search.ismcts import (
-            ISMCTSConfig,
-            ISMCTSTeacher,
-        )
+        from sheepshead.search.ismcts import ISMCTSConfig, ISMCTSTeacher
 
         cfg = ISMCTSConfig()
         cfg.iters = {k: args.iters for k in cfg.iters}

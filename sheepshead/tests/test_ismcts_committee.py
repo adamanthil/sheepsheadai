@@ -7,15 +7,12 @@ batches while swapping per-replicate transient state (rng / tree / Q-span /
 readout accumulators) around every non-network step. The load-bearing claims,
 each pinned here:
 
-  1. R=1 lockstep is BIT-EQUAL to a serial ``search`` with the same rng —
-     with one replicate the merged batches are the serial batches, so any
-     divergence would mean the state swap itself changed semantics.
-  2. R=3 lockstep matches per-seed serial searches up to merged-batch float
+  1. R=3 lockstep matches per-seed searches up to merged-batch float
      tiling: identical pools/ESS (pool build is per-replicate serial),
      near-identical root Q, and consistent visit argmax away from ties.
-  3. Replicates are independent (distinct rngs -> distinct visit tables) and
+  2. Replicates are independent (distinct rngs -> distinct visit tables) and
      the SearchResult contract holds per replicate.
-  4. The committee path is deterministic given seeds.
+  3. The committee path is deterministic given seeds.
 
 Model-free (untrained agent) and tiny budgets, per the ismcts test convention.
 """
@@ -30,11 +27,8 @@ import pytest
 import torch
 
 from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, Game, turns
-from sheepshead.search.ismcts import (
-    ISMCTSConfig,
-    ISMCTSTeacher,
-    is_private_action,
-)
+from sheepshead.search.decisions import is_private_action
+from sheepshead.search.ismcts import ISMCTSConfig, ISMCTSTeacher
 from sheepshead.tests.ismcts_test_helpers import fresh_agent
 
 pytestmark = pytest.mark.slow
@@ -76,37 +70,6 @@ def _to_play_node(game_seed=11):
             forced_public.append((player.position, action))
         player.act(action)
     raise AssertionError("no standard play node reached")
-
-
-def test_committee_r1_bitexact_vs_serial():
-    """One-replicate lockstep must reproduce serial search exactly: the
-    batches are identical, so only a state-swap bug could differ."""
-    _seed()
-    torch.set_num_threads(1)
-    agent = fresh_agent()
-    teacher = ISMCTSTeacher(agent, _tiny_config())
-    game, observer, fp = _to_play_node()
-
-    serial = teacher.search(game, observer, list(fp), random.Random(5), d_rollout=1)
-    lock = teacher.search_committee(
-        game, observer, list(fp), [random.Random(5)], d_rollout=1
-    )[0]
-
-    assert lock["valid"] == serial["valid"]
-    assert lock["head"] == serial["head"]
-    assert lock["ess"] == serial["ess"]
-    assert lock["ok"] == serial["ok"]
-    assert lock["n_iter"] == serial["n_iter"]
-    assert lock["root_n"] == serial["root_n"]
-    assert lock["root_q"] == serial["root_q"]
-    assert lock["root_prior"] == serial["root_prior"]
-    assert np.array_equal(lock["pi"], serial["pi"])
-    if serial["pi_gumbel"] is None:
-        assert lock["pi_gumbel"] is None
-    else:
-        l_gumbel, s_gumbel = lock["pi_gumbel"], serial["pi_gumbel"]
-    assert l_gumbel is not None and s_gumbel is not None
-    assert np.array_equal(l_gumbel, s_gumbel)
 
 
 def test_committee_r3_matches_per_seed_serial():

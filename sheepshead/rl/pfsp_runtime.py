@@ -34,10 +34,8 @@ from sheepshead.rewards import (
     process_terminal_rewards,
     update_intermediate_rewards_for_action,
 )
-from sheepshead.search.ismcts import (
-    infer_head,
-    minmax_unit,
-)
+from sheepshead.search.decisions import infer_head
+from sheepshead.search.ismcts import minmax_unit
 
 
 def play_cell(game, player) -> str:

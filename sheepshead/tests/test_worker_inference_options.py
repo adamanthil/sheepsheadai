@@ -20,10 +20,7 @@ from sheepshead.agent import ppo as ppo_module
 from sheepshead.agent.compiled_encoder import disable_compiled_encoder
 from sheepshead.agent.ppo import PPOAgent
 from sheepshead.game import ACTIONS
-from sheepshead.search.ismcts import (
-    ISMCTSConfig,
-    ISMCTSTeacher,
-)
+from sheepshead.search.seat_models import SeatModels
 from sheepshead.training import league_worker
 from sheepshead.training.league import League
 from sheepshead.training.league_streams import MainPhaseContext
@@ -51,21 +48,19 @@ def stub_compiler(monkeypatch):
     return seen
 
 
-def test_the_teacher_follows_the_networks_not_a_global(restore_globals):
+def test_the_search_follows_the_networks_not_a_global(restore_globals):
     """The device is read off the agent at construction, so it cannot disagree
     with where the networks actually live -- and cannot be pinned by an import
     that happened before the process chose."""
     agent = PPOAgent(len(ACTIONS), arch=ARCH)
-    teacher = ISMCTSTeacher(agent, ISMCTSConfig())
-    assert teacher.device == next(agent.encoder.parameters()).device
+    assert SeatModels(agent).device == next(agent.encoder.parameters()).device
 
     # A device chosen after ismcts was imported still lands: the failure this
     # guards is a worker crashing on its first encode with the networks on one
     # device and the search allocating on another.
     ppo_module.device = torch.device("cpu")
-    assert ISMCTSTeacher(PPOAgent(len(ACTIONS), arch=ARCH), ISMCTSConfig()).device == (
-        torch.device("cpu")
-    )
+    agent = PPOAgent(len(ACTIONS), arch=ARCH)
+    assert SeatModels(agent).device == torch.device("cpu")
 
 
 def test_options_are_applied_before_the_agent_is_built(restore_globals, stub_compiler):

@@ -168,7 +168,7 @@ def _play_hand_instrumented(mode, deal_seed, hero_seat, deal_idx):
     forced_public = []
     node_rows = []
     node_idx = 0
-    from sheepshead.search.ismcts import is_private_action
+    from sheepshead.search.decisions import is_private_action
 
     for player, valid in turns(game):
         agent = hero if player.position == hero_seat else anchor
@@ -229,10 +229,7 @@ def _worker_init(ckpt, torch_threads, iters):
 
     torch.set_num_threads(torch_threads)
     from sheepshead.agent.ppo import load_agent
-    from sheepshead.search.ismcts import (
-        ISMCTSConfig,
-        ISMCTSTeacher,
-    )
+    from sheepshead.search.ismcts import ISMCTSConfig, ISMCTSTeacher
 
     _W["hero"] = load_agent(ckpt)
     _W["anchor"] = load_agent(ckpt)

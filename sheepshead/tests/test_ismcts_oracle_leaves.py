@@ -14,11 +14,8 @@ import torch
 from sheepshead.agent.observation import last_trick_observation_for, observation_for
 from sheepshead.agent.ppo import PPOAgent
 from sheepshead.game import ACTION_LOOKUP, ACTIONS, PARTNER_BY_CALLED_ACE, Game, turns
-from sheepshead.search.ismcts import (
-    ISMCTSConfig,
-    ISMCTSTeacher,
-    is_private_action,
-)
+from sheepshead.search.decisions import is_private_action
+from sheepshead.search.ismcts import ISMCTSConfig, ISMCTSTeacher
 from sheepshead.tests.ppo_test_helpers import seed_all
 
 SEED = 20260810
@@ -78,7 +75,7 @@ def _search(agent, config, d_rollout=None, game_seed=11):
 def test_oracle_leaves_default_on_for_oracle_agent():
     agent = _agent("oracle")
     teacher, res = _search(agent, _config())
-    assert teacher._oracle_capture is True
+    assert teacher.oracle_leaves()
     assert res["pi"].sum() > 0.99
     assert res["pi_gumbel"] is not None
     assert all(v == v for v in res["root_q"].values())  # finite
@@ -87,21 +84,21 @@ def test_oracle_leaves_default_on_for_oracle_agent():
 def test_limited_agent_falls_back_silently():
     agent = _agent("limited")
     teacher, res = _search(agent, _config())
-    assert teacher._oracle_capture is False
+    assert not teacher.oracle_leaves()
     assert res["pi"].sum() > 0.99
 
 
 def test_explicit_limited_override():
     agent = _agent("oracle")
     teacher, res = _search(agent, _config(leaf_evaluator="limited"))
-    assert teacher._oracle_capture is False
+    assert not teacher.oracle_leaves()
     assert res["pi"].sum() > 0.99
 
 
 def test_terminal_depth_skips_capture():
     agent = _agent("oracle")
     teacher, res = _search(agent, _config(), d_rollout=99)
-    assert teacher._oracle_capture is False  # no critic leaves possible
+    assert not teacher.oracle_leaves(99)  # no critic leaves possible
     assert res["pi"].sum() > 0.99
 
 

@@ -2,14 +2,15 @@
 """Golden fixtures for the ISMCTS teacher (search-behavior bit-identity gate).
 
 Captures, on a fixed seeded panel of decision nodes (pick / partner / bury /
-play / leaster play), the complete ``ISMCTSTeacher.search`` result under a
-small matrix of config arms (PUCT vs RM root, oracle vs limited leaves,
-batch size 1 vs 32, seat-policy grounding, terminal-depth rollout), plus a
-pool-level fixture of the lockstep world-build log-weights.
+play / a defender's later play / leaster play), the complete search result
+under a small matrix of config arms (PUCT vs RM root, oracle vs limited
+leaves, batch size 1 vs 32, seat-policy grounding, terminal-depth rollout,
+2.0's world recipe), a committee search, and the world pools themselves.
+Only the teacher's public calls are used, so the fixture outlives changes to
+its internals.
 
-Every quantity is compared bit-exactly (torch.equal on arrays, exact repr on
-scalars/dicts), so a refactor can be checked against its pre-refactor
-commit after every step. RNG draw
+Every quantity is compared bit-exactly, so a refactor can be checked against
+its pre-refactor commit after every step. RNG draw
 order and torch op order are part of the pinned behavior, so any accidental
 reorder fails the check even when the result is statistically equivalent.
 
@@ -25,7 +26,6 @@ Usage:
 """
 
 import argparse
-import copy
 import hashlib
 import json
 import os
@@ -41,12 +41,8 @@ from sheepshead.agent import ppo
 from sheepshead.agent.ppo import PPOAgent
 from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, Game, turns
 from sheepshead.rl.training_utils import set_all_seeds
-from sheepshead.search.ismcts import (
-    ISMCTSConfig,
-    ISMCTSTeacher,
-    infer_head,
-    is_private_action,
-)
+from sheepshead.search.decisions import infer_head, is_private_action
+from sheepshead.search.ismcts import ISMCTSConfig, ISMCTSTeacher
 
 SEED = 20260810
 ARCH = "perceiver-shared-v2"
@@ -76,19 +72,37 @@ ARMS = {
     "puct_oracle_seatpol": (dict(_BASE, batch_size=32), {"seat_policies": True}, False),
     "puct_terminal_d99": (dict(_BASE, batch_size=32), {"d_rollout": 99}, False),
 }
-HEADS = ("pick", "partner", "bury", "play", "leaster")
+# 2.0's worlds: weighted by plays, the bury chosen by the policy, and a pool
+# that grows (the high target makes it grow at these small budgets).
+RECIPE: dict[str, Any] = dict(
+    _BASE,
+    play_weight_exponent=0.25,
+    policy_discards=True,
+    pool_ess_fraction=0.9,
+    pool_max_worlds=64,
+)
+PLAIN: dict[str, Any] = dict(_BASE, batch_size=32)
+HEADS = ("pick", "partner", "bury", "play", "defend", "leaster")
 
 
 def _drive_to_head(game, rng, want_head):
     """Random-legal play until the first decision of ``want_head``; returns
     (observer, forced_public) or None. Public actions only in forced_public
     (the teacher's replay contract). For "leaster" every seat passes and the
-    node is seat 1's first leaster play."""
+    node is seat 1's first leaster play; "defend" is the first play after the
+    first trick by someone other than the picker."""
     pass_id = ACTIONS.index("PASS") + 1
     forced_public = []
     for player, valid in turns(game):
         if want_head == "leaster":
             if game.is_leaster and player.position == 1:
+                return player.position, forced_public
+        elif want_head == "defend":
+            if (
+                game.current_trick >= 1
+                and not game.is_leaster
+                and player.position != game.picker
+            ):
                 return player.position, forced_public
         elif not game.is_leaster and infer_head(valid) == want_head:
             return player.position, forced_public
@@ -158,10 +172,10 @@ def _result_record(res) -> dict:
 def capture() -> dict:
     agent, other = build_agents()
     panel = collect_panel()
-    out: dict = {"searches": {}, "pool": {}}
+    out: dict = {"searches": {}, "committee": {}, "pools": {}}
     for head, (game, observer, forced_public, game_seed) in panel.items():
         for arm_name, (cfg_kwargs, search_kwargs, all_heads) in ARMS.items():
-            if not all_heads and head != "play":
+            if not all_heads and head not in ("play", "defend"):
                 continue
             teacher = ISMCTSTeacher(agent, ISMCTSConfig(**cfg_kwargs))
             kwargs = {}
@@ -181,61 +195,33 @@ def capture() -> dict:
             )
             out["searches"][f"{head}/{arm_name}"] = _result_record(res)
 
-    # Pool-level fixture: the lockstep world build's log-weights and world
-    # histories on the play node, independent of tree stochastics. Guards the
-    # replay refactor steps directly.
-    game, observer, forced_public, game_seed = panel["play"]
-    teacher = ISMCTSTeacher(agent, ISMCTSConfig(**dict(_BASE, batch_size=32)))
-    teacher._rng = random.Random(SEED + game_seed)
-    torch.manual_seed(SEED + game_seed)
-    pool = teacher._build_pool(game, observer, list(forced_public), POOL_WORLDS)
-    out["pool"] = {
-        "n_worlds": len(pool),
-        "log_weights": torch.tensor(
-            [log_weight for _, _, log_weight in pool], dtype=torch.float64
-        ),
-        "history_sha": [
-            _sha(np.frombuffer(repr(world.history).encode(), dtype=np.uint8))
-            for world, _, _ in pool
-        ],
-        "fail": repr(dict(sorted(teacher.fail.items()))),
-    }
-
-    # Replay fixture: per-world outputs of BOTH replay executors (the
-    # sequential _build_world path via _build_pool_sequential, and the batched
-    # _build_worlds_lockstep) on the play and bury nodes, captured against the
-    # pre-unification dual implementation. Pins the Step-7b director bit-exactly
-    # to pre-refactor behavior for each executor independently — a control-flow
-    # bug mirrored into both executors cannot pass this fixture.
-    out["replay"] = {}
-    for head in ("play", "bury"):
+    # 2.0's recipe, searched by a committee of three, and the worlds it builds.
+    for head in ("play", "defend", "leaster"):
         game, observer, forced_public, game_seed = panel[head]
-        teacher = ISMCTSTeacher(agent, ISMCTSConfig(**dict(_BASE, batch_size=32)))
-        deal_rng = random.Random(SEED + 5000 + game_seed)
-        deals = [game.sample_determinization(observer, deal_rng) for _ in range(6)]
+        teacher = ISMCTSTeacher(agent, ISMCTSConfig(**RECIPE))
         torch.manual_seed(SEED + game_seed)
-        seq_pool = teacher._build_pool_sequential(
-            game, [copy.deepcopy(d) for d in deals], list(forced_public), observer
-        )
-        torch.manual_seed(SEED + game_seed)
-        lock_pool = teacher._build_worlds_lockstep(
-            copy.deepcopy(game),
-            [copy.deepcopy(d) for d in deals],
-            list(forced_public),
-            observer,
-        )
-        out["replay"][head] = {
-            executor: [_replay_record(entry) for entry in pool_entries]
-            for executor, pool_entries in (("seq", seq_pool), ("lockstep", lock_pool))
-        }
-        out["replay"][head]["fail"] = repr(dict(sorted(teacher.fail.items())))
+        rngs = [random.Random(SEED + game_seed + i) for i in range(3)]
+        results = teacher.search_committee(game, observer, list(forced_public), rngs)
+        out["committee"][head] = [_result_record(res) for res in results]
+    for head, (game, observer, forced_public, game_seed) in panel.items():
+        for name, cfg_kwargs in (("plain", PLAIN), ("recipe", RECIPE)):
+            teacher = ISMCTSTeacher(agent, ISMCTSConfig(**cfg_kwargs))
+            torch.manual_seed(SEED + game_seed)
+            pool = teacher.build_belief_pool(
+                game,
+                observer,
+                list(forced_public),
+                POOL_WORLDS,
+                random.Random(SEED + game_seed),
+            )
+            out["pools"][f"{head}/{name}"] = [_world_record(entry) for entry in pool]
     return out
 
 
-def _replay_record(pool_entry) -> dict:
-    """Exact fingerprint of one built world: full game/weight state as repr,
+def _world_record(pool_entry) -> dict:
+    """Exact fingerprint of one built world: game state and weight as repr,
     per-seat memory tensor bytes as sha256."""
-    world, memory_snapshot, log_weight = pool_entry
+    world, memory_snapshot, log_weight = pool_entry[:3]
     return {
         "state": repr(
             {
@@ -263,70 +249,31 @@ def fixture_path(fixture_dir: str) -> str:
     return os.path.join(fixture_dir, "search_golden.pt")
 
 
-def _compare_record(name, golden, current, problems):
-    for key in ("pi", "pi_gumbel", "pi_rm"):
-        g, c = golden["arrays"][key], current["arrays"][key]
-        if (g is None) != (c is None):
-            problems.append(
-                f"{name}.{key}: None-ness drifted ({g is None} -> {c is None})"
-            )
-        elif g is not None and not torch.equal(g, c):
-            diff = (g.double() - c.double()).abs().max().item()
-            problems.append(f"{name}.{key}: values drifted (max abs diff {diff:g})")
-    if golden["scalars"] != current["scalars"]:
-        problems.append(f"{name}: scalar record drifted")
-        problems.append(f"  golden : {golden['scalars']}")
-        problems.append(f"  current: {current['scalars']}")
-
-
-def compare(golden: dict, current: dict) -> list:
-    """Mismatch descriptions between two capture() results
-    (empty = bit-identical)."""
-    problems: list = []
-    g_searches, c_searches = golden["searches"], current["searches"]
-    for name in sorted(set(g_searches) | set(c_searches)):
-        if name not in g_searches:
-            problems.append(f"search {name}: new (not in golden)")
-        elif name not in c_searches:
-            problems.append(f"search {name}: gone (in golden only)")
-        else:
-            _compare_record(name, g_searches[name], c_searches[name], problems)
-    g_pool, c_pool = golden["pool"], current["pool"]
-    if g_pool["n_worlds"] != c_pool["n_worlds"]:
-        problems.append(f"pool.n_worlds: {g_pool['n_worlds']} -> {c_pool['n_worlds']}")
-    elif not torch.equal(g_pool["log_weights"], c_pool["log_weights"]):
-        diff = (g_pool["log_weights"] - c_pool["log_weights"]).abs().max().item()
-        problems.append(f"pool.log_weights: drifted (max abs diff {diff:g})")
-    if g_pool["history_sha"] != c_pool["history_sha"]:
-        problems.append("pool.history_sha: world histories drifted")
-    if g_pool["fail"] != c_pool["fail"]:
-        problems.append(f"pool.fail: {g_pool['fail']} -> {c_pool['fail']}")
-    g_replay, c_replay = golden.get("replay", {}), current.get("replay", {})
-    for head in sorted(set(g_replay) | set(c_replay)):
-        g_head, c_head = g_replay.get(head), c_replay.get(head)
-        if g_head is None or c_head is None:
-            problems.append(f"replay.{head}: present on only one side")
-            continue
-        if g_head["fail"] != c_head["fail"]:
-            problems.append(f"replay.{head}.fail: {g_head['fail']} -> {c_head['fail']}")
-        for executor in ("seq", "lockstep"):
-            g_worlds, c_worlds = g_head[executor], c_head[executor]
-            if len(g_worlds) != len(c_worlds):
-                problems.append(
-                    f"replay.{head}.{executor}: world count "
-                    f"{len(g_worlds)} -> {len(c_worlds)}"
-                )
-                continue
-            for i, (gw, cw) in enumerate(zip(g_worlds, c_worlds)):
-                if gw["state"] != cw["state"]:
-                    problems.append(
-                        f"replay.{head}.{executor}[{i}]: world state drifted"
-                    )
-                if gw["mem_sha"] != cw["mem_sha"]:
-                    problems.append(
-                        f"replay.{head}.{executor}[{i}]: memory bytes drifted"
-                    )
-    return problems
+def compare(golden, current, where="search") -> list[str]:
+    """Where two captures differ (empty = bit-identical). Walks whatever was
+    captured, so captures of older commits compare too."""
+    if isinstance(golden, dict) and isinstance(current, dict):
+        problems = []
+        for key in sorted(golden.keys() | current.keys(), key=str):
+            if key not in golden or key not in current:
+                side = "current" if key in current else "golden"
+                problems.append(f"{where}.{key}: in the {side} capture only")
+            else:
+                problems += compare(golden[key], current[key], f"{where}.{key}")
+        return problems
+    if isinstance(golden, list) and isinstance(current, list):
+        if len(golden) != len(current):
+            return [f"{where}: length {len(golden)} -> {len(current)}"]
+        return [
+            problem
+            for i, (g, c) in enumerate(zip(golden, current))
+            for problem in compare(g, c, f"{where}[{i}]")
+        ]
+    if isinstance(golden, torch.Tensor) and isinstance(current, torch.Tensor):
+        same = torch.equal(golden, current)
+    else:
+        same = type(golden) is type(current) and golden == current
+    return [] if same else [f"{where}: {golden} -> {current}"]
 
 
 def main() -> int:

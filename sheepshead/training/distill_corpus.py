@@ -230,10 +230,7 @@ def worker_init(init_args: dict) -> None:
         enable_routed_encoder(32, None, device=routed)
 
     from sheepshead.agent.ppo import load_agent
-    from sheepshead.search.ismcts import (
-        ISMCTSConfig,
-        ISMCTSTeacher,
-    )
+    from sheepshead.search.ismcts import ISMCTSConfig, ISMCTSTeacher
 
     agent = load_agent(init_args["ckpt"])
     if agent.oracle_critic is None:
@@ -381,10 +378,7 @@ def play_corpus_game(task: tuple) -> dict:
         compute_known_points_rel,
         compute_seen_trump_mask,
     )
-    from sheepshead.search.ismcts import (
-        infer_head,
-        is_private_action,
-    )
+    from sheepshead.search.decisions import infer_head, is_private_action
 
     game_idx, mode = task
     init_args = _W["args"]
