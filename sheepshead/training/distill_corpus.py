@@ -125,6 +125,9 @@ class CorpusArgs:
     node_telemetry: str | None = None
     resume: bool = False
     routed_encoder: str | None = None
+    play_weight_exponent: float = 0.0
+    pool_ess_fraction: float = 0.0
+    pool_max_worlds: int = 2048
 
 
 _W: dict = {}  # per-worker state (agent, teacher, config)
@@ -255,7 +258,10 @@ def worker_init(init_args: dict) -> None:
         budget: ISMCTSTeacher(
             agent,
             ISMCTSConfig(
-                iters={h: budget for h in ("pick", "partner", "bury", "play")}
+                iters={h: budget for h in ("pick", "partner", "bury", "play")},
+                play_weight_exponent=init_args.get("play_weight_exponent", 0.0),
+                pool_ess_fraction=init_args.get("pool_ess_fraction", 0.0),
+                pool_max_worlds=init_args.get("pool_max_worlds", 2048),
             ),
         )
         for budget in {iters, *schedule.values()}
@@ -731,6 +737,26 @@ def build_parser() -> argparse.ArgumentParser:
         default=default_of(CorpusArgs, "routed_encoder"),
         help="route >=16-row encodes to a compiled shadow (§16.6 throughput)",
     )
+    ap.add_argument(
+        "--play-weight-exponent",
+        type=float,
+        default=default_of(CorpusArgs, "play_weight_exponent"),
+        help="weight the search's worlds by each play's probability to this "
+        "power (ISMCTSConfig.play_weight_exponent); 0 weights by bids alone",
+    )
+    ap.add_argument(
+        "--pool-ess-fraction",
+        type=float,
+        default=default_of(CorpusArgs, "pool_ess_fraction"),
+        help="grow each search's world pool until its effective sample size "
+        "is this share of the iterations; 0 keeps one world per iteration",
+    )
+    ap.add_argument(
+        "--pool-max-worlds",
+        type=int,
+        default=default_of(CorpusArgs, "pool_max_worlds"),
+        help="the most worlds --pool-ess-fraction may grow a pool to",
+    )
     return ap
 
 
@@ -756,6 +782,9 @@ def main(argv=None) -> int:
         "p_max": args.p_max,
         "routed_encoder": args.routed_encoder,
         "search_leasters": args.search_leasters,
+        "play_weight_exponent": args.play_weight_exponent,
+        "pool_ess_fraction": args.pool_ess_fraction,
+        "pool_max_worlds": args.pool_max_worlds,
     }
 
     import torch
