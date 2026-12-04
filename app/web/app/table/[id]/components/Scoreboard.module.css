@@ -1,7 +1,7 @@
 /* One place's row: who, then where they stand this hand, the host's ⋯
-   for removing them, and the running total, always last. Every row is as tall as one with an
-   account under the name (the two lines set tight), so the column keeps an even rhythm whoever has
-   one. */
+   for removing them, and the running total, always last. Every row is as
+   tall as one with an account under the name (the two lines set tight),
+   so the column keeps an even rhythm whoever has one. */
 .row {
   display: flex;
   flex-wrap: wrap;
@@ -21,6 +21,11 @@
 .status {
   font-size: 9px;
   white-space: nowrap;
+}
+/* Where the host has a ⋯ on some rows, a row without one keeps its width
+   (24px and the gap) free, so the labels line up. */
+.rows:has(.row > button) .row:not(:has(> button)) .status {
+  margin-right: 32px;
 }
 .rows {
   display: flex;
