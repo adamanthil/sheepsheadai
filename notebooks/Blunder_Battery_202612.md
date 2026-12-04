@@ -8,9 +8,10 @@ picker over-taking its partner's led queen (traced to the search's world
 sampling, which ignores what plays say about who the partner is), and
 defenders becoming too reluctant to throw points on a trick a teammate
 behind may take (family F, cause only partly found). Second-driver reads
-are still running (§9). Whether training adopts a stop rule from the
-battery, and whether the search's world sampling changes, are undecided
-(§10, §11).**
+are still running (§9). The direction for the search is set: weight
+its worlds by the plays at a low exponent, from a larger pool sized per
+node (§8); it is not built. Whether training adopts a stop rule from the
+battery is undecided (§10).**
 
 A match score cannot see corner-case mistakes: each is worth a few
 thousandths of a point per deal, below what a head-to-head read resolves.
@@ -31,7 +32,7 @@ Run directory: `runs/blunder_battery_202612/` in the main clone
 `read100k_*.json`, played-out values `value100k_*.json`, and
 `report100k_all.txt` holds every model's read. One-off scripts are in
 its `analysis/` folder and are not committed: `search_read.py`,
-`pool_probe.py`, `points_read.py`, `gamble_read.py`, `value_strata.py`,
+`pool_probe.py`, `pool_weights.py`, `points_read.py`, `gamble_read.py`, `value_strata.py`,
 `search_vs_arms.py`, `gamble_search_split.py`, `instrument_checks.py`.
 
 Models: θ₀ is the 1.0 run's league checkpoint (8M), θ₁–θ₅ its policy
@@ -340,37 +341,109 @@ world: the seat behind is sampled from the raw policy in the search and
 plays its likeliest card in the played-out read, and the search reads a
 leaf value after one further play.
 
-## 8. A general fix for the world pool (proposal, not built)
+## 8. Weighting the search's worlds by the plays (direction set, not built)
 
 Who the partner is is a fact about card location (the called ace or the
 jack of diamonds), so no role-specific logic is needed. Weight each
-world by the probability the seat policies give every public action
-actually taken, plays as well as bids:
+world by how likely its hands make every public action actually taken,
+plays as well as bids, with the plays' part softened by an exponent β:
 
-    P(world | record) ∝ P(deal) × Π P(action | that seat's view in the world)
+    weight(world) = Π P(bid | hand) × [ Π P(play | hand) ]^β
 
 The hard void constraint is the limiting case of this. The forced replay
-already computes these probabilities for every play in every world, to
-rebuild recurrent memory, and discards them. The switch is
-`is_weighted_bidding_action` in `sheepshead/search/ismcts.py`; the probe
-turns it on by replacing that function.
+already rebuilds every seat's view in every world; weighting the plays
+adds one actor-head pass per play, about 1% of a search's time.
 
-Costs:
+**Direction (operator, 2026-12-03): a low exponent (about 0.25), and a
+larger world pool, sized per node to reach a target effective sample size
+(ESS), instead of more search iterations.**
 
-- **Fewer effective worlds.** Over-take nodes fall from 177 to 24 of 256.
-  Family F nodes are at 78–99 on bids alone and 10–12 with plays, against
-  a floor of 4. Remedies: a tempered exponent (0.25 recovers 92% above)
-  and a larger proposal pool resampled down.
-- **Off-policy plays.** A near-deterministic policy gives an unusual but
-  real play almost zero probability, which wipes out the worlds
-  consistent with it. The likelihood needs a small uniform floor.
+Why plays were left out of the first design: at full strength the product
+of per-play probabilities collapsed ESS to about 1
+(`ISMCTS_Teacher_Refactor_Plan.md`, "scheme C"). A low exponent was not
+tried.
+
+### 8.1 Exponent, floor and pool size (partial)
+
+`analysis/pool_weights.py` builds one 1,024-world pool per node with the
+θ₅ teacher and scores a grid of exponents and uniform floors. Over-take
+wrong cell, 21 nodes so far, all with the leader as the true partner:
+
+| Weighting | Leader is the partner | ESS of 256 worlds (median, worst tenth) | ESS of 1,024 |
+|---|---|---|---|
+| Bids only (now) | 26.5% | 182, 125 | 743, 508 |
+| β 0.25 | 95.3% | 46, 20 | 180, 70 |
+| β 0.25, floor 1% | 63.4% | 85, 57 | 335, 234 |
+| β 0.25, floor 5% | 53.8% | 114, 82 | 436, 330 |
+| β 0.5, floor 1% | 88.3% | 38, 16 | 156, 73 |
+| β 1 | 100% | 25, 5 | 106, 21 |
+
+- **A floor undoes a low exponent.** The correction comes from defenders
+  almost never leading trump, and a floor caps how much that can count.
+  If a floor is wanted, it needs a higher exponent.
+- **ESS grows in proportion to the pool.** β 0.25 with 1,024 worlds has
+  as many effective worlds here as bids alone have with 256.
+- **Family F gains less.** On the cell where a defender behind can take
+  the trick (15 nodes), the pool's belief goes from 60% (bids) to 67% at
+  β 0.25 and 77% at β 1. Plays carry only part of that information.
+
+### 8.2 What it costs (partial)
+
+Process CPU time per search on the 2.0 model (g5), production budgets, 2
+searches so far. World building is about a quarter of a search now.
+
+| Change | Search time |
+|---|---|
+| Weight the plays | 1.01× |
+| Weight the plays, pool 4× larger, same iterations | 1.97× |
+| Weight the plays, 4× the iterations | 4.23× |
+
+More iterations would take a 2.0 corpus from about 40 hours to about 170.
+A pool sized to an ESS target pays only at the nodes that need it, so it
+should cost less than the fixed 4× pool; the estimate waits for the
+random-decision read.
+
+### 8.3 Prior art
+
+The closest match is Rebstock et al.: the same weight, at full strength,
+in another trick-taking game.
+
+- D. Rebstock, C. Solinas, M. Buro, N. Sturtevant, "Policy Based
+  Inference in Trick-Taking Card Games," 2019,
+  [arXiv:1905.10911](https://arxiv.org/abs/1905.10911). Skat worlds are
+  weighted by the product of the policy's probabilities of the opponents'
+  observed card plays, over 20,000 to 100,000 sampled worlds, and improve
+  a determinized search player. Most of the gain came from the defenders.
+  No exponent or floor. They note that inference costs exploitability
+  when the opponent model is wrong. A player given the true world did
+  worse than their card-location player in suit and grand games (better
+  in null), so a sharper belief does not always play better.
+- C. Solinas, D. Rebstock, M. Buro, "Improving Search with Supervised
+  Learning in Trick-Based Card Games," 2019,
+  [arXiv:1903.09604](https://arxiv.org/abs/1903.09604). A network
+  predicts each card's holder from the history, and worlds are sampled
+  from that. They suggest smoothing the probabilities, against opponents
+  who err or deceive, as future work.
+- C. Solinas et al., "History Filtering in Imperfect Information Games:
+  Algorithms and Complexity," 2023,
+  [arXiv:2311.14651](https://arxiv.org/abs/2311.14651). A Gibbs sampler
+  moves between consistent deals by exchanging cards between players and
+  accepts by likelihood (Oh Hell). An alternative if random draws become
+  nearly all unlikely; here each step would need a full replay.
+
+Drawing fresh worlds in place of unlikely ones (rejection sampling)
+targets the same distribution as a larger weighted pool, at about the
+same cost per useful world.
+
+### 8.4 Risks and the gate
+
 - **Sharper beliefs entrench conventions.** The teacher would trust "a
   trump lead means partner" as far as the policy follows it. That is
-  right against copies of itself and overconfident against people.
-  Tempering is the hedge.
-- **It reverses a recorded decision.** The module documents "plays are
-  never soft weights" as a locked choice from the first search stage.
-  The reason has not been re-read and should be before changing it.
+  right against copies of itself and overconfident against people. The
+  low exponent is the hedge.
+- **Off-policy plays.** A near-deterministic policy gives an unusual but
+  real play almost zero probability. With β 0.25 a one-in-a-million play
+  still counts 30 to 1 against a world.
 
 Gate before building anything: rerun the search verdict (§3.3) on the
 over_take and family F nodes with plays weighted, and check that search
@@ -380,7 +453,7 @@ hold.
 ## 9. Still running
 
 - The world-pool probe on the remaining cells (schmear, over_trump,
-  trump_lead).
+  trump_lead), and the weighting and cost probes of §8.1 and §8.2.
 - Node sets driven by θ₀, 2.0 g5, 30M and θ₃ (20,000 deals per mode),
   then θ₀–θ₆ read on the θ₀-driven and g5-driven sets. These answer
   whether the trends in §4 depend on θ₆ having chosen the decisions, and
