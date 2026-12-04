@@ -604,6 +604,33 @@ The same 600 decisions, plays at 0.25:
   searches know the bury and do not change.
 - Off by default. Default searches are bit-identical to before.
 
+### 9.3 The gate with it on
+
+The 680 gate nodes of §8.4 where a defender or partner decides (the picker's
+over-takes are untouched), θ₅ teacher, plays at 0.25. Columns as in §8.4.
+
+| Cell | Nodes | Plays weighted | And the policy's bury | Played out | Named play is search's top choice, before / after |
+|---|---|---|---|---|---|
+| over_trump wrong | 60 | −0.67 ± 0.08 | −0.65 ± 0.09 | −0.62 | 7% / 12% |
+| over_trump control | 58 | +1.41 ± 0.11 | +1.49 ± 0.13 | +1.36 | 95% / 93% |
+| over_trump picker_winning_cheap | 60 | +0.73 ± 0.13 | +0.68 ± 0.13 | +0.52 | 78% / 83% |
+| schmear wrong | 59 | −0.33 ± 0.04 | −0.22 ± 0.04 | −0.21 | 5% / 15% |
+| schmear control | 60 | +0.28 ± 0.04 | +0.32 ± 0.07 | +0.33 | 82% / 75% |
+| F beater_behind | 150 | −0.06 ± 0.03 | +0.08 ± 0.02 | +0.24 | 35% / 59% |
+| F no_beater_behind | 149 | −0.19 ± 0.03 | −0.08 ± 0.03 | −0.13 | 21% / 40% |
+| trump_lead wrong | 40 | −0.63 ± 0.06 | −0.53 ± 0.05 | −0.40 | 2% / 2% |
+| trump_lead control | 39 | +0.28 ± 0.06 | +0.41 ± 0.05 | +0.25 | 74% / 87% |
+
+- **Every judged cell keeps its sign,** and the schmear and trump_lead wrong
+  cells move toward their played-out values. The trump_lead control moves
+  past its own.
+- **Family F, blended:** −0.12 to +0.01 (paired change +0.13 ± 0.02, as on
+  the 600 decisions).
+- **Four decisions (0.6%) are skipped** because their worlds fall below the
+  search's floor of 4 effective worlds, against one with plays weighted alone.
+- **Each decision's search still differs from the played-out value.** Wrong
+  cells where the named play is search's top choice are 2% to 15%.
+
 ## 10. The verdict, and why there is no stop rule
 
 **Decision (operator, 2026-12-04):** the battery informs. It is not a gate
