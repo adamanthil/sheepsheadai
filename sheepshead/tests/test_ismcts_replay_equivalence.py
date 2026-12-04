@@ -25,10 +25,19 @@ import pytest
 import torch
 
 from sheepshead.agent.ppo import PPOAgent
-from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, PARTNER_BY_JD, Game, turns
+from sheepshead.game import (
+    ACTIONS,
+    PARTNER_BY_CALLED_ACE,
+    PARTNER_BY_JD,
+    TRUMP_SET,
+    Game,
+    get_card_suit,
+    turns,
+)
 from sheepshead.search.ismcts import (
     ISMCTSConfig,
     ISMCTSTeacher,
+    PolicyDiscards,
     infer_head,
     is_private_decision,
 )
@@ -156,8 +165,10 @@ def assert_pools_equivalent(seq_pool, batched_pool, label=""):
                 )
 
 
-@pytest.mark.parametrize("play_weight_exponent", [0.0, 0.25])
-def test_replay_equivalence_panel(play_weight_exponent):
+@pytest.mark.parametrize(
+    "play_weight_exponent, policy_discards", [(0.0, False), (0.25, False), (0.25, True)]
+)
+def test_replay_equivalence_panel(play_weight_exponent, policy_discards):
     """Sequential and lockstep builds agree world-by-world at every root
     category (the control-flow surface the unified director must cover)."""
     _seed()
@@ -166,8 +177,8 @@ def test_replay_equivalence_panel(play_weight_exponent):
         agent,
         ISMCTSConfig(det_max_tries=2000, play_weight_exponent=play_weight_exponent),
     )
-    rng = random.Random(SEED)
-    checked = 0
+    rng = teacher._rng = random.Random(SEED)
+    checked = discards_drawn = 0
     for game, observer, forced_public, label in _collect_panel_nodes():
         try:
             deals = [
@@ -176,6 +187,10 @@ def test_replay_equivalence_panel(play_weight_exponent):
             ]
         except RuntimeError:
             continue  # rare unsatisfiable node; panel breadth covers it
+        if policy_discards and game.picker not in (0, observer):
+            for deal in deals:
+                teacher._offer_discards(game, deal)
+            discards_drawn += 1
         seq_pool = teacher._build_pool_sequential(
             game, [copy.deepcopy(d) for d in deals], forced_public, observer
         )
@@ -197,6 +212,7 @@ def test_replay_equivalence_panel(play_weight_exponent):
                 )
         checked += 1
     assert checked >= len(_PANEL_SPECS), f"only {checked} panel nodes checked"
+    assert bool(discards_drawn) == policy_discards
 
 
 def test_play_weight_exponent_scales_only_the_plays():
@@ -379,6 +395,107 @@ def test_world_weights_match_a_replay_without_the_search():
         if len(spreads) == 4:
             break
     assert len(spreads) == 4 and max(spreads) > 0.1
+
+
+def test_discard_weights_undo_the_draw():
+    """Drawing a discard and weighting it must leave the policy's probability
+    of that discard, over the number the determinizer chose among."""
+    options = [(1, 2), (2, 1), (1, 3), (3, 1)]
+    probs = [0.1, 0.2, 0.3, 0.4]  # action 4 is legal but no longer possible
+    n = 400
+    found: dict[tuple[int, ...], float] = {}
+    for i in range(n):
+        for j in range(n):
+            discards = PolicyDiscards(options, [(i + 0.5) / n, (j + 0.5) / n])
+            (first, w1), (second, w2) = discards.draw(probs), discards.draw(probs)
+            key = (first, second)
+            found[key] = found.get(key, 0.0) + np.exp(w1 + w2) / n**2
+    expected = {(a, b): probs[a - 1] * probs[b - 1] / len(options) for a, b in options}
+    assert found.keys() == expected.keys()
+    for key, value in expected.items():
+        assert found[key] == pytest.approx(value, rel=0.02)
+
+
+def _defender_play_nodes(count):
+    """Mid-hand play decisions of someone other than the picker, with the
+    picker's real eight and discards."""
+    found = []
+    for mode in (PARTNER_BY_JD, PARTNER_BY_CALLED_ACE):
+        in_mode = 0
+        for game_seed in range(400):
+            game = Game(partner_selection_mode=mode, seed=game_seed)
+            node = _drive_to_node(
+                game, random.Random(SEED + game_seed), "play", min_public=14
+            )
+            if node is None or game.picker == node[0]:
+                continue
+            found.append((game, *node))
+            in_mode += 1
+            if in_mode == count:
+                break
+        assert in_mode == count
+    return found
+
+
+def test_discard_options_fit_the_public_record():
+    """The picker's real discards are always an option. Every option keeps the
+    cards the picker has played since and empties the suits it has shown void."""
+    unders = voids = 0
+    for game, _, _ in _defender_play_nodes(60):
+        picker = game.players[game.picker - 1]
+        eight = list(picker.initial_hand) + list(game.blind)
+        options = game.picker_discard_options(eight)
+        real = ([game.under_card] if game.is_called_under else []) + list(game.bury)
+        assert tuple(real) in options
+        assert len(set(options)) == len(options)
+        played = set(game._cards_played_by_seat()[game.picker])
+        void_suits = game._play_revealed_voids()[game.picker]
+        for option in options:
+            kept = set(eight) - set(option)
+            assert played <= kept
+            assert not {get_card_suit(c) for c in kept - played} & void_suits
+        unders += game.is_called_under
+        voids += bool(void_suits)
+    assert unders and voids
+
+
+def test_the_policy_chooses_the_discards():
+    """With a policy that buries only fail, no sampled world buries trump while
+    the picker had fail to bury. The determinizer's own discards do."""
+    _seed()
+    agent = fresh_agent()
+    trump_buried = {False: 0, True: 0}
+    for policy_discards in trump_buried:
+        teacher = ISMCTSTeacher(agent, ISMCTSConfig(policy_discards=policy_discards))
+        teacher._rng = random.Random(SEED)
+
+        def buries_fail(encoded, states, valid_lists, seat):
+            probs = torch.zeros((len(valid_lists), len(ACTIONS)))
+            for row, valid in enumerate(valid_lists):
+                for action_id in valid:
+                    kind, _, card = ACTIONS[action_id - 1].partition(" ")
+                    avoid = kind == "BURY" and card in TRUMP_SET
+                    probs[row, action_id - 1] = 1e-6 if avoid else 1.0
+            return probs / probs.sum(dim=1, keepdim=True)
+
+        teacher._actor_probs_batched = buries_fail
+        for game, observer, forced_public in _defender_play_nodes(6):
+            pool = teacher._build_pool(game, observer, forced_public, 24)
+            assert len(pool) == 24
+            for world, _, _ in pool:
+                assert world.history == game.history
+                assert len(world.bury) == 2
+                eight = world.players[game.picker - 1].initial_hand + world.blind
+                fail_options = [
+                    option
+                    for option in game.picker_discard_options(eight)
+                    if not TRUMP_SET & set(option[-2:])
+                ]
+                if fail_options:
+                    trump_buried[policy_discards] += bool(TRUMP_SET & set(world.bury))
+        assert not teacher.fail
+    assert trump_buried[False] > 20
+    assert trump_buried[True] == 0
 
 
 def _find_corruptible_node_and_deal(agent, rng):

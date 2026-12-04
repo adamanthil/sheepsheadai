@@ -1,4 +1,5 @@
 import random
+from itertools import permutations
 
 import numpy as np
 
@@ -610,6 +611,25 @@ class Game:
                 return False
             hand.remove(b)
         return True
+
+    def picker_discard_options(self, eight):
+        """Every ordered discard the picker could have made from these eight
+        cards (the under first, if one was called, then the two buried), given
+        the plays since: it kept each card it has played, and it kept nothing
+        in a suit it has shown void."""
+        played = self._cards_played_by_seat()[self.picker]
+        void_suits = self._play_revealed_voids()[self.picker]
+        free = [card for card in eight if card not in played]
+        gone = {card for card in free if get_card_suit(card) in void_suits}
+        size = 3 if self.is_called_under else 2
+        options = []
+        for discards in permutations(free, size):
+            under = discards[0] if self.is_called_under else None
+            if gone.issubset(discards) and self._picker_discards_legal(
+                eight, under, discards[-2:]
+            ):
+                options.append(discards)
+        return options
 
     def _determinization_context(self, observer_position):
         """Precompute the per-call invariants shared by every sampling attempt:
