@@ -26,7 +26,12 @@ from server.runtime.places import (
     time_out,
 )
 from server.runtime.scores import assign_score_columns
-from server.runtime.table_view import place_state, public_table, viewer_standings
+from server.runtime.table_view import (
+    place_state,
+    public_table,
+    spoken_name,
+    viewer_standings,
+)
 from server.runtime.views import record_hand_result
 from server.tests.table_setup import ai_table, by_seat, sit, wait_for_place
 from sheepshead.game import turns
@@ -171,6 +176,64 @@ def test_a_player_still_away_at_the_deal_is_dealt_out():
     place = table.place_of("g1")
     assert place is not None and place.ai_plays
     assert table.seat_of_place(place) is not None  # the AI stands in
+
+
+def _shown(table: Table, place: Place) -> dict:
+    return next(p for p in public_table(table)["places"] if p["place"] == place.number)
+
+
+def test_a_seat_held_for_an_away_player_is_shown_as_the_ais():
+    table = _finished_table()
+    place = table.place_of("g1")
+    assert place is not None
+    name = table.clients["g1"].display_name
+    place.ai.display_name = "Dan"
+
+    step_away(table, "g1", OwnerState.DROPPED)
+
+    for _ in range(3):
+        shown = _shown(table, place)
+        assert (shown["name"], shown["ownerId"]) == ("Dan", None)
+        assert (shown["isAI"], shown["account"]) == (True, None)
+        assert shown["state"] in ("dealt", "dealing")
+        assert spoken_name(table, place) == "Dan"
+        pass_the_deal(table)
+        _play_a_hand(table)
+
+    # Back, the seat is theirs again at once.
+    assert come_back(table, "g1") is not None
+    assert (_shown(table, place)["name"], _shown(table, place)["isAI"]) == (name, False)
+
+
+def test_a_dealt_out_player_keeps_their_name_until_they_disconnect():
+    table = _finished_table()
+    place = table.place_of("g1")
+    assert place is not None
+    place.ai.display_name = "Dan"
+    name = table.clients["g1"].display_name
+    deal_out(table, "g1", True)
+    pass_the_deal(table)
+    assert (_shown(table, place)["name"], _shown(table, place)["isAI"]) == (name, True)
+    assert spoken_name(table, place) == f"{name}’s AI"
+
+    step_away(table, "g1", OwnerState.DROPPED)
+
+    assert _shown(table, place)["name"] == "Dan"
+
+
+def test_a_player_the_turn_timer_moved_out_is_shown_watching():
+    table = _finished_table()
+    table.status = "playing"
+    place = table.place_of("g1")
+    assert place is not None
+    table.clients["g1"].sockets.add(_Socket())  # type: ignore[arg-type]
+
+    seat = time_out(table, "g1")
+
+    assert _shown(table, place)["ownerId"] is None
+    assert [w["clientId"] for w in public_table(table)["watching"]] == ["g1"]
+    # They still watch from their own seat.
+    assert viewer_standings(table)["g1"]["seat"] == seat
 
 
 def test_a_newcomer_cannot_take_a_dealt_out_players_place():

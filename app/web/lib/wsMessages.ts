@@ -85,6 +85,7 @@ const standing = z.object({
     "waiting",
     "watching",
   ]),
+  seat: z.number().nullable(),
   next: z.enum(["playing", "dealing", "sitting_out"]).nullable(),
   aiPlays: z.boolean(),
   dealtOutNext: z.boolean(),

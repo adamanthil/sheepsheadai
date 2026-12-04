@@ -20,7 +20,9 @@ test("an idle player is moved to spectator and can take a seat back", async ({
       .first(),
   ).toBeVisible({ timeout: 60_000 });
 
-  await expect(page.getByText(/^Watching/)).toBeVisible({ timeout: 150_000 });
+  await expect(page.getByText(/^Watching · /)).toBeVisible({
+    timeout: 150_000,
+  });
   await expect(
     page.getByText(/Idle Tester missed 3 turns in a row/).first(),
   ).toBeVisible();
@@ -30,5 +32,5 @@ test("an idle player is moved to spectator and can take a seat back", async ({
   await expect(takeButtons).toHaveCount(1);
   await expect(takeButtons).toHaveText(/^Take back seat \d$/);
   await takeButtons.click();
-  await expect(page.getByText(/^Watching/)).toHaveCount(0);
+  await expect(page.getByText(/^Watching · /)).toHaveCount(0);
 });

@@ -722,7 +722,8 @@ class PlacePublic(BaseModel):
     # Who plays it now: a player's client id, or the AI's id.
     occupantId: str
     # Its player's name, the AI's on a place nobody owns. With an owner and
-    # isAI both, the AI is playing for them.
+    # isAI both, the AI is playing for them while they are dealt out. A seat
+    # held for someone who is away is shown as the AI's (table_view.shown_owner).
     name: str
     isAI: bool
     ownerId: Optional[str] = None

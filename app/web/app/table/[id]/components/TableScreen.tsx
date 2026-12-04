@@ -251,7 +251,6 @@ export default function TableScreen({
     stage: (
       <TableStage
         state={state}
-        clientId={clientId}
         moves={moves}
         tricks={tricks}
         actionLookup={socket.actionLookup}

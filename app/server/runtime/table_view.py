@@ -52,10 +52,33 @@ def stands_in_for(table: Table, place: Place) -> Optional[ClientConn]:
     return owner
 
 
+def shown_owner(table: Table, place: Place) -> Optional[ClientConn]:
+    """The player ``place`` is shown as belonging to, or None for an AI's.
+
+    Once play has started, a seat the AI plays for someone who is away looks
+    like any other AI's: it is held for them, but nobody sees that. One who
+    asked to be dealt out is still at the table, and keeps their name."""
+    held_unseen = (
+        place.owner_away
+        and table.status != "open"
+        and table.seat_of_place(place) is not None
+    )
+    return None if held_unseen else table.clients.get(place.owner or "")
+
+
+def _watches(table: Table, conn: ClientConn) -> bool:
+    """Whether ``conn`` is here only to watch: without a place and not
+    waiting for one, or moved out of theirs by the turn timer."""
+    if not conn.connected or conn.waiting:
+        return False
+    place = table.place_of(conn.client_id)
+    return place is None or (place.owner_away and table.status != "open")
+
+
 def spoken_name(table: Table, place: Place) -> str:
-    """Who plays ``place``, in a sentence. An AI playing for someone is
-    "Ann's AI": on the table it goes by Ann's name, under an AI badge."""
-    owner = table.clients.get(place.owner or "")
+    """Who plays ``place``, in a sentence. An AI playing for someone dealt
+    out is "Ann's AI": on the table it goes by Ann's name, under an AI badge."""
+    owner = shown_owner(table, place)
     if owner is None:
         return place.ai.display_name
     return f"{owner.display_name}’s AI" if place.ai_plays else owner.display_name
@@ -69,7 +92,7 @@ def place_state(table: Table, place: Place) -> str:
     if place.retired:
         return "left"
     seated = table.seat_of_place(place) is not None
-    if seated and place.owner is not None and place.ai_plays:
+    if seated and place.ai_plays and shown_owner(table, place) is not None:
         return "away" if table.status == "open" else "ai_playing"
     if seated:
         return "dealing" if place is table.dealer else "dealt"
@@ -78,7 +101,7 @@ def place_state(table: Table, place: Place) -> str:
 
 
 def _public_place(table: Table, place: Place) -> Dict[str, Any]:
-    owner = table.clients.get(place.owner or "")
+    owner = shown_owner(table, place)
     column = place.column
     # A newcomer who took a hand over from the AI starts at 0, not on the
     # total of the column they will leave behind at the next deal.
@@ -110,9 +133,10 @@ def public_table(table: Table) -> Dict[str, Any]:
     next_dealer = None
     if table.status != "open":
         preview = preview_next_deal(table)
-        next_dealer = preview.dealer
+        if preview.dealer is not None:
+            owner = shown_owner(preview, preview.dealer)
+            next_dealer = (owner or preview.dealer.ai).display_name
     due = places_due(table)
-    next_owner = table.clients.get(next_dealer.owner or "") if next_dealer else None
     return {
         "id": table.id,
         "name": table.name,
@@ -134,17 +158,11 @@ def public_table(table: Table) -> Dict[str, Any]:
         "watching": [
             {"clientId": client_id, "name": conn.display_name}
             for client_id, conn in table.clients.items()
-            if conn.connected and not conn.waiting and table.place_of(client_id) is None
+            if _watches(table, conn)
         ],
         "tableSize": table.size,
         "dealer": table.dealer.number if table.dealer else None,
-        "nextDealer": (
-            next_owner.display_name
-            if next_owner
-            else next_dealer.ai.display_name
-            if next_dealer
-            else None
-        ),
+        "nextDealer": next_dealer,
         "closingAfterHand": table.close_after_hand,
         "host": host.display_name if host else None,
         "hostAccount": host.account_username if host else None,
@@ -195,6 +213,7 @@ def _standing(
     held_for = table.clients.get(held.owner or "") if held is not None else None
     return {
         "now": now,
+        "seat": table.seat_of_place(place) if place else None,
         "next": _next_hand(preview, client_id),
         "aiPlays": bool(
             place and place.ai_plays and table.seat_of_place(place) is not None

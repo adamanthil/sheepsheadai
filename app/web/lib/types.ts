@@ -162,6 +162,8 @@ export type ViewerStanding = {
     | "away"
     | "waiting"
     | "watching";
+  /** The seat your place has this hand, whether you or the AI plays it. */
+  seat: number | null;
   /** What the next deal does with you; null when you are not in it. */
   next: "playing" | "dealing" | "sitting_out" | null;
   /** The AI is playing your seat. */

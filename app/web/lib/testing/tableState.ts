@@ -9,6 +9,7 @@ import type {
 /** Someone playing this hand and the next, with others at the table. */
 export const PLAYING: ViewerStanding = {
   now: "playing",
+  seat: 1,
   next: "playing",
   aiPlays: false,
   dealtOutNext: false,

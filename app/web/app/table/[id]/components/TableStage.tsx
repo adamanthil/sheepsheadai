@@ -1,6 +1,5 @@
 import React, { useRef } from "react";
 import type { FinalState, TableStateMsg } from "../../../../lib/types";
-import { ownPlace } from "../../../../lib/places";
 import type { UseTrickAnimationReturn, YourMoves } from "../hooks";
 import { derivePhase, playStarted } from "../lib/phase";
 import {
@@ -14,7 +13,6 @@ import Stage from "./Stage";
 
 interface TableStageProps {
   state: TableStateMsg;
-  clientId: string;
   moves: YourMoves;
   tricks: UseTrickAnimationReturn;
   actionLookup: Record<string, string>;
@@ -30,7 +28,6 @@ interface TableStageProps {
 /** The ring and what is on it, from the table's state. */
 export default function TableStage({
   state,
-  clientId,
   moves,
   tricks,
   actionLookup,
@@ -45,7 +42,7 @@ export default function TableStage({
   const trickBoxRef = useRef<HTMLDivElement>(null);
   // Out of the hand, you watch from your own seat while the AI plays it;
   // with no seat at the table, from seat 1's point of view.
-  const viewSeat = yourSeat ?? ownPlace(table, clientId)?.seat ?? 1;
+  const viewSeat = yourSeat ?? state.you.seat ?? 1;
   return (
     <Stage
       seats={buildSeats(

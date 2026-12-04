@@ -9,7 +9,7 @@ from server.runtime.ai_move import ai_act_for_seat
 from server.runtime.dealing import redeal_passed_out_hand
 from server.runtime.lifecycle import finish_hand
 from server.runtime.models import Table
-from server.runtime.table_view import spoken_name
+from server.runtime.table_view import shown_owner, spoken_name
 from server.runtime.timing import (
     AI_PASS_PAUSE_SECONDS,
     AI_PLAY_PAUSE_SECONDS,
@@ -46,7 +46,8 @@ async def ai_take_turns(table: Table) -> None:
                 break
             place = table.lineup[actor]
             # "Ann's AI" says what it is; an AI's own name needs the badge.
-            author, badge = spoken_name(table, place), place.owner is None
+            author = spoken_name(table, place)
+            badge = shown_owner(table, place) is None
             move = await ai_act_for_seat(table, actor)
 
         if actor is None or move is None:

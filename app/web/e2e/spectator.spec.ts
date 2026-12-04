@@ -111,8 +111,10 @@ test("a seat dealt to a human is not offered when they drop", async ({
       timeout: 30_000,
     })
     .toBe(true);
-  // The AI plays under the name of whoever it is holding the seat for.
-  await expect(spectator.getByText("Scripted 1").first()).toBeVisible();
+  // It plays under its own name: nobody sees the seat is held.
+  const held = placeAtSeat(await publicTable(), seat)!;
+  expect(held.name).not.toBe("Scripted 1");
+  expect(held.ownerId).toBeNull();
   await expect(spectator.getByText("In line for a seat")).toBeVisible();
   await expect(
     spectator.getByRole("button", { name: /^Take seat/ }),

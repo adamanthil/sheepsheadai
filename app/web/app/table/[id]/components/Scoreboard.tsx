@@ -31,8 +31,6 @@ export function placeLabel(place: PlaceView): Label | null {
       return { text: "Sitting out" };
     case "dealt_out":
       return { text: "Dealt out" };
-    case "away":
-      return { text: "Away" };
     case "ai_playing":
       return { text: "AI playing" };
     default:
@@ -59,7 +57,9 @@ interface Row {
 }
 
 function scoreRows(table: TableView): Row[] {
-  const places = livePlaces(table).map((p) => ({
+  // A place held for someone who is away, and not in this hand, isn't shown.
+  const shown = livePlaces(table).filter((p) => p.state !== "away");
+  const places = shown.map((p) => ({
     key: `place ${p.place}`,
     clientId: p.ownerId ?? null,
     name: p.name,
