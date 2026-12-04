@@ -50,9 +50,13 @@ def schedule_ai_replacement_for_disconnected_human(
                 # Anyone without a place may need this one.
                 arrange_waiting_room(table)
             if seat is not None:
-                await post_presence_notice(
-                    table, conn, "disconnected. Seat filled by AI."
+                # Before the first deal there is nothing for the AI to play.
+                event = (
+                    "disconnected"
+                    if table.status == "open"
+                    else "disconnected. Seat filled by AI."
                 )
+                await post_presence_notice(table, conn, event)
             await broadcast_table_update(table)
             schedule_ai_turns(table)
         except asyncio.CancelledError:
