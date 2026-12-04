@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
-import { createTable } from "./helpers";
+import { createTable, joinInNewPage } from "./helpers";
 
 // A table of seven: the host sets the size in the waiting room, six
 // scripted players fill it, and five are dealt each hand while the dealer
@@ -117,4 +117,22 @@ test("choosing a bigger table on a phone moves nothing", async ({
   await expect(page.getByText("Seats", { exact: true })).toBeVisible();
   await expect(six).toBeVisible();
   await context.close();
+});
+
+// Trying is not an error: a guest is told calmly, and nothing is sent.
+test("a guest choosing a table size is told it is the host's", async ({
+  browser,
+  page,
+}) => {
+  const tableId = await createTable(page, "Host", "e2e-big-table-guest");
+  const guest = await joinInNewPage(browser, tableId, "Guest");
+  await guest.getByText("Advanced").click();
+  await guest
+    .getByRole("group", { name: "Table size" })
+    .getByRole("button", { name: "6" })
+    .click();
+  await expect(
+    guest.getByText("Only the host can change the table size."),
+  ).toBeVisible();
+  await expect(guest.getByText(/^Failed to update/)).toHaveCount(0);
 });

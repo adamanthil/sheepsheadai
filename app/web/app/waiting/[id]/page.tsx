@@ -197,6 +197,14 @@ export default function WaitingRoom() {
     what: string,
   ): Promise<boolean> {
     setNotice(null);
+    // Said calmly, without asking the server: it is not an error to try.
+    const hostOnly = `Only the host can change the ${
+      "tableSize" in rules ? "table size" : "house rules"
+    }.`;
+    if (!isHost) {
+      setNotice(hostOnly);
+      return false;
+    }
     try {
       const res = await apiFetch(`/api/tables/${params?.id}/rules`, {
         method: "PATCH",
@@ -205,7 +213,7 @@ export default function WaitingRoom() {
       if (!res.ok) {
         const j = await res.json().catch(() => ({}));
         if (j?.detail === "not_host") {
-          setNotice("Only the host can change the house rules.");
+          setNotice(hostOnly);
         } else {
           setError(j?.detail || `Failed to update ${what}`);
         }
