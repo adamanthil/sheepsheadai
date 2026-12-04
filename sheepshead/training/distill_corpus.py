@@ -128,6 +128,7 @@ class CorpusArgs:
     play_weight_exponent: float = 0.0
     pool_ess_fraction: float = 0.0
     pool_max_worlds: int = 2048
+    policy_discards: bool = False
 
 
 _W: dict = {}  # per-worker state (agent, teacher, config)
@@ -262,6 +263,7 @@ def worker_init(init_args: dict) -> None:
                 play_weight_exponent=init_args.get("play_weight_exponent", 0.0),
                 pool_ess_fraction=init_args.get("pool_ess_fraction", 0.0),
                 pool_max_worlds=init_args.get("pool_max_worlds", 2048),
+                policy_discards=init_args.get("policy_discards", False),
             ),
         )
         for budget in {iters, *schedule.values()}
@@ -757,6 +759,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=default_of(CorpusArgs, "pool_max_worlds"),
         help="the most worlds --pool-ess-fraction may grow a pool to",
     )
+    ap.add_argument(
+        "--policy-discards",
+        action="store_true",
+        default=default_of(CorpusArgs, "policy_discards"),
+        help="let the policy choose the picker's bury in the search's worlds "
+        "(ISMCTSConfig.policy_discards) instead of a random one",
+    )
     return ap
 
 
@@ -785,6 +794,7 @@ def main(argv=None) -> int:
         "play_weight_exponent": args.play_weight_exponent,
         "pool_ess_fraction": args.pool_ess_fraction,
         "pool_max_worlds": args.pool_max_worlds,
+        "policy_discards": args.policy_discards,
     }
 
     import torch

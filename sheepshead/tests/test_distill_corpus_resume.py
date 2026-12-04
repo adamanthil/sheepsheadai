@@ -127,6 +127,7 @@ def test_the_search_flags_reach_every_teacher(tmp_path, monkeypatch):
     monkeypatch.setattr(_FakeContext, "Pool", capture)
     flags = ["--play-weight-exponent", "0.25", "--pool-ess-fraction", "0.125"]
     flags += ["--pool-max-worlds", "512", "--iters-schedule", "t0-lead:1024"]
+    flags += ["--policy-discards"]
     assert _run(monkeypatch, tmp_path, *flags) == 0
 
     agent = ppo.PPOAgent(len(ACTIONS), critic_mode="oracle")
@@ -138,6 +139,7 @@ def test_the_search_flags_reach_every_teacher(tmp_path, monkeypatch):
             assert teacher.config.play_weight_exponent == 0.25
             assert teacher.config.pool_ess_fraction == 0.125
             assert teacher.config.pool_max_worlds == 512
+            assert teacher.config.policy_discards
     finally:
         dc.clear_worker_state()
 
