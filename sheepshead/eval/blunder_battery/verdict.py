@@ -1,5 +1,5 @@
-"""Two reads of one node set compared cell by cell, and what the
-comparison says about each family.
+"""Two reads of one node set compared: each cell's change in probability, and
+each family's change in points.
 
 A cell's change is the mean, over its nodes, of the arm's deployed
 probability of the named play minus the base's. Nodes of one deal share
@@ -7,15 +7,10 @@ its cards, so the interval comes from resampling whole deals. A cell FELL
 when the interval's upper end is below zero and ROSE when its lower end
 is above zero (each a one-sided 95% test).
 
-A family is then one of:
-
-- GAINING: the wrong cell fell and the control did not.
-- BLANKET_PUSH: both fell. The policy plays the named card less
-  everywhere, which is rigidity and not the distinction the family asks
-  for.
-- CONTROL_LOST: the control fell and the wrong cell did not.
-- WORSE: the wrong cell rose.
-- FLAT: none of these.
+A family's change adds its cells up at their prices (``points``), so a
+control that falls with its wrong cell counts against it, and a rare mistake
+weighs little. It is BETTER or WORSE when it is larger than TOLERANCE and its
+90% interval excludes zero, and FLAT otherwise.
 """
 
 from __future__ import annotations
@@ -28,13 +23,18 @@ import numpy as np
 from sheepshead.eval.blunder_battery.deal_bootstrap import mean_interval
 from sheepshead.eval.blunder_battery.families import FAMILIES, Kind
 from sheepshead.eval.blunder_battery.node_set import NodeSet
+from sheepshead.eval.blunder_battery.points import Prices
 from sheepshead.eval.blunder_battery.policy_read import Read
+
+# Points per 100 deals. The smallest at which three node sets never gave
+# opposite verdicts on one step (Blunder_Battery_202612 section 10).
+TOLERANCE = 0.05
+# A 90% interval is this many standard errors either side.
+Z_90 = 1.645
 
 
 class Verdict(Enum):
-    GAINING = "gaining"
-    BLANKET_PUSH = "blanket push"
-    CONTROL_LOST = "control lost"
+    BETTER = "better"
     WORSE = "worse"
     FLAT = "flat"
 
@@ -114,23 +114,48 @@ def compare(
     return changes
 
 
-def family_verdicts(changes: list[CellChange]) -> dict[str, Verdict]:
-    """The verdict of every family that has a wrong cell among ``changes``."""
-    verdicts = {}
+@dataclass(frozen=True)
+class FamilyChange:
+    """The family's change from one read to another, in points per 100 deals."""
+
+    family: str
+    points: float
+    error: float  # standard error; the prices count as exact
+
+    @property
+    def verdict(self) -> Verdict:
+        if abs(self.points) <= TOLERANCE or abs(self.points) < Z_90 * self.error:
+            return Verdict.FLAT
+        return Verdict.BETTER if self.points > 0 else Verdict.WORSE
+
+
+def family_changes(
+    node_set: NodeSet, base: Read, arm: Read, prices: Prices
+) -> list[FamilyChange]:
+    """Every priced family's change from ``base`` to ``arm``."""
+    _check(node_set, base)
+    _check(node_set, arm)
+    diff = np.array(arm.deployed) - np.array(base.deployed)
+    deal_of = np.array(
+        [i for i, deal in enumerate(node_set.deals) for _ in deal.nodes], dtype=int
+    )
+    index = _cell_index(node_set)
+    changes = []
     for family in FAMILIES:
-        by_kind = {c.kind: c for c in changes if c.family == family.name}
-        wrong, control = by_kind.get(Kind.WRONG), by_kind.get(Kind.CONTROL)
-        if wrong is None:
-            continue
-        control_fell = control is not None and control.fell
-        if wrong.rose:
-            verdict = Verdict.WORSE
-        elif wrong.fell:
-            verdict = Verdict.BLANKET_PUSH if control_fell else Verdict.GAINING
-        else:
-            verdict = Verdict.CONTROL_LOST if control_fell else Verdict.FLAT
-        verdicts[family.name] = verdict
-    return verdicts
+        total = 0.0
+        # Each deal's pull on the total: deals are the independent units.
+        pull = np.zeros(len(node_set.deals))
+        cells = [k for k in index if k[0] == family.name and k in prices]
+        for key in cells:
+            rows = index[key]
+            mean = diff[rows].mean()
+            total += prices[key] * mean
+            share = prices[key] * (diff[rows] - mean) / len(rows)
+            pull += np.bincount(deal_of[rows], weights=share, minlength=len(pull))
+        if cells:
+            error = float(np.sqrt(np.square(pull).sum()))
+            changes.append(FamilyChange(family.name, float(total), error))
+    return changes
 
 
 def _check(node_set: NodeSet, read: Read) -> None:

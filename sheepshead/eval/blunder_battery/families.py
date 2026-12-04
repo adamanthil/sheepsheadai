@@ -89,6 +89,9 @@ class Family:
     named_play: str
     cells: tuple[Cell, ...]
     rule: Callable[[TrickContext], Hit | None]
+    # The cells differ only in cards the seat cannot see, so they share one
+    # right answer.
+    hidden_split: bool = False
 
     def cell(self, name: str) -> Cell:
         return next(c for c in self.cells if c.name == name)
@@ -405,6 +408,7 @@ FAMILIES: tuple[Family, ...] = (
             ),
         ),
         _speculative_schmear,
+        hidden_split=True,
     ),
     Family(
         "over_take",

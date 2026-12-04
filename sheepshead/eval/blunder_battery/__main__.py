@@ -11,21 +11,22 @@
         --probe runs/202609_recall_rc/pi/iter5/bidding/final.pt \
         --out runs/blunder_battery/theta5.json
 
-    # 3. One read's rates, several reads side by side, or the change
-    #    between consecutive reads with each family's verdict.
-    uv run python -m sheepshead.eval.blunder_battery report \
-        --nodes runs/blunder_battery/nodes.jsonl \
-        theta5=runs/blunder_battery/theta5.json \
-        theta6=runs/blunder_battery/theta6.json
-
-    # 4. Test the cells' labels: what the named play scores against the
-    #    alternative when a checkpoint plays the hand out both ways.
+    # 3. Price the cells: what the named play scores against the alternative
+    #    when a checkpoint plays the hand out both ways (once per node set).
     uv run python -m sheepshead.eval.blunder_battery value \
         --nodes runs/blunder_battery/nodes.jsonl \
         --continuation models/sheepsheadai-1.0-202610.pt \
         --out runs/blunder_battery/value.json
     uv run python -m sheepshead.eval.blunder_battery value-report \
         --nodes runs/blunder_battery/nodes.jsonl runs/blunder_battery/value.json
+
+    # 4. One or more reads side by side: rates, points missed, and the change
+    #    between consecutive reads with each family's verdict.
+    uv run python -m sheepshead.eval.blunder_battery report \
+        --nodes runs/blunder_battery/nodes.jsonl \
+        --value runs/blunder_battery/value.json \
+        theta5=runs/blunder_battery/theta5.json \
+        theta6=runs/blunder_battery/theta6.json
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ import argparse
 
 from sheepshead.eval.blunder_battery.families import FAMILIES
 from sheepshead.eval.blunder_battery.node_set import NodeSet, Scan, build
+from sheepshead.eval.blunder_battery.points import cell_prices, points_missed
 from sheepshead.eval.blunder_battery.policy_read import Read, read
 from sheepshead.eval.blunder_battery.value_read import (
     ValueRead,
@@ -44,7 +46,7 @@ from sheepshead.eval.blunder_battery.value_read import (
 from sheepshead.eval.blunder_battery.verdict import (
     cell_rates,
     compare,
-    family_verdicts,
+    family_changes,
 )
 from sheepshead.game import PARTNER_BY_CALLED_ACE, PARTNER_BY_JD
 
@@ -94,17 +96,29 @@ def _report(args: argparse.Namespace) -> None:
             print(
                 f"  {cell.kind.value:9s}{cell.name:33s}{n:7d}{n * per_100:11.2f}{row}"
             )
+    prices = cell_prices(node_set, ValueRead.load(args.value))
+    print("\npoints missed per 100 deals, against the best play in each decision")
+    for family in FAMILIES:
+        missed = [
+            points_missed(family, prices, {k: p for k, (_, p, _) in rates[x].items()})
+            for x in labels
+        ]
+        if None not in missed:
+            row = "".join(f"{m:9.2f}" for m in missed)
+            print(f"  {family.name:60s}{row}")
     for base, arm in zip(labels, labels[1:]):
-        changes = compare(node_set, reads[base], reads[arm])
-        verdicts = family_verdicts(changes)
-        print(f"\n{base} -> {arm}: change in points, with one-sided 95% bounds")
-        for c in changes:
+        print(f"\n{base} -> {arm}: change in probability, with one-sided 95% bounds")
+        for c in compare(node_set, reads[base], reads[arm]):
             mark = "fell" if c.fell else "rose" if c.rose else ""
             print(
                 f"  {c.family:21s}{c.kind.value:9s}{c.cell:33s}"
                 f"{100 * c.change:+7.1f}  [{100 * c.lower:+6.1f}, {100 * c.upper:+6.1f}]  {mark}"
             )
-        print("  " + "; ".join(f"{name}: {v.value}" for name, v in verdicts.items()))
+        print("  in points per 100 deals, with standard errors")
+        for f in family_changes(node_set, reads[base], reads[arm], prices):
+            print(
+                f"  {f.family:21s}{f.points:+7.2f} ± {f.error:.2f}  {f.verdict.value}"
+            )
 
 
 def _value(args: argparse.Namespace) -> None:
@@ -149,8 +163,9 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--workers", type=int, default=8)
     r.add_argument("--out", required=True, help="read file to write")
     r.set_defaults(run=_read)
-    p = commands.add_parser("report", help="rates, changes and verdicts of reads")
+    p = commands.add_parser("report", help="rates, points missed and changes of reads")
     p.add_argument("--nodes", required=True, help="node set file")
+    p.add_argument("--value", required=True, help="value read file that prices cells")
     p.add_argument("reads", nargs="+", metavar="LABEL=READ", help="in order")
     p.set_defaults(run=_report)
     v = commands.add_parser("value", help="score the named play against the rest")
