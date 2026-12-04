@@ -94,6 +94,7 @@ export function RingChip({
       <SeatAvatar
         name={seat.name}
         isAI={seat.isAI}
+        standIn={seat.standIn}
         account={seat.account}
         dealer={seat.dealer}
         typing={seat.typing}
@@ -102,7 +103,7 @@ export function RingChip({
       />
       <div className={styles.chipText}>
         <div
-          className={`${styles.chipName} ${compact ? styles.chipNameSm : ""}`}
+          className={`${styles.chipName} ${compact ? styles.chipNameSm : ""} ${seat.standIn ? styles.chipNameAway : ""}`}
           title={[
             seat.standIn ? `The AI plays for ${seat.name}` : seat.name,
             seat.leaving && "leaving after this hand",

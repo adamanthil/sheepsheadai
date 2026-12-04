@@ -7,6 +7,9 @@ export type SeatTone = "default" | "picker" | "partner" | "you";
 interface SeatAvatarProps {
   name?: string;
   isAI?: boolean;
+  /** The AI is playing for `name`, who is away: an outlined badge, where an
+   * AI in its own seat has a solid one. */
+  standIn?: boolean;
   /** Verified account username; draws the account seal in the AI badge's
    * corner (the two never coexist: an AI seat has no account). */
   account?: string | null;
@@ -43,6 +46,7 @@ const TONES: Record<SeatTone, { bg: string; border: string; fg: string }> = {
 export default function SeatAvatar({
   name,
   isAI,
+  standIn,
   account,
   dealer,
   size = 44,
@@ -80,8 +84,9 @@ export default function SeatAvatar({
             fontSize: 9,
             fontWeight: 600,
             letterSpacing: "0.12em",
-            background: "var(--ink)",
-            color: "var(--bg-page)",
+            background: standIn ? "var(--bg-page)" : "var(--ink)",
+            color: standIn ? "var(--ink)" : "var(--bg-page)",
+            boxShadow: standIn ? "inset 0 0 0 1px var(--ink)" : undefined,
             padding: "1px 4px",
             borderRadius: 2,
           }}

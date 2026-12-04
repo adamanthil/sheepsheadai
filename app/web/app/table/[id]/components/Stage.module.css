@@ -150,6 +150,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* The AI is playing for them: their name, but they aren't the one there. */
+.chipNameAway {
+  color: var(--muted);
+}
 .chipNameSm {
   font-size: 13px;
 }
