@@ -11,7 +11,8 @@ defenders becoming too reluctant to throw points on a trick a teammate
 behind may take (family F, traced to the random bury the search deals the
 picker). Weighting the search's worlds by the plays corrects the first
 (§8.4) and is set in the 2.0 program config. Letting the policy choose the
-bury closes three quarters of the second (§9); it is built and off.**
+bury closes three quarters of the second (§9) and is set there too
+(operator, 2026-12-04). Both reach the live run when its generation 6 ends.**
 
 A match score cannot see corner-case mistakes: each is worth a few
 thousandths of a point per deal, below what a head-to-head read resolves.
@@ -629,6 +630,29 @@ over-takes are untouched), θ₅ teacher, plays at 0.25. Columns as in §8.4.
 - **Four decisions (0.6%) are skipped** because their worlds fall below the
   search's floor of 4 effective worlds, against one with plays weighted alone.
 
+### 9.4 On the 2.0 model
+
+The world pools of 917 ordinary play decisions (160 games, the league
+checkpoint at 5.8M episodes, production budgets), with the random bury and
+with the policy's:
+
+| | Random bury | Policy's bury |
+|---|---|---|
+| Worlds per search | 640 | 817 |
+| Reach the effective-sample target | 95% | 87% |
+| Fewer than 16 effective worlds | 0.1% | 1.7% |
+
+- **The cap stays at 2,048 worlds.** By extrapolation, 4,096 would get back to
+  95% for about 12% more search time.
+- **The whole search takes about 20% longer,** as on the 1.0 model (13 searches,
+  so rough).
+- **A determinizer bug turned up on the way.** Whoever holds the called card
+  must play it when its suit is led, and the picker may not throw off its last
+  card of that suit first. The determinizer dealt worlds that broke both, and
+  each one made the search rebuild its pool one world at a time: 4 of these 917
+  decisions, 9% of the time spent building worlds. Fixed; sampled worlds now
+  always replay the hand (`test_determinizer`).
+
 ## 10. The verdict, and why there is no stop rule
 
 **Decision (operator, 2026-12-04):** the battery informs. It is not a gate
@@ -685,10 +709,10 @@ partner's trump lead fell.
    wrong and control pair.
 8. **Weight the search's worlds by the plays before 2.0's first policy
    iteration.** It corrects the over-take, the largest judged loss. Set in
-   the program config (§8.5); the live run needs the code and a relaunch.
+   the program config (§8.5).
 9. **Let the policy choose the bury in the search's worlds** before that
    iteration too. It costs more than the judged blunders together, and this
-   corrects most of it (§9). Built, not yet set in the program config.
+   corrects most of it (§9). Set in the program config.
 10. **Keep the battery as a report** (decided, §10).
 
 Items 1–7 are not implemented.
