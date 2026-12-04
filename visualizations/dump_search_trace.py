@@ -98,12 +98,12 @@ def play_to_node(agent, seed):
 class TracingTeacher(ISMCTSTeacher):
     """Records the belief pool and every finished simulation of a search."""
 
-    def _search_inner(self, real_game, observer, forced_public):
+    def search_committee(self, *args, **kwargs):
         self.traced_sims = []
         self.traced_pool = []
         self._pool_index = {}
         self._leaf_kind = None
-        return super()._search_inner(real_game, observer, forced_public)
+        return super().search_committee(*args, **kwargs)
 
     def _build_pool(self, real_game, observer, forced_public, n_worlds):
         pool = super()._build_pool(real_game, observer, forced_public, n_worlds)

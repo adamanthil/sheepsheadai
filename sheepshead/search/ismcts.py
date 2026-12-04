@@ -81,14 +81,14 @@ Literature
 
 Code map
 --------
-* ``ISMCTSTeacher.search`` -> ``_search_inner`` -> ``_build_pool`` (belief
-  pool) -> ``_run_batched``/``_run_chunk`` (leaf-parallel tree search) ->
-  ``_finalize`` (``SearchResult``).
+* ``ISMCTSTeacher.search`` is a committee of one: ``search_committee`` ->
+  ``_search_committee_inner`` -> ``_build_pool`` (belief pool) -> the merged
+  tree phase (leaf-parallel search) -> ``_finalize`` (``SearchResult``).
 * World reconstruction: the ``replay_events`` DIRECTOR yields the forced
   replay's decision structure; two executors run it — ``_build_world``
   (per-world, drops inconsistent worlds) and ``_build_worlds_lockstep``
   (batched fast path, raises for the per-world fallback).
-* ``_run_chunk`` drives ``_Sim`` state machines one network round at a time:
+* The tree phase drives ``_Sim`` state machines one network round at a time:
   ``_collect_requests`` -> ``_run_network_round`` ->
   ``_evaluate_oracle_leaves`` -> ``_apply_round``.
 * ``_OracleCapture`` collects the oracle-leaf event streams (null object when
@@ -788,7 +788,7 @@ class ISMCTSTeacher:
         # Per-search non-observer seat controllers (population grounding); None
         # or a missing seat -> self.agent (pure self-play).
         self._seat_policies: dict | None = None
-        # Root-readout transient state (reset in ``_search_inner``): the root
+        # Root-readout transient state (reset per search): the root
         # node, the RM state (root_selection == "rm" only), and the running sum
         # of RAW root priors for the pi_gumbel readout.
         self._root: Node | None = None
@@ -858,47 +858,10 @@ class ISMCTSTeacher:
         ``root_q``, ``root_prior``, ``pi_gumbel``, ``pi_rm``. See the
         ``SearchResult`` TypedDict for per-key semantics.
         """
-        self._rng = rng
-        self._eff_d_rollout = (
-            d_rollout if d_rollout is not None else self.config.d_rollout
+        (result,) = self.search_committee(
+            real_game, observer, forced_public, [rng], d_rollout, seat_policies
         )
-        # Oracle leaf evaluation is armed only when the config asks for it,
-        # the agent actually carries an oracle critic, and the effective
-        # rollout depth can produce critic leaves at all.
-        self._oracle = _OracleCapture(
-            self.config.leaf_evaluator == "oracle"
-            and getattr(self.agent, "oracle_critic", None) is not None
-            and self._eff_d_rollout <= ORACLE_LEAF_MAX_BOOTSTRAP_DEPTH,
-            self.agent,
-        )
-        self._seat_policies = (
-            {
-                seat: agent
-                for seat, agent in seat_policies.items()
-                if seat != observer and agent is not None
-            }
-            if seat_policies
-            else None
-        )
-        # The sequential paths route per-seat memory through each controller's
-        # _player_memories — including the LIVE game's opponent agents — so
-        # snapshot/restore every distinct agent involved, not just self.agent.
-        involved = {id(self.agent): self.agent}
-        if self._seat_policies:
-            for agent in self._seat_policies.values():
-                involved[id(agent)] = agent
-        saved_memories = {
-            agent_id: agent.snapshot_player_memories()
-            for agent_id, agent in involved.items()
-        }
-        try:
-            return self._search_inner(real_game, observer, forced_public)
-        finally:
-            for agent_id, agent in involved.items():
-                agent.restore_player_memories(saved_memories[agent_id])
-            self._eff_d_rollout = self.config.d_rollout
-            self._seat_policies = None
-            self._oracle.clear()
+        return result
 
     def search_committee(
         self,
@@ -915,14 +878,11 @@ class ISMCTSTeacher:
         rows instead of batch_size — small-batch overhead is the dominant
         committee cost; see the §13.1 deploy-search profiling).
 
-        Per-replicate semantics are identical to a serial ``search`` call
-        with the same rng: each replicate owns its rng, world pool, tree,
-        Q-normalization span, and readout state (swapped in around every
-        non-network step), and its rng consumption ORDER matches the serial
-        path exactly — with R=1 the batches themselves are identical, so the
-        result is bit-equal to ``search``. Replicates interact only through
-        merged network batches, whose float outputs are row-independent up
-        to kernel tiling.
+        Each replicate owns its rng, world pool, tree, Q-normalization span,
+        and readout state (swapped in around every non-network step), so it
+        draws exactly what a search of its own would. Replicates interact only
+        through merged network batches, whose float outputs are
+        row-independent up to kernel tiling.
 
         Returns one ``SearchResult`` per rng, in order.
         """
@@ -1009,42 +969,6 @@ class ISMCTSTeacher:
     # ------------------------------------------------------------------
     # Search driver
     # ------------------------------------------------------------------
-    def _search_inner(self, real_game, observer, forced_public) -> SearchResult:
-        observer_player = real_game.players[observer - 1]
-        valid_real = sorted(observer_player.get_valid_action_ids())
-        head = self._infer_head(valid_real)
-        config = self.config
-        m_iters = config.iters[head]
-        self._max_depth = config.max_depth[head]
-
-        # Reset transient search state.
-        root = Node()
-        self._qmin = math.inf
-        self._qmax = -math.inf
-        self._root = root
-        self._root_rm = _RootRM(valid_real) if config.root_selection == "rm" else None
-        self._root_praw = {a: 0.0 for a in valid_real}
-        self._root_praw_writes = 0
-        self.fail = defaultdict(int)
-
-        # Build a belief-weighted pool of determinized worlds, then run the tree
-        # search by SAMPLING worlds from the pool ~ exp(log_weight) (scheme-B bidding
-        # belief). The tree accumulates UNIT-weight visits, so it gets the full
-        # m_iters of exploration (FPU + PUCT behave correctly and the visit-count
-        # target is built from m_iters samples), while the bidding inference
-        # enters only through how often each world is presented. This decouples
-        # belief from visit allocation: weighting the tree counts directly would
-        # collapse the effective visit budget to the (low, mid-game) ESS and the
-        # target would just echo the policy. ESS is reported for the abort gate.
-        pool = self._build_search_pool(real_game, observer, forced_public, m_iters)
-        ess = self._pool_ess(pool)
-        if pool:
-            probs = self._pool_probs(pool)
-            indices = self._rng.choices(range(len(pool)), weights=probs, k=m_iters)
-            self._run_batched(root, pool, indices, observer)
-
-        return self._finalize(root, valid_real, head, len(pool), ess)
-
     def _load_replicate(self, ctx: _CommitteeReplicate) -> None:
         """Swap ``ctx``'s per-replicate transients onto ``self`` (the serial
         code paths read them there)."""
@@ -1077,6 +1001,13 @@ class ISMCTSTeacher:
 
         # Per-replicate setup: pool, ESS, iteration schedule. Pool building is
         # already batched at pool width internally, so replicates build serially.
+        #
+        # The tree search SAMPLES worlds from the pool ~ exp(log_weight) and
+        # accumulates UNIT-weight visits, so it gets the full m_iters of
+        # exploration while the belief enters only through how often each world
+        # is presented. Weighting the tree counts directly would collapse the
+        # effective visit budget to the (low, mid-game) ESS and the target would
+        # just echo the policy. ESS is reported for the abort gate.
         reps: list[_CommitteeReplicate] = []
         for rng in rngs:
             ctx = _CommitteeReplicate()
@@ -1158,9 +1089,8 @@ class ISMCTSTeacher:
                 self._save_replicate(ctx)
             # End-of-trick observes are per-sim state — safe to batch across
             # replicates (and, single-controller, across seats) in one call.
-            # R=1 keeps the serial per-seat batching so the lockstep driver
-            # stays BIT-EQUAL to ``search`` there (the state-swap contract
-            # test); merged batches already differ from serial for R>1.
+            # A search of its own keeps one call per seat, which the goldens
+            # pin.
             if len(reps) == 1:
                 self._observe_completers_batched(all_completers)
             else:
@@ -1612,35 +1542,6 @@ class ISMCTSTeacher:
             sim.oracle_seq = self._oracle.seq_for_world(pool[pool_idx][0])
             sims.append(sim)
         return sims
-
-    def _run_batched(self, root, pool, indices, observer):
-        batch_size = self.config.batch_size
-        start = 0
-        while start < len(indices):
-            chunk = indices[start : start + batch_size]
-            start += len(chunk)
-            self._run_chunk(self._spawn_sims(chunk, pool, root), observer)
-
-    def _run_chunk(self, sims, observer):
-        """Drive a chunk of sims to completion, one network round per pass:
-        collect encode requests -> batched network forward -> (oracle leaves)
-        -> apply outputs -> end-of-trick observes."""
-        guard = 0
-        while any(sim.phase != "done" for sim in sims):
-            guard += 1
-            if guard > 100000:
-                raise RuntimeError("batched chunk guard exceeded")
-            requests = self._collect_requests(sims, observer)
-            if not requests:
-                continue
-            probs_np, values_np = self._run_network_round(requests)
-            self._evaluate_oracle_leaves(requests, values_np, observer)
-            completers = self._apply_round(requests, probs_np, values_np, observer)
-            for sim in completers:
-                self._oracle.record_trick(
-                    sim.oracle_seq, sim.world.players[observer - 1]
-                )
-            self._observe_completers_batched(completers)
 
     def _collect_requests(self, sims, observer) -> list[_EncodeRequest]:
         """Resolve no-network state-machine transitions; return this round's
