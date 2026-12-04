@@ -192,6 +192,7 @@ def corpus(cfg: ProgramConfig, k: int, theta_k: str, corpus_dir: str) -> list[st
             play_weight_exponent=pi.play_weight_exponent,
             pool_ess_fraction=pi.pool_ess_fraction,
             pool_max_worlds=pi.pool_max_worlds,
+            policy_discards=pi.policy_discards,
             routed_encoder=pi.routed_encoder or None,
         ),
     )
