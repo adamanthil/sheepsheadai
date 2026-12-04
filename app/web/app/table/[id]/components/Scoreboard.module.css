@@ -1,5 +1,5 @@
-/* One place's row: who, then where they stand this hand, the host's
-   Remove, and the running total. Every row is as tall as one with an
+/* One place's row: who, then where they stand this hand, the host's ⋯
+   for removing them, and the running total, always last. Every row is as tall as one with an
    account under the name (the two lines set tight), so the column keeps an even rhythm whoever has
    one. */
 .row {
@@ -22,15 +22,14 @@
   font-size: 9px;
   white-space: nowrap;
 }
-.controls {
+.rows {
   display: flex;
-}
-.controls:empty {
-  display: none;
+  flex-direction: column;
+  gap: 6px;
 }
 /* Remove asks to be confirmed in place: the question takes a line of its
    own under the row, leaving the name and total where they were. */
-.row:has([data-confirming]) .controls {
+.row > [data-confirming] {
   order: 1;
   flex-basis: 100%;
   justify-content: flex-end;

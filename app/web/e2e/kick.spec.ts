@@ -48,3 +48,27 @@ test("host removes a player from their chat message", async ({
   ).toBeVisible();
   await chatty.waitForURL((url) => url.pathname === "/");
 });
+
+// At the table the scores row has no room for the word: a ⋯ asks.
+test("host removes a player from the running scores", async ({
+  browser,
+  page,
+}) => {
+  await page.setViewportSize({ width: 820, height: 720 });
+  const tableId = await createTable(page, "Host", "e2e-kick-scores");
+  const pest = await joinInNewPage(browser, tableId, "Pest");
+  await expect(pest.getByText(/Pest joined/).first()).toBeVisible();
+  await page.getByRole("button", { name: "Deal cards →" }).click();
+  await page.waitForURL(/\/table\//);
+
+  await page.getByRole("button", { name: "Remove Pest" }).click();
+  await expect(page.getByText("Remove Pest?")).toBeVisible();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+
+  await expect(page.getByRole("button", { name: "Remove Pest" })).toHaveCount(
+    0,
+  );
+  await expect(
+    page.getByText("Pest was removed by the host").first(),
+  ).toBeVisible();
+});

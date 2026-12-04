@@ -350,12 +350,20 @@ export default function TablePage() {
 
   // Host-only Remove for another human, offered on scoreboard rows and on
   // chat authors (the only place an unseated spectator shows up).
-  const removeControl = (target: string | null | undefined, name: string) =>
+  const removeControl = (
+    target: string | null | undefined,
+    name: string,
+    compact = false,
+  ) =>
     isHost && target && target !== clientId ? (
-      <RemovePlayerButton name={name} onRemove={() => kickPlayer(target)} />
+      <RemovePlayerButton
+        name={name}
+        onRemove={() => kickPlayer(target)}
+        compact={compact}
+      />
     ) : null;
   const placeControls = (place: PlaceView) =>
-    place.ownerId ? removeControl(place.ownerId, placeName(place)) : null;
+    place.ownerId ? removeControl(place.ownerId, placeName(place), true) : null;
   // Anyone can mute another player's chat for themselves; the host can
   // also remove them.
   const authorActions = (msg: ChatMessage) => {

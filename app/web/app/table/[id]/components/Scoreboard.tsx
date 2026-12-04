@@ -76,7 +76,7 @@ export default function Scoreboard({
         Running Scores
         {handCount ? ` · ${handCount} hand${handCount === 1 ? "" : "s"}` : ""}
       </div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+      <div className={styles.rows}>
         {rows.map((r) => (
           <div key={r.key} className={styles.row}>
             <div className={styles.who}>
@@ -145,7 +145,7 @@ export default function Scoreboard({
                 {r.label.text}
               </span>
             )}
-            <span className={styles.controls}>{placeControls?.(r.place)}</span>
+            {placeControls?.(r.place)}
             <div
               style={{
                 fontFamily: "var(--font-mono)",
