@@ -336,31 +336,20 @@ def test_search_output_contract():
 
 
 def test_ismcts_backup_discount_uses_agent_gamma():
-    from sheepshead.search.ismcts import ISMCTSConfig, ISMCTSTeacher, Node
+    """One discount per observer decision above the last."""
+    from sheepshead.search.ismcts import Node, SearchTree
 
-    agent = fresh_agent()
-    agent.gamma = 0.5
-    teacher = ISMCTSTeacher(agent, ISMCTSConfig())
     root, child = Node(), Node()
     a0, a1 = ACTIONS.index("PASS") + 1, ACTIONS.index("PICK") + 1
     for node, action in ((root, a0), (child, a1)):
         node.N[action] = 0.0
         node.W[action] = 0.0
         node.vloss[action] = 1
-
-    class _Sim:
-        pass
-
-    sim = _Sim()
-    sim.path = [(root, a0), (child, a1)]
-    sim.phase = "advance"
-    teacher._finish_value(sim, 1.0)
-
-    assert abs(child.W[a1] - 1.0) < 1e-12, "last observer edge should be undiscounted"
-    assert abs(root.W[a0] - agent.gamma) < 1e-12, (
-        "prior observer edge should be discounted by agent.gamma"
-    )
-    assert sim.phase == "done"
+    tree = SearchTree([a0], random.Random(0), regret_matching=False)
+    tree.back_up([(root, a0), (child, a1)], 1.0, gamma=0.5)
+    assert child.W[a1] == 1.0
+    assert root.W[a0] == 0.5
+    assert (tree.qmin, tree.qmax) == (0.5, 1.0)
 
 
 # ---------------------------------------------------------------------------

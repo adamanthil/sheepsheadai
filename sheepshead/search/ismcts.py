@@ -112,6 +112,7 @@ from sheepshead.search.decisions import infer_head, is_play_decision
 from sheepshead.search.oracle_streams import OracleStreams
 from sheepshead.search.seat_models import SeatModels, masked_actor_probs
 from sheepshead.search.world_pool import (
+    World,
     WorldBuilder,
     pool_ess,
     pool_probs,
@@ -373,6 +374,7 @@ class _Sim:
     (all seats sampled to the depth cap) -> ``done``."""
 
     __slots__ = (
+        "tree",
         "world",
         "mem",
         "phase",
@@ -387,11 +389,12 @@ class _Sim:
         "mem_before_tree",
     )
 
-    def __init__(self, world, mem, root):
+    def __init__(self, tree, world, mem):
+        self.tree = tree
         self.world = world
         self.mem = mem  # (5, 256) tensor; row s-1 is seat s's memory
         self.phase = "tree"
-        self.node = root
+        self.node = tree.root
         self.depth = 0
         self.path: list = []  # (node, action) edges to backprop
         self.obs_plays = 0
@@ -423,31 +426,698 @@ class _EncodeRequest(NamedTuple):
     kind: str
 
 
-class _CommitteeReplicate:
-    """Per-replicate transient state for the lockstep committee driver
-    (``ISMCTSTeacher.search_committee``). Everything ``search`` keeps on
-    ``self`` that differs between replicates lives here and is swapped in
-    around every non-network step; mutable members (rng, root, root_rm,
-    root_praw) are shared by reference so only the scalars need
-    saving back."""
+class SearchTree:
+    """One replicate: its random numbers, worlds, tree and running statistics.
+    Replicates share nothing but network batches."""
 
-    __slots__ = (
-        "rng",
-        "root",
-        "root_rm",
-        "root_praw",
-        "root_praw_writes",
-        "qmin",
-        "qmax",
-        "pool",
-        "ess",
-        "indices",
-        "cursor",
-        "sims",
+    def __init__(self, valid, rng, regret_matching: bool):
+        self.rng = rng
+        self.root = Node()
+        self.rm = _RootRM(valid) if regret_matching else None
+        # Sum of the RAW root priors, for the pi_gumbel readout.
+        self.prior_sums = {action_id: 0.0 for action_id in valid}
+        self.prior_writes = 0
+        # The span of Q over the whole tree.
+        self.qmin = math.inf
+        self.qmax = -math.inf
+        self.pool: list[World] = []
+        self.ess = 0.0
+        self.indices: list[int] = []  # the world each iteration plays in
+        self.cursor = 0  # iterations started
+        self.sims: list[_Sim] = []  # the chunk in flight
+
+    @property
+    def chunk_done(self) -> bool:
+        return all(sim.phase == "done" for sim in self.sims)
+
+    @property
+    def done(self) -> bool:
+        return self.cursor >= len(self.indices) and self.chunk_done
+
+    def back_up(self, path, value: float, gamma: float) -> None:
+        """Credit a finished simulation to every edge it took, discounting once
+        per observer decision above the last."""
+        for node, action_id in reversed(path):
+            node.N[action_id] += 1.0
+            node.W[action_id] += value
+            node.vloss[action_id] = node.vloss.get(action_id, 0) - 1
+            q = node.W[action_id] / node.N[action_id]
+            self.qmin = min(self.qmin, q)
+            self.qmax = max(self.qmax, q)
+            value *= gamma
+
+
+def world_builder(
+    config, game, observer, forced_public, models, streams
+) -> WorldBuilder:
+    return WorldBuilder(
+        game,
+        observer,
+        list(forced_public),
+        models,
+        streams,
+        play_weight_exponent=config.play_weight_exponent,
+        policy_discards=config.policy_discards,
+        max_tries=config.det_max_tries,
     )
 
 
+class TreeSearch:
+    """The search of one decision: what every replicate shares."""
+
+    def __init__(
+        self,
+        agent,
+        config: ISMCTSConfig,
+        game,
+        observer: int,
+        forced_public,
+        models: SeatModels,
+        streams: OracleStreams,
+        d_rollout: int,
+    ):
+        self.agent = agent
+        self.action_size = agent.action_size
+        self.config = config
+        self.observer = observer
+        self.valid = sorted(game.players[observer - 1].get_valid_action_ids())
+        self.head = infer_head(self.valid)
+        self.max_depth = config.max_depth[self.head]
+        # How many further observer plays a rollout makes before the critic
+        # values the leaf. The trainer rolls deep early in the hand, where the
+        # critic is blind.
+        self.d_rollout = d_rollout
+        self.network_rounds = 0
+        self.network_states = 0
+        self._gamma = float(getattr(agent, "gamma", 1.0))
+        self._models = models
+        self._streams = streams
+        self._worlds = world_builder(
+            config, game, observer, forced_public, models, streams
+        )
+
+    def run(self, rngs: list) -> list[SearchResult]:
+        """One replicate per rng, in lockstep: each round, every replicate
+        contributes its pending encode requests, then one network round serves
+        them all."""
+        trees = [self._plant(rng) for rng in rngs]
+        guard = 0
+        while not all(tree.done for tree in trees):
+            guard += 1
+            if guard > 100000 * len(trees):
+                raise RuntimeError("committee lockstep guard exceeded")
+            requests: list[_EncodeRequest] = []
+            for tree in trees:
+                if tree.chunk_done and tree.cursor < len(tree.indices):
+                    self._spawn_sims(tree)
+                requests += self._collect_requests(tree.sims)
+            if not requests:
+                continue
+            probs_np, values_np = self._run_network_round(requests)
+            self._evaluate_oracle_leaves(requests, values_np)
+            completers = self._apply_round(requests, probs_np, values_np)
+            for sim in completers:
+                self._streams.record_trick(
+                    sim.oracle_seq, sim.world.players[self.observer - 1]
+                )
+            # End-of-trick observes are per-sim state — safe to batch across
+            # replicates (and, single-controller, across seats) in one call.
+            # A search of its own keeps one call per seat, which the goldens
+            # pin.
+            if len(trees) == 1:
+                self._observe_completers_batched(completers)
+            else:
+                self._observe_completers_merged(completers)
+        return [self._finalize(tree) for tree in trees]
+
+    def _plant(self, rng) -> SearchTree:
+        """A replicate with its worlds, and the world each iteration plays in.
+
+        Iterations SAMPLE worlds from the pool ~ exp(log_weight) and accumulate
+        UNIT-weight visits, so the tree gets the full budget of exploration
+        while the belief enters only through how often each world is presented.
+        Weighting the tree counts directly would collapse the effective visit
+        budget to the (low, mid-game) ESS and the target would just echo the
+        policy. ESS is reported for the abort gate."""
+        config = self.config
+        n_iters = config.iters[self.head]
+        tree = SearchTree(self.valid, rng, config.root_selection == "rm")
+        tree.pool = pool_to_target(
+            lambda n: self._worlds.build(n, rng),
+            n_iters,
+            config.pool_ess_fraction,
+            config.pool_max_worlds,
+            config.batch_size,
+        )
+        tree.ess = pool_ess(tree.pool)
+        if tree.pool:
+            tree.indices = rng.choices(
+                range(len(tree.pool)), weights=pool_probs(tree.pool), k=n_iters
+            )
+        return tree
+
+    def _finalize(self, tree: SearchTree) -> SearchResult:
+        root, valid_real = tree.root, self.valid
+        pi = np.zeros(self.action_size, dtype=np.float32)
+        counts = np.array(
+            [root.N.get(action_id, 0.0) for action_id in valid_real], dtype=np.float64
+        )
+        root_n = {
+            action_id: float(root.N.get(action_id, 0.0)) for action_id in valid_real
+        }
+        root_q = {
+            action_id: (
+                float(root.W[action_id] / root.N[action_id])
+                if root.N.get(action_id, 0.0) > 0
+                else 0.0
+            )
+            for action_id in valid_real
+        }
+        root_prior = (
+            {
+                action_id: tree.prior_sums.get(action_id, 0.0) / tree.prior_writes
+                for action_id in valid_real
+            }
+            if tree.prior_writes > 0
+            else None
+        )
+        ok = False
+        pi_gumbel = None
+        pi_rm = None
+        if counts.sum() > 0.0:
+            powered = np.power(counts, 1.0 / self.config.tau_target)
+            powered /= powered.sum()
+            for action_id, prob in zip(valid_real, powered):
+                pi[action_id - 1] = prob
+            ok = tree.ess >= self.config.ess_floor
+            if tree.rm is not None:
+                pi_rm = np.zeros(self.action_size, dtype=np.float32)
+                for action_id, prob in tree.rm.average().items():
+                    pi_rm[action_id - 1] = prob
+            pi_gumbel = self._gumbel_readout(valid_real, counts, root_q, root_prior)
+        return SearchResult(
+            pi=pi,
+            ess=tree.ess,
+            ok=ok,
+            head=self.head,
+            n_iter=len(tree.pool),
+            valid=valid_real,
+            root_n=root_n,
+            root_q=root_q,
+            root_prior=root_prior,
+            pi_gumbel=pi_gumbel,
+            pi_rm=pi_rm,
+        )
+
+    def _gumbel_readout(self, valid_real, counts, root_q, root_prior):
+        """Completed-Q root readout (``pi_gumbel``): softmax(log P_raw +
+        (c_visit + max N) * c_scale * qhat) over the legal set. Unvisited
+        actions are completed with the visit-weighted mean Q; qhat is min-max
+        normalized over the root actions (this codebase's Q convention; the
+        mctx transform differs slightly). Forced-exploration visits never enter
+        the target mass — only the sharpness scale."""
+        if root_prior is None:
+            return None
+        praw = np.array(
+            [root_prior[action_id] for action_id in valid_real], dtype=np.float64
+        )
+        q = np.array([root_q[action_id] for action_id in valid_real], dtype=np.float64)
+        visited = counts > 0.0
+        if not visited.any():
+            return None
+        v_mix = float((counts[visited] * q[visited]).sum() / counts[visited].sum())
+        q_completed = np.where(visited, q, v_mix)
+        qhat = minmax_unit(q_completed)
+        scale = (
+            self.config.gumbel_c_visit + float(counts.max())
+        ) * self.config.gumbel_c_scale
+        logits = np.log(np.clip(praw, 1e-12, None)) + scale * qhat
+        z = np.exp(logits - logits.max())
+        z /= z.sum()
+        pi = np.zeros(self.action_size, dtype=np.float32)
+        for action_id, prob in zip(valid_real, z):
+            pi[action_id - 1] = prob
+        return pi
+
+    # ------------------------------------------------------------------
+    # Leaf-parallel batched search (Tier 2): run batch_size simulations
+    # concurrently and batch every encoder/actor/critic call across them, with
+    # virtual loss so concurrent sims in a chunk diversify. Profiling: the tree
+    # descent + opponent advance + per-trick observes are ~84% of search
+    # encodes, so this is where the throughput is.
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _next_actor(world):
+        """First seat (in seat order 1-5) with a legal action, or None if the
+        world is terminal."""
+        for player in world.players:
+            if player.get_valid_action_ids():
+                return player.position
+        return None
+
+    def _spawn_sims(self, tree: SearchTree) -> None:
+        """Start the tree's next chunk of simulations, each in its own copy of
+        the world drawn for it."""
+        chunk = tree.indices[tree.cursor : tree.cursor + self.config.batch_size]
+        tree.cursor += len(chunk)
+        tree.sims = []
+        for index in chunk:
+            source = tree.pool[index]
+            mem = torch.zeros((5, self.agent.state_size), device=self._models.device)
+            for seat, memory in source.memory.items():
+                mem[seat - 1] = memory
+            sim = _Sim(tree, copy.deepcopy(source.game), mem)
+            sim.oracle_seq = list(source.oracle_stream)
+            tree.sims.append(sim)
+
+    def _collect_requests(self, sims) -> list[_EncodeRequest]:
+        """Resolve no-network state-machine transitions; return this round's
+        encode requests (sims that finished during preparation drop out)."""
+        requests = []
+        for sim in sims:
+            if sim.phase == "done":
+                continue
+            kind = self._prepare(sim)
+            if kind is not None:
+                requests.append(_EncodeRequest(sim, kind))
+        return requests
+
+    def _run_network_round(self, requests):
+        """Encode every request and run the actor (and, without oracle leaves,
+        the limited critic) — grouped by the acting seat's controller
+        (population grounding). The encode COUNT matches the ungrouped path
+        exactly; only the batch grouping fragments when seat_policies are
+        present (see notebooks/Population_Grounded_Teacher_Plan.md). The
+        critic runs only on groups that contain a bootstrap request. Returns
+        ``(probs_np, values_np)`` indexed like ``requests``."""
+        states = [
+            observation_for(
+                req.sim.world.players[req.sim.seat - 1], self._models[req.sim.seat]
+            )
+            for req in requests
+        ]
+        groups: dict[int, tuple] = {}
+        for req_idx, req in enumerate(requests):
+            ctrl = self._models[req.sim.seat]
+            groups.setdefault(id(ctrl), (ctrl, []))[1].append(req_idx)
+
+        probs_np = np.zeros((len(requests), self.action_size), dtype=np.float32)
+        values_np = np.zeros(len(requests), dtype=np.float32)
+        for ctrl, req_idxs in groups.values():
+            group_states = [states[req_idx] for req_idx in req_idxs]
+            memory_in = torch.stack(
+                [
+                    requests[req_idx].sim.mem[requests[req_idx].sim.seat - 1]
+                    for req_idx in req_idxs
+                ]
+            )
+            wants_critic = not self._streams.enabled and any(
+                requests[req_idx].kind == "critic" for req_idx in req_idxs
+            )
+            self.network_rounds += 1
+            self.network_states += len(group_states)
+
+            encoded = ctrl.encoder.encode_batch(
+                group_states, memory_in=memory_in, device=self._models.device
+            )
+            memory_out = encoded["memory_out"].detach()
+            probs = masked_actor_probs(
+                ctrl,
+                encoded,
+                group_states,
+                [requests[req_idx].sim.valid for req_idx in req_idxs],
+                ctrl.action_size,
+                self._models.device,
+            )
+            for row, req_idx in enumerate(req_idxs):
+                sim = requests[req_idx].sim
+                if requests[req_idx].kind == "tree":
+                    sim.mem_before_tree = sim.mem[sim.seat - 1].clone()
+                sim.mem[sim.seat - 1] = memory_out[row]
+            if wants_critic:
+                with torch.no_grad():
+                    values_np[req_idxs] = (
+                        ctrl.critic(encoded).detach().view(-1).cpu().numpy()
+                    )
+            probs_np[req_idxs] = probs.detach().cpu().numpy()
+        return probs_np, values_np
+
+    def _evaluate_oracle_leaves(self, requests, values_np):
+        """Oracle leaf evaluation: one ragged batch over the critic requests'
+        full-information event streams (prefix + path + the leaf decision
+        state), fresh zero memory per sequence — the training protocol of
+        forward_sequences. For an oracle that reads no event frames the
+        stream is the leaf state alone. Same value units as the limited
+        critic (both trained on the same lambda-returns). Overwrites
+        ``values_np`` rows. No-op unless oracle leaves are armed."""
+        if not self._streams.enabled:
+            return
+        critic_rows = [
+            req_idx for req_idx, req in enumerate(requests) if req.kind == "critic"
+        ]
+        if not critic_rows:
+            return
+        seqs = []
+        for req_idx in critic_rows:
+            sim = requests[req_idx].sim
+            seqs.append(
+                sim.oracle_seq
+                + [
+                    oracle_observation_for(
+                        sim.world.players[self.observer - 1], self.agent
+                    )
+                ]
+            )
+        with torch.no_grad():
+            oracle_vals = self.agent.oracle_critic.forward_sequences(
+                seqs, device=self._models.device
+            )
+        for row, req_idx in enumerate(critic_rows):
+            values_np[req_idx] = float(oracle_vals[row, len(seqs[row]) - 1].item())
+
+    def _apply_round(self, requests, probs_np, values_np):
+        """Apply each request's network outputs to its sim; return the sims
+        that completed a trick this round (their end-of-trick observe is
+        batched afterwards)."""
+        completers = []
+        for req_idx, req in enumerate(requests):
+            if req.kind == "critic":
+                self._finish_value(
+                    req.sim,
+                    self._discount(float(values_np[req_idx]), req.sim.obs_plays),
+                )
+            else:
+                act = (
+                    self._apply_tree_decision
+                    if req.kind == "tree"
+                    else self._apply_world_action
+                )
+                act(req.sim, probs_np[req_idx], completers)
+        return completers
+
+    def _prepare(self, sim):
+        """Run no-network state-machine transitions until ``sim`` needs an encode
+        (sets sim.seat/valid and returns the ``_EncodeRequest`` kind —
+        "tree" / "world" / "critic") or is done (returns None)."""
+        while True:
+            world = sim.world
+            if world.is_done():
+                self._finish_terminal(sim)
+                return None
+            if sim.phase == "tree":
+                valid = sorted(world.players[self.observer - 1].get_valid_action_ids())
+                if not valid:
+                    sim.phase = "rollout"  # defensive; should not happen at a tree node
+                    continue
+                sim.seat, sim.valid = self.observer, valid
+                return "tree"
+            if sim.phase == "advance":
+                next_seat = self._next_actor(world)
+                if next_seat is None:
+                    self._finish_terminal(sim)
+                    return None
+                if next_seat == self.observer:
+                    # Done advancing -> descend into the selected action's child.
+                    # pending_action is set at the tree -> advance handoff
+                    # below; the advance phase is unreachable without one.
+                    parent = sim.node
+                    action_id = cast(int, sim.pending_action)
+                    child = parent.children.get(action_id)
+                    if child is None:
+                        child = Node()
+                        parent.children[action_id] = child
+                    sim.node, sim.depth, sim.pending_action = child, sim.depth + 1, None
+                    sim.phase = "tree"
+                    continue
+                sim.seat = next_seat
+                sim.valid = sorted(world.players[next_seat - 1].get_valid_action_ids())
+                return "world"
+            # rollout
+            next_seat = self._next_actor(world)
+            if next_seat is None:
+                self._finish_terminal(sim)
+                return None
+            sim.seat = next_seat
+            sim.valid = sorted(world.players[next_seat - 1].get_valid_action_ids())
+            if (
+                next_seat == self.observer
+                and is_play_decision(sim.valid)
+                and sim.obs_plays >= self.d_rollout
+            ):
+                return "critic"
+            return "world"
+
+    def _apply_tree_decision(self, sim, probs, completers):
+        """Observer decision at a tree node: write priors/availability, stop at
+        a leaf (-> rollout), otherwise select (PUCT / root-RM), charge virtual
+        loss, and act into the ``advance`` phase."""
+        node, valid = sim.node, sim.valid
+        is_root = sim.depth == 0
+        explore_frac = self.config.root_explore_frac
+        n_legal = len(valid)
+        if is_root:
+            sim.tree.prior_writes += 1
+        for action_id in valid:
+            prior = float(probs[action_id - 1])
+            if is_root:
+                # Accumulate the UNMIXED prior for the pi_gumbel readout
+                # before the explore_frac mix touches it.
+                sums = sim.tree.prior_sums
+                sums[action_id] = sums.get(action_id, 0.0) + prior
+            if is_root and explore_frac > 0.0:
+                prior = (1.0 - explore_frac) * prior + explore_frac / n_legal
+            node.P[action_id] = prior
+            node.N.setdefault(action_id, 0.0)
+            node.W.setdefault(action_id, 0.0)
+            node.avail.setdefault(action_id, 0.0)
+            node.avail[action_id] += 1.0
+        leaf = (not node.visited) or (sim.depth >= self.max_depth)
+        node.visited = True
+        if leaf:
+            # The rollout starts here, with this decision. Its encode has
+            # been made and the observer's memory advanced by it, so the
+            # rollout's first action is sampled from these probabilities:
+            # encoding the same state again would advance the memory twice
+            # for one decision, which no real game does.
+            sim.phase = "rollout"
+            if is_play_decision(valid) and sim.obs_plays >= self.d_rollout:
+                # No rollout action: the leaf bootstraps from the critic,
+                # which makes its own encode of this state. Hand the memory
+                # back so that one is the decision's only encode.
+                sim.mem[self.observer - 1] = sim.mem_before_tree
+                return
+            self._apply_world_action(sim, probs, completers)
+            return
+        if is_root and sim.tree.rm is not None:
+            action_id = self._select_root_rm(sim.tree, valid)
+        else:
+            action_id = self._select_vl(
+                sim.tree, node, valid, self._is_following(sim.world)
+            )
+        node.vloss[action_id] = node.vloss.get(action_id, 0) + 1
+        sim.path.append((node, action_id))
+        sim.pending_action = action_id
+        self._streams.record_decision(
+            sim.oracle_seq, sim.world.players[self.observer - 1]
+        )
+        sim.world.players[self.observer - 1].act(action_id)
+        sim.phase = "advance"
+        self._after_world_step(sim, completers)
+
+    def _apply_world_action(self, sim, probs, completers):
+        """Non-observer advance / rollout action: sample from the masked policy
+        and act; observer rollout plays advance the depth clock."""
+        seat, valid = sim.seat, sim.valid
+        action_id = _draw_from_cumulative(
+            sim.tree.rng, valid, lambda action_id: float(probs[action_id - 1])
+        )
+        is_obs_play = seat == self.observer and is_play_decision(valid)
+        if seat == self.observer:
+            self._streams.record_decision(
+                sim.oracle_seq, sim.world.players[self.observer - 1]
+            )
+        sim.world.players[seat - 1].act(action_id)
+        if sim.phase == "rollout" and is_obs_play:
+            sim.obs_plays += 1
+        self._after_world_step(sim, completers)
+
+    def _after_world_step(self, sim, completers):
+        """Shared tail of every world mutation: queue the end-of-trick observe
+        and finish the sim if its world just terminated."""
+        if sim.world.was_trick_just_completed:
+            completers.append(sim)
+        if sim.world.is_done():
+            self._finish_terminal(sim)
+
+    def _select_root_rm(self, tree, valid) -> int:
+        """RM+ root selection: force one visit per action first (a Q estimate
+        must exist for every action), then SAMPLE from the gamma-mixed RM
+        policy. Sampling is inherently diversifying, so root virtual loss is
+        moot here (still charged; harmless). Interior nodes always use PUCT."""
+        node = tree.root
+        unvisited = [a for a in valid if node.N.get(a, 0.0) + node.vloss.get(a, 0) <= 0]
+        if unvisited:
+            return unvisited[tree.rng.randrange(len(unvisited))]
+        sigma = tree.rm.sigma()
+        gamma = self.config.rm_gamma
+        n = len(valid)
+        return _draw_from_cumulative(
+            tree.rng,
+            valid,
+            lambda action_id: (1.0 - gamma) * sigma.get(action_id, 0.0) + gamma / n,
+        )
+
+    @staticmethod
+    def _rm_observe(tree):
+        """One RM+ update from the root's current mean-Q table, min-max
+        normalized over the root actions. Called once per completed simulation;
+        no-op until every root action has a visit."""
+        root, rm = tree.root, tree.rm
+        if any(root.N.get(a, 0.0) <= 0.0 for a in rm.regret):
+            return
+        q = {a: root.W[a] / root.N[a] for a in rm.regret}
+        unit = minmax_unit(np.array(list(q.values()), dtype=np.float64))
+        rm.update(dict(zip(q.keys(), unit.tolist())))
+
+    def _select_vl(self, tree, node, valid, use_availability_puct) -> int:
+        """PUCT selection with virtual loss: an in-flight selected edge is charged
+        ``virtual_loss`` extra (pessimistic) visits so concurrent sims diversify.
+
+        ``use_availability_puct`` swaps the exploration numerator from the
+        node-total visit count to the per-action availability count — used at
+        follow-suit play nodes, where the legal set varies across determinized
+        worlds and total-count PUCT would starve rarely-available actions.
+        Q is normalized on the TREE-GLOBAL [qmin, qmax] span (not root-local
+        like the RM/gumbel readouts) so FPU=1.0 stays optimistic everywhere."""
+        c_puct = self.config.c_puct
+        virtual_loss = self.config.virtual_loss
+        effective_counts = {
+            action_id: node.N[action_id] + node.vloss.get(action_id, 0)
+            for action_id in valid
+        }
+        sqrt_total = math.sqrt(sum(effective_counts.values()) + 1.0)
+        qmin, qmax = tree.qmin, tree.qmax
+        has_span = qmax > qmin
+        span = (qmax - qmin) if has_span else 1.0
+        best_action, best_score = valid[0], -math.inf
+        for action_id in valid:
+            n_effective = effective_counts[action_id]
+            if n_effective > 0:
+                w_effective = (
+                    node.W[action_id] - node.vloss.get(action_id, 0) * virtual_loss
+                )
+                q_norm = (w_effective / n_effective - qmin) / span if has_span else 0.5
+            else:
+                q_norm = self.config.fpu
+            if use_availability_puct:
+                explore = (
+                    c_puct
+                    * node.P[action_id]
+                    * math.sqrt(node.avail[action_id])
+                    / (1.0 + n_effective)
+                )
+            else:
+                explore = c_puct * node.P[action_id] * sqrt_total / (1.0 + n_effective)
+            score = q_norm + explore
+            if score > best_score:
+                best_score, best_action = score, action_id
+        return best_action
+
+    def _discount(self, value: float, observer_actions_elapsed: int) -> float:
+        if observer_actions_elapsed <= 0:
+            return float(value)
+        return float((self._gamma**observer_actions_elapsed) * value)
+
+    def _finish_terminal(self, sim):
+        # During rollout, obs_plays includes the observer action that can carry the
+        # terminal reward, so that final action is not additionally discounted.
+        # Tree/advance terminal values are discounted across prior tree edges in
+        # _finish_value.
+        elapsed = max(sim.obs_plays - 1, 0) if sim.phase == "rollout" else 0
+        score = sim.world.players[self.observer - 1].get_score()
+        self._finish_value(sim, self._discount(score / RETURN_SCALE, elapsed))
+
+    def _finish_value(self, sim, value):
+        sim.tree.back_up(sim.path, float(value), self._gamma)
+        sim.phase = "done"
+        if sim.tree.rm is not None and sim.path:
+            self._rm_observe(sim.tree)
+
+    def _observe_completers_batched(self, completers):
+        """Batched end-of-trick observe (advance every seat's memory) across the
+        sims that just completed a trick — the per-trick 5-seat observe is a large
+        share of search encodes, so it is batched over the completer subset."""
+        if not completers:
+            return
+        for seat in range(1, 6):
+            ctrl = self._models[seat]
+            states = [
+                last_trick_observation_for(sim.world.players[seat - 1], ctrl)
+                for sim in completers
+            ]
+            memory_in = torch.stack([sim.mem[seat - 1] for sim in completers])
+            encoded = ctrl.encoder.encode_batch(
+                states, memory_in=memory_in, device=self._models.device
+            )
+            memory_out = encoded["memory_out"].detach()
+            for i, sim in enumerate(completers):
+                sim.mem[seat - 1] = memory_out[i]
+
+    def _observe_completers_merged(self, completers):
+        """Committee-path variant of ``_observe_completers_batched``: when a
+        single controller models every seat (no seat_policies), the five
+        per-seat encode calls merge into ONE (5 x completers rows) — the
+        observes are ~30% of committee runtime at small per-round completer
+        counts. Row semantics are identical; only batch composition (and so
+        GEMM tiling) differs, which is why the serial path keeps the per-seat
+        version (its outputs are pinned bit-exact by the search goldens).
+        Falls back to the per-seat path under population grounding."""
+        if not completers:
+            return
+        if not self._models.one_agent:
+            self._observe_completers_batched(completers)
+            return
+        ctrl = self.agent
+        states = []
+        memory_rows = []
+        for seat in range(1, 6):
+            for sim in completers:
+                states.append(
+                    last_trick_observation_for(
+                        sim.world.players[seat - 1], self._models[seat]
+                    )
+                )
+                memory_rows.append(sim.mem[seat - 1])
+        encoded = ctrl.encoder.encode_batch(
+            states, memory_in=torch.stack(memory_rows), device=self._models.device
+        )
+        memory_out = encoded["memory_out"].detach()
+        n = len(completers)
+        for seat in range(1, 6):
+            base = (seat - 1) * n
+            for i, sim in enumerate(completers):
+                sim.mem[seat - 1] = memory_out[base + i]
+
+    # ------------------------------------------------------------------
+    # World advancement helpers
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _is_following(world) -> bool:
+        """Observer is following suit (legal set is determinization-dependent ->
+        availability-count PUCT). Lead plays and all bidding/bury decisions have
+        a fixed legal set -> plain PUCT."""
+        return (
+            world.play_started
+            and not world.is_leaster
+            and world.cards_played > 0
+            and bool(world.current_suit)
+        )
+
+
 class ISMCTSTeacher:
+    # What runs a search. Instruments that record one set a subclass.
+    search_class: type[TreeSearch] = TreeSearch
+
     def __init__(self, agent, config: ISMCTSConfig | None = None):
         self.agent = agent
         self.action_size = agent.action_size
@@ -457,31 +1127,17 @@ class ISMCTSTeacher:
         # only -- nothing in the search reads them.
         self.network_rounds = 0
         self.network_states = 0
-        # Per-search transient state (reset in ``search``).
-        self._rng = None
-        self._oracle = OracleStreams(False)
-        self._models = SeatModels(agent)
-        self._qmin = math.inf
-        self._qmax = -math.inf
-        self._max_depth = 1
-        # Effective rollout depth for the current search: the per-call override
-        # (the trainer's trick-indexed schedule — roll deep early-game where the
-        # critic is blind, shallow + bootstrap once the value head is calibrated
-        # mid-game) or config.d_rollout. Resolved once per search.
-        self._eff_d_rollout: int = self.config.d_rollout
-        # Root-readout transient state (reset per search): the root
-        # node, the RM state (root_selection == "rm" only), and the running sum
-        # of RAW root priors for the pi_gumbel readout.
-        self._root: Node | None = None
-        self._root_rm: _RootRM | None = None
-        self._root_praw: dict = {}
-        self._root_praw_writes = 0
 
-    @property
-    def _oracle_capture(self) -> bool:
-        """Whether the current/most-recent search evaluated leaves with the
-        oracle critic (see the arming condition in ``search``)."""
-        return self._oracle.enabled
+    def oracle_leaves(self, d_rollout: int | None = None) -> bool:
+        """Whether a search values its leaves with the oracle critic: the config
+        asks for it, the agent has one, and the rollout is short enough to end
+        at a critic leaf."""
+        depth = self.config.d_rollout if d_rollout is None else d_rollout
+        return (
+            self.config.leaf_evaluator == "oracle"
+            and getattr(self.agent, "oracle_critic", None) is not None
+            and depth <= ORACLE_LEAF_MAX_BOOTSTRAP_DEPTH
+        )
 
     # ------------------------------------------------------------------
     # Public API
@@ -551,28 +1207,35 @@ class ISMCTSTeacher:
         rows instead of batch_size — small-batch overhead is the dominant
         committee cost; see the §13.1 deploy-search profiling).
 
-        Each replicate owns its rng, world pool, tree, Q-normalization span,
-        and readout state (swapped in around every non-network step), so it
+        Each replicate has its own rng, world pool and tree (``SearchTree``), so it
         draws exactly what a search of its own would. Replicates interact only
         through merged network batches, whose float outputs are
         row-independent up to kernel tiling.
 
         Returns one ``SearchResult`` per rng, in order.
         """
-        self._eff_d_rollout = (
-            d_rollout if d_rollout is not None else self.config.d_rollout
+        search = self.new_search(
+            real_game, observer, forced_public, d_rollout, seat_policies
         )
-        # Oracle leaf evaluation is armed only when the config asks for it,
-        # the agent actually carries an oracle critic, and the effective
-        # rollout depth can produce critic leaves at all.
-        self._oracle = OracleStreams(
-            self.config.leaf_evaluator == "oracle"
-            and getattr(self.agent, "oracle_critic", None) is not None
-            and self._eff_d_rollout <= ORACLE_LEAF_MAX_BOOTSTRAP_DEPTH,
+        results = search.run(rngs)
+        self.network_rounds += search.network_rounds
+        self.network_states += search.network_states
+        return results
+
+    def new_search(
+        self, real_game, observer, forced_public, d_rollout=None, seat_policies=None
+    ) -> TreeSearch:
+        """The search of one decision, not yet run."""
+        return self.search_class(
             self.agent,
+            self.config,
+            real_game,
+            observer,
+            forced_public,
+            SeatModels(self.agent, observer, seat_policies),
+            OracleStreams(self.oracle_leaves(d_rollout), self.agent),
+            self.config.d_rollout if d_rollout is None else d_rollout,
         )
-        self._models = SeatModels(self.agent, observer, seat_policies)
-        return self._search_committee_inner(real_game, observer, forced_public, rngs)
 
     def build_belief_pool(
         self,
@@ -586,727 +1249,11 @@ class ISMCTSTeacher:
         """The worlds a search would draw from, without the search: weigh and
         sample them with ``pool_probs`` / ``pool_ess``. Their oracle streams are
         not recorded. For instruments such as paired belief-MC rollouts."""
-        models = SeatModels(self.agent, observer, seat_policies)
-        builder = self._world_builder(
-            real_game, observer, forced_public, models, OracleStreams(False)
-        )
-        return builder.build(n_worlds, rng)
-
-    def _world_builder(
-        self, real_game, observer, forced_public, models, streams
-    ) -> WorldBuilder:
-        config = self.config
-        return WorldBuilder(
+        return world_builder(
+            self.config,
             real_game,
             observer,
-            list(forced_public),
-            models,
-            streams,
-            play_weight_exponent=config.play_weight_exponent,
-            policy_discards=config.policy_discards,
-            max_tries=config.det_max_tries,
-        )
-
-    # ------------------------------------------------------------------
-    # Search driver
-    # ------------------------------------------------------------------
-    def _load_replicate(self, ctx: _CommitteeReplicate) -> None:
-        """Swap ``ctx``'s per-replicate transients onto ``self`` (the serial
-        code paths read them there)."""
-        self._rng = ctx.rng
-        self._root = ctx.root
-        self._root_rm = ctx.root_rm
-        self._root_praw = ctx.root_praw
-        self._root_praw_writes = ctx.root_praw_writes
-        self._qmin = ctx.qmin
-        self._qmax = ctx.qmax
-
-    def _save_replicate(self, ctx: _CommitteeReplicate) -> None:
-        """Save back the scalars the serial paths reassign (mutable members
-        are shared by reference and need no save)."""
-        ctx.root_praw_writes = self._root_praw_writes
-        ctx.qmin = self._qmin
-        ctx.qmax = self._qmax
-
-    def _search_committee_inner(
-        self, real_game, observer, forced_public, rngs
-    ) -> list[SearchResult]:
-        observer_player = real_game.players[observer - 1]
-        valid_real = sorted(observer_player.get_valid_action_ids())
-        head = infer_head(valid_real)
-        config = self.config
-        m_iters = config.iters[head]
-        self._max_depth = config.max_depth[head]
-        batch_size = config.batch_size
-
-        # Per-replicate setup: pool, ESS, iteration schedule. Pool building is
-        # already batched at pool width internally, so replicates build serially.
-        #
-        # The tree search SAMPLES worlds from the pool ~ exp(log_weight) and
-        # accumulates UNIT-weight visits, so it gets the full m_iters of
-        # exploration while the belief enters only through how often each world
-        # is presented. Weighting the tree counts directly would collapse the
-        # effective visit budget to the (low, mid-game) ESS and the target would
-        # just echo the policy. ESS is reported for the abort gate.
-        builder = self._world_builder(
-            real_game, observer, forced_public, self._models, self._oracle
-        )
-        reps: list[_CommitteeReplicate] = []
-        for rng in rngs:
-            ctx = _CommitteeReplicate()
-            ctx.rng = rng
-            ctx.root = Node()
-            ctx.root_rm = _RootRM(valid_real) if config.root_selection == "rm" else None
-            ctx.root_praw = {a: 0.0 for a in valid_real}
-            ctx.root_praw_writes = 0
-            ctx.qmin = math.inf
-            ctx.qmax = -math.inf
-            self._load_replicate(ctx)
-            ctx.pool = pool_to_target(
-                lambda n, rng=rng: builder.build(n, rng),
-                m_iters,
-                config.pool_ess_fraction,
-                config.pool_max_worlds,
-                batch_size,
-            )
-            ctx.ess = pool_ess(ctx.pool)
-            if ctx.pool:
-                probs = pool_probs(ctx.pool)
-                ctx.indices = ctx.rng.choices(
-                    range(len(ctx.pool)), weights=probs, k=m_iters
-                )
-            else:
-                ctx.indices = []
-            ctx.cursor = 0
-            ctx.sims = []
-            self._save_replicate(ctx)
-            reps.append(ctx)
-
-        # Merged tree phase: each round, every replicate contributes its
-        # pending encode requests (refilling its next chunk when the current
-        # one has fully completed — same per-chunk barrier as the serial
-        # path), then one network round serves them all.
-        guard = 0
-        while True:
-            guard += 1
-            if guard > 100000 * max(1, len(reps)):
-                raise RuntimeError("committee lockstep guard exceeded")
-            all_requests: list[_EncodeRequest] = []
-            spans: list[tuple[int, int]] = []
-            for ctx in reps:
-                self._load_replicate(ctx)
-                if ctx.cursor < len(ctx.indices) and all(
-                    sim.phase == "done" for sim in ctx.sims
-                ):
-                    chunk = ctx.indices[ctx.cursor : ctx.cursor + batch_size]
-                    ctx.cursor += len(chunk)
-                    ctx.sims = self._spawn_sims(chunk, ctx.pool, ctx.root)
-                live = [sim for sim in ctx.sims if sim.phase != "done"]
-                requests = self._collect_requests(live, observer) if live else []
-                self._save_replicate(ctx)
-                spans.append((len(all_requests), len(requests)))
-                all_requests.extend(requests)
-            if not all_requests:
-                if all(
-                    ctx.cursor >= len(ctx.indices)
-                    and all(sim.phase == "done" for sim in ctx.sims)
-                    for ctx in reps
-                ):
-                    break
-                continue
-            probs_np, values_np = self._run_network_round(all_requests)
-            self._evaluate_oracle_leaves(all_requests, values_np, observer)
-            all_completers = []
-            for ctx, (offset, count) in zip(reps, spans):
-                if count == 0:
-                    continue
-                self._load_replicate(ctx)
-                completers = self._apply_round(
-                    all_requests[offset : offset + count],
-                    probs_np[offset : offset + count],
-                    values_np[offset : offset + count],
-                    observer,
-                )
-                for sim in completers:
-                    self._oracle.record_trick(
-                        sim.oracle_seq, sim.world.players[observer - 1]
-                    )
-                all_completers.extend(completers)
-                self._save_replicate(ctx)
-            # End-of-trick observes are per-sim state — safe to batch across
-            # replicates (and, single-controller, across seats) in one call.
-            # A search of its own keeps one call per seat, which the goldens
-            # pin.
-            if len(reps) == 1:
-                self._observe_completers_batched(all_completers)
-            else:
-                self._observe_completers_merged(all_completers)
-
-        results = []
-        for ctx in reps:
-            self._load_replicate(ctx)
-            results.append(
-                self._finalize(ctx.root, valid_real, head, len(ctx.pool), ctx.ess)
-            )
-            self._save_replicate(ctx)
-        return results
-
-    def _finalize(self, root, valid_real, head, n_worlds_built, ess) -> SearchResult:
-        pi = np.zeros(self.action_size, dtype=np.float32)
-        counts = np.array(
-            [root.N.get(action_id, 0.0) for action_id in valid_real], dtype=np.float64
-        )
-        root_n = {
-            action_id: float(root.N.get(action_id, 0.0)) for action_id in valid_real
-        }
-        root_q = {
-            action_id: (
-                float(root.W[action_id] / root.N[action_id])
-                if root.N.get(action_id, 0.0) > 0
-                else 0.0
-            )
-            for action_id in valid_real
-        }
-        root_prior = (
-            {
-                action_id: self._root_praw.get(action_id, 0.0) / self._root_praw_writes
-                for action_id in valid_real
-            }
-            if self._root_praw_writes > 0
-            else None
-        )
-        ok = False
-        pi_gumbel = None
-        pi_rm = None
-        if counts.sum() > 0.0:
-            powered = np.power(counts, 1.0 / self.config.tau_target)
-            powered /= powered.sum()
-            for action_id, prob in zip(valid_real, powered):
-                pi[action_id - 1] = prob
-            ok = ess >= self.config.ess_floor
-            if self._root_rm is not None:
-                pi_rm = np.zeros(self.action_size, dtype=np.float32)
-                for action_id, prob in self._root_rm.average().items():
-                    pi_rm[action_id - 1] = prob
-            pi_gumbel = self._gumbel_readout(valid_real, counts, root_q, root_prior)
-        return SearchResult(
-            pi=pi,
-            ess=ess,
-            ok=ok,
-            head=head,
-            n_iter=n_worlds_built,
-            valid=valid_real,
-            root_n=root_n,
-            root_q=root_q,
-            root_prior=root_prior,
-            pi_gumbel=pi_gumbel,
-            pi_rm=pi_rm,
-        )
-
-    def _gumbel_readout(self, valid_real, counts, root_q, root_prior):
-        """Completed-Q root readout (``pi_gumbel``): softmax(log P_raw +
-        (c_visit + max N) * c_scale * qhat) over the legal set. Unvisited
-        actions are completed with the visit-weighted mean Q; qhat is min-max
-        normalized over the root actions (this codebase's Q convention; the
-        mctx transform differs slightly). Forced-exploration visits never enter
-        the target mass — only the sharpness scale."""
-        if root_prior is None:
-            return None
-        praw = np.array(
-            [root_prior[action_id] for action_id in valid_real], dtype=np.float64
-        )
-        q = np.array([root_q[action_id] for action_id in valid_real], dtype=np.float64)
-        visited = counts > 0.0
-        if not visited.any():
-            return None
-        v_mix = float((counts[visited] * q[visited]).sum() / counts[visited].sum())
-        q_completed = np.where(visited, q, v_mix)
-        qhat = minmax_unit(q_completed)
-        scale = (
-            self.config.gumbel_c_visit + float(counts.max())
-        ) * self.config.gumbel_c_scale
-        logits = np.log(np.clip(praw, 1e-12, None)) + scale * qhat
-        z = np.exp(logits - logits.max())
-        z /= z.sum()
-        pi = np.zeros(self.action_size, dtype=np.float32)
-        for action_id, prob in zip(valid_real, z):
-            pi[action_id - 1] = prob
-        return pi
-
-    # ------------------------------------------------------------------
-    # Leaf-parallel batched search (Tier 2): run batch_size simulations
-    # concurrently and batch every encoder/actor/critic call across them, with
-    # virtual loss so concurrent sims in a chunk diversify. Profiling: the tree
-    # descent + opponent advance + per-trick observes are ~84% of search
-    # encodes, so this is where the throughput is.
-    # ------------------------------------------------------------------
-    @staticmethod
-    def _next_actor(world):
-        """First seat (in seat order 1-5) with a legal action, or None if the
-        world is terminal."""
-        for player in world.players:
-            if player.get_valid_action_ids():
-                return player.position
-        return None
-
-    def _spawn_sims(self, chunk, pool, root):
-        """Materialize one chunk of in-flight sims from sampled pool indices
-        (deep-copied world, per-seat memory snapshot, oracle prefix)."""
-        sims = []
-        for pool_idx in chunk:
-            source = pool[pool_idx]
-            world = copy.deepcopy(source.game)
-            mem = torch.zeros((5, self.agent.state_size), device=self._models.device)
-            for seat, memory in source.memory.items():
-                mem[seat - 1] = memory
-            sim = _Sim(world, mem, root)
-            sim.oracle_seq = list(source.oracle_stream)
-            sims.append(sim)
-        return sims
-
-    def _collect_requests(self, sims, observer) -> list[_EncodeRequest]:
-        """Resolve no-network state-machine transitions; return this round's
-        encode requests (sims that finished during preparation drop out)."""
-        requests = []
-        for sim in sims:
-            if sim.phase == "done":
-                continue
-            kind = self._prepare(sim, observer)
-            if kind is not None:
-                requests.append(_EncodeRequest(sim, kind))
-        return requests
-
-    def _run_network_round(self, requests):
-        """Encode every request and run the actor (and, without oracle leaves,
-        the limited critic) — grouped by the acting seat's controller
-        (population grounding). The encode COUNT matches the ungrouped path
-        exactly; only the batch grouping fragments when seat_policies are
-        present (see notebooks/Population_Grounded_Teacher_Plan.md). The
-        critic runs only on groups that contain a bootstrap request. Returns
-        ``(probs_np, values_np)`` indexed like ``requests``."""
-        states = [
-            observation_for(
-                req.sim.world.players[req.sim.seat - 1], self._models[req.sim.seat]
-            )
-            for req in requests
-        ]
-        groups: dict[int, tuple] = {}
-        for req_idx, req in enumerate(requests):
-            ctrl = self._models[req.sim.seat]
-            groups.setdefault(id(ctrl), (ctrl, []))[1].append(req_idx)
-
-        probs_np = np.zeros((len(requests), self.action_size), dtype=np.float32)
-        values_np = np.zeros(len(requests), dtype=np.float32)
-        for ctrl, req_idxs in groups.values():
-            group_states = [states[req_idx] for req_idx in req_idxs]
-            memory_in = torch.stack(
-                [
-                    requests[req_idx].sim.mem[requests[req_idx].sim.seat - 1]
-                    for req_idx in req_idxs
-                ]
-            )
-            wants_critic = not self._oracle_capture and any(
-                requests[req_idx].kind == "critic" for req_idx in req_idxs
-            )
-            self.network_rounds += 1
-            self.network_states += len(group_states)
-
-            encoded = ctrl.encoder.encode_batch(
-                group_states, memory_in=memory_in, device=self._models.device
-            )
-            memory_out = encoded["memory_out"].detach()
-            probs = masked_actor_probs(
-                ctrl,
-                encoded,
-                group_states,
-                [requests[req_idx].sim.valid for req_idx in req_idxs],
-                ctrl.action_size,
-                self._models.device,
-            )
-            for row, req_idx in enumerate(req_idxs):
-                sim = requests[req_idx].sim
-                if requests[req_idx].kind == "tree":
-                    sim.mem_before_tree = sim.mem[sim.seat - 1].clone()
-                sim.mem[sim.seat - 1] = memory_out[row]
-            if wants_critic:
-                with torch.no_grad():
-                    values_np[req_idxs] = (
-                        ctrl.critic(encoded).detach().view(-1).cpu().numpy()
-                    )
-            probs_np[req_idxs] = probs.detach().cpu().numpy()
-        return probs_np, values_np
-
-    def _evaluate_oracle_leaves(self, requests, values_np, observer):
-        """Oracle leaf evaluation: one ragged batch over the critic requests'
-        full-information event streams (prefix + path + the leaf decision
-        state), fresh zero memory per sequence — the training protocol of
-        forward_sequences. For an oracle that reads no event frames the
-        stream is the leaf state alone. Same value units as the limited
-        critic (both trained on the same lambda-returns). Overwrites
-        ``values_np`` rows. No-op unless oracle leaves are armed."""
-        if not self._oracle.enabled:
-            return
-        critic_rows = [
-            req_idx for req_idx, req in enumerate(requests) if req.kind == "critic"
-        ]
-        if not critic_rows:
-            return
-        seqs = []
-        for req_idx in critic_rows:
-            sim = requests[req_idx].sim
-            seqs.append(
-                sim.oracle_seq
-                + [oracle_observation_for(sim.world.players[observer - 1], self.agent)]
-            )
-        with torch.no_grad():
-            oracle_vals = self.agent.oracle_critic.forward_sequences(
-                seqs, device=self._models.device
-            )
-        for row, req_idx in enumerate(critic_rows):
-            values_np[req_idx] = float(oracle_vals[row, len(seqs[row]) - 1].item())
-
-    def _apply_round(self, requests, probs_np, values_np, observer):
-        """Apply each request's network outputs to its sim; return the sims
-        that completed a trick this round (their end-of-trick observe is
-        batched afterwards)."""
-        completers = []
-        for req_idx, req in enumerate(requests):
-            if req.kind == "critic":
-                self._finish_value(
-                    req.sim,
-                    self._discount(float(values_np[req_idx]), req.sim.obs_plays),
-                )
-            else:
-                self._apply_actor(
-                    req.sim,
-                    observer,
-                    probs_np[req_idx],
-                    req.kind == "tree",
-                    completers,
-                )
-        return completers
-
-    def _prepare(self, sim, observer):
-        """Run no-network state-machine transitions until ``sim`` needs an encode
-        (sets sim.seat/valid and returns the ``_EncodeRequest`` kind —
-        "tree" / "world" / "critic") or is done (returns None)."""
-        while True:
-            world = sim.world
-            if world.is_done():
-                self._finish_terminal(sim, observer)
-                return None
-            if sim.phase == "tree":
-                valid = sorted(world.players[observer - 1].get_valid_action_ids())
-                if not valid:
-                    sim.phase = "rollout"  # defensive; should not happen at a tree node
-                    continue
-                sim.seat, sim.valid = observer, valid
-                return "tree"
-            if sim.phase == "advance":
-                next_seat = self._next_actor(world)
-                if next_seat is None:
-                    self._finish_terminal(sim, observer)
-                    return None
-                if next_seat == observer:
-                    # Done advancing -> descend into the selected action's child.
-                    # pending_action is set at the tree -> advance handoff
-                    # below; the advance phase is unreachable without one.
-                    parent = sim.node
-                    action_id = cast(int, sim.pending_action)
-                    child = parent.children.get(action_id)
-                    if child is None:
-                        child = Node()
-                        parent.children[action_id] = child
-                    sim.node, sim.depth, sim.pending_action = child, sim.depth + 1, None
-                    sim.phase = "tree"
-                    continue
-                sim.seat = next_seat
-                sim.valid = sorted(world.players[next_seat - 1].get_valid_action_ids())
-                return "world"
-            # rollout
-            next_seat = self._next_actor(world)
-            if next_seat is None:
-                self._finish_terminal(sim, observer)
-                return None
-            sim.seat = next_seat
-            sim.valid = sorted(world.players[next_seat - 1].get_valid_action_ids())
-            if (
-                next_seat == observer
-                and is_play_decision(sim.valid)
-                and sim.obs_plays >= self._eff_d_rollout
-            ):
-                return "critic"
-            return "world"
-
-    def _apply_actor(self, sim, observer, probs, is_tree, completers):
-        if is_tree:
-            self._apply_tree_decision(sim, observer, probs, completers)
-        else:
-            self._apply_world_action(sim, observer, probs, completers)
-
-    def _apply_tree_decision(self, sim, observer, probs, completers):
-        """Observer decision at a tree node: write priors/availability, stop at
-        a leaf (-> rollout), otherwise select (PUCT / root-RM), charge virtual
-        loss, and act into the ``advance`` phase."""
-        node, valid = sim.node, sim.valid
-        is_root = sim.depth == 0
-        explore_frac = self.config.root_explore_frac
-        n_legal = len(valid)
-        if is_root:
-            self._root_praw_writes += 1
-        for action_id in valid:
-            prior = float(probs[action_id - 1])
-            if is_root:
-                # Accumulate the UNMIXED prior for the pi_gumbel readout
-                # before the explore_frac mix touches it.
-                self._root_praw[action_id] = self._root_praw.get(action_id, 0.0) + prior
-            if is_root and explore_frac > 0.0:
-                prior = (1.0 - explore_frac) * prior + explore_frac / n_legal
-            node.P[action_id] = prior
-            node.N.setdefault(action_id, 0.0)
-            node.W.setdefault(action_id, 0.0)
-            node.avail.setdefault(action_id, 0.0)
-            node.avail[action_id] += 1.0
-        leaf = (not node.visited) or (sim.depth >= self._max_depth)
-        node.visited = True
-        if leaf:
-            # The rollout starts here, with this decision. Its encode has
-            # been made and the observer's memory advanced by it, so the
-            # rollout's first action is sampled from these probabilities:
-            # encoding the same state again would advance the memory twice
-            # for one decision, which no real game does.
-            sim.phase = "rollout"
-            if is_play_decision(valid) and sim.obs_plays >= self._eff_d_rollout:
-                # No rollout action: the leaf bootstraps from the critic,
-                # which makes its own encode of this state. Hand the memory
-                # back so that one is the decision's only encode.
-                sim.mem[observer - 1] = sim.mem_before_tree
-                return
-            self._apply_world_action(sim, observer, probs, completers)
-            return
-        use_availability_puct = self._is_following(sim.world, observer)
-        if is_root and self._root_rm is not None:
-            action_id = self._select_root_rm(node, valid)
-        else:
-            action_id = self._select_vl(node, valid, use_availability_puct)
-        node.vloss[action_id] = node.vloss.get(action_id, 0) + 1
-        sim.path.append((node, action_id))
-        sim.pending_action = action_id
-        self._oracle.record_decision(sim.oracle_seq, sim.world.players[observer - 1])
-        sim.world.players[observer - 1].act(action_id)
-        sim.phase = "advance"
-        self._after_world_step(sim, observer, completers)
-
-    def _apply_world_action(self, sim, observer, probs, completers):
-        """Non-observer advance / rollout action: sample from the masked policy
-        and act; observer rollout plays advance the depth clock."""
-        seat, valid = sim.seat, sim.valid
-        action_id = self._sample_action(probs, valid)
-        is_obs_play = seat == observer and is_play_decision(valid)
-        if seat == observer:
-            self._oracle.record_decision(
-                sim.oracle_seq, sim.world.players[observer - 1]
-            )
-        sim.world.players[seat - 1].act(action_id)
-        if sim.phase == "rollout" and is_obs_play:
-            sim.obs_plays += 1
-        self._after_world_step(sim, observer, completers)
-
-    def _after_world_step(self, sim, observer, completers):
-        """Shared tail of every world mutation: queue the end-of-trick observe
-        and finish the sim if its world just terminated."""
-        if sim.world.was_trick_just_completed:
-            completers.append(sim)
-        if sim.world.is_done():
-            self._finish_terminal(sim, observer)
-
-    def _select_root_rm(self, node, valid) -> int:
-        """RM+ root selection: force one visit per action first (a Q estimate
-        must exist for every action), then SAMPLE from the gamma-mixed RM
-        policy. Sampling is inherently diversifying, so root virtual loss is
-        moot here (still charged; harmless). Interior nodes always use PUCT."""
-        unvisited = [a for a in valid if node.N.get(a, 0.0) + node.vloss.get(a, 0) <= 0]
-        if unvisited:
-            return unvisited[self._rng.randrange(len(unvisited))]
-        sigma = self._root_rm.sigma()
-        gamma = self.config.rm_gamma
-        n = len(valid)
-        return _draw_from_cumulative(
-            self._rng,
-            valid,
-            lambda action_id: (1.0 - gamma) * sigma.get(action_id, 0.0) + gamma / n,
-        )
-
-    def _rm_observe(self):
-        """One RM+ update from the root's current mean-Q table, min-max
-        normalized over the root actions. Called once per completed simulation;
-        no-op until every root action has a visit."""
-        root, rm = self._root, self._root_rm
-        if any(root.N.get(a, 0.0) <= 0.0 for a in rm.regret):
-            return
-        q = {a: root.W[a] / root.N[a] for a in rm.regret}
-        unit = minmax_unit(np.array(list(q.values()), dtype=np.float64))
-        rm.update(dict(zip(q.keys(), unit.tolist())))
-
-    def _select_vl(self, node, valid, use_availability_puct) -> int:
-        """PUCT selection with virtual loss: an in-flight selected edge is charged
-        ``virtual_loss`` extra (pessimistic) visits so concurrent sims diversify.
-
-        ``use_availability_puct`` swaps the exploration numerator from the
-        node-total visit count to the per-action availability count — used at
-        follow-suit play nodes, where the legal set varies across determinized
-        worlds and total-count PUCT would starve rarely-available actions.
-        Q is normalized on the TREE-GLOBAL [qmin, qmax] span (not root-local
-        like the RM/gumbel readouts) so FPU=1.0 stays optimistic everywhere."""
-        c_puct = self.config.c_puct
-        virtual_loss = self.config.virtual_loss
-        effective_counts = {
-            action_id: node.N[action_id] + node.vloss.get(action_id, 0)
-            for action_id in valid
-        }
-        sqrt_total = math.sqrt(sum(effective_counts.values()) + 1.0)
-        qmin, qmax = self._qmin, self._qmax
-        has_span = qmax > qmin
-        span = (qmax - qmin) if has_span else 1.0
-        best_action, best_score = valid[0], -math.inf
-        for action_id in valid:
-            n_effective = effective_counts[action_id]
-            if n_effective > 0:
-                w_effective = (
-                    node.W[action_id] - node.vloss.get(action_id, 0) * virtual_loss
-                )
-                q_norm = (w_effective / n_effective - qmin) / span if has_span else 0.5
-            else:
-                q_norm = self.config.fpu
-            if use_availability_puct:
-                explore = (
-                    c_puct
-                    * node.P[action_id]
-                    * math.sqrt(node.avail[action_id])
-                    / (1.0 + n_effective)
-                )
-            else:
-                explore = c_puct * node.P[action_id] * sqrt_total / (1.0 + n_effective)
-            score = q_norm + explore
-            if score > best_score:
-                best_score, best_action = score, action_id
-        return best_action
-
-    def _sample_action(self, probs, valid) -> int:
-        """Sample an action id from the masked policy over ``valid`` (search RNG)."""
-        return _draw_from_cumulative(
-            self._rng, valid, lambda action_id: float(probs[action_id - 1])
-        )
-
-    def _gamma(self) -> float:
-        return float(getattr(self.agent, "gamma", 1.0))
-
-    def _discount(self, value: float, observer_actions_elapsed: int) -> float:
-        if observer_actions_elapsed <= 0:
-            return float(value)
-        return float((self._gamma() ** observer_actions_elapsed) * value)
-
-    def _terminal_value(
-        self, world, observer, observer_actions_elapsed: int = 0
-    ) -> float:
-        return self._discount(
-            world.players[observer - 1].get_score() / RETURN_SCALE,
-            observer_actions_elapsed,
-        )
-
-    def _finish_terminal(self, sim, observer):
-        # During rollout, obs_plays includes the observer action that can carry the
-        # terminal reward, so that final action is not additionally discounted.
-        # Tree/advance terminal values are discounted across prior tree edges in
-        # _finish_value.
-        elapsed = max(sim.obs_plays - 1, 0) if sim.phase == "rollout" else 0
-        self._finish_value(
-            sim,
-            self._terminal_value(sim.world, observer, elapsed),
-        )
-
-    def _finish_value(self, sim, value):
-        backed = float(value)
-        for node, action_id in reversed(sim.path):
-            node.N[action_id] += 1.0
-            node.W[action_id] += backed
-            node.vloss[action_id] = node.vloss.get(action_id, 0) - 1
-            q = node.W[action_id] / node.N[action_id]
-            if q < self._qmin:
-                self._qmin = q
-            if q > self._qmax:
-                self._qmax = q
-            backed *= self._gamma()
-        sim.phase = "done"
-        if self._root_rm is not None and sim.path:
-            self._rm_observe()
-
-    def _observe_completers_batched(self, completers):
-        """Batched end-of-trick observe (advance every seat's memory) across the
-        sims that just completed a trick — the per-trick 5-seat observe is a large
-        share of search encodes, so it is batched over the completer subset."""
-        if not completers:
-            return
-        for seat in range(1, 6):
-            ctrl = self._models[seat]
-            states = [
-                last_trick_observation_for(sim.world.players[seat - 1], ctrl)
-                for sim in completers
-            ]
-            memory_in = torch.stack([sim.mem[seat - 1] for sim in completers])
-            encoded = ctrl.encoder.encode_batch(
-                states, memory_in=memory_in, device=self._models.device
-            )
-            memory_out = encoded["memory_out"].detach()
-            for i, sim in enumerate(completers):
-                sim.mem[seat - 1] = memory_out[i]
-
-    def _observe_completers_merged(self, completers):
-        """Committee-path variant of ``_observe_completers_batched``: when a
-        single controller models every seat (no seat_policies), the five
-        per-seat encode calls merge into ONE (5 x completers rows) — the
-        observes are ~30% of committee runtime at small per-round completer
-        counts. Row semantics are identical; only batch composition (and so
-        GEMM tiling) differs, which is why the serial path keeps the per-seat
-        version (its outputs are pinned bit-exact by the search goldens).
-        Falls back to the per-seat path under population grounding."""
-        if not completers:
-            return
-        if not self._models.one_agent:
-            self._observe_completers_batched(completers)
-            return
-        ctrl = self.agent
-        states = []
-        memory_rows = []
-        for seat in range(1, 6):
-            for sim in completers:
-                states.append(
-                    last_trick_observation_for(
-                        sim.world.players[seat - 1], self._models[seat]
-                    )
-                )
-                memory_rows.append(sim.mem[seat - 1])
-        encoded = ctrl.encoder.encode_batch(
-            states, memory_in=torch.stack(memory_rows), device=self._models.device
-        )
-        memory_out = encoded["memory_out"].detach()
-        n = len(completers)
-        for seat in range(1, 6):
-            base = (seat - 1) * n
-            for i, sim in enumerate(completers):
-                sim.mem[seat - 1] = memory_out[base + i]
-
-    # ------------------------------------------------------------------
-    # World advancement helpers
-    # ------------------------------------------------------------------
-    @staticmethod
-    def _is_following(world, observer) -> bool:
-        """Observer is following suit (legal set is determinization-dependent ->
-        availability-count PUCT). Lead plays and all bidding/bury decisions have
-        a fixed legal set -> plain PUCT."""
-        return (
-            world.play_started
-            and not world.is_leaster
-            and world.cards_played > 0
-            and bool(world.current_suit)
-        )
+            forced_public,
+            SeatModels(self.agent, observer, seat_policies),
+            OracleStreams(False),
+        ).build(n_worlds, rng)

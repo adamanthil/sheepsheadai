@@ -11,7 +11,7 @@ import random
 import pytest
 import torch
 
-from sheepshead.search.ismcts import ISMCTSTeacher
+from sheepshead.search.ismcts import ISMCTSTeacher, TreeSearch
 from sheepshead.tests.test_ismcts_oracle_leaves import (
     _agent,
     _config,
@@ -26,21 +26,24 @@ def _recorded_search(d_rollout, critic_mode="oracle"):
     game, observer, forced = _to_first_play_node(agent)
     teacher = ISMCTSTeacher(agent, _config(d_rollout=d_rollout))
     rows = []
-    run_round = teacher._run_network_round
 
-    def recording_round(requests):
-        for req in requests:
-            sim = req.sim
-            player = sim.world.players[sim.seat - 1]
-            decision = (tuple(player.hand), sim.world.cards_played, tuple(sim.valid))
-            # The simulation itself, not its id: ids are reused once a
-            # finished simulation is collected.
-            rows.append(
-                (sim, req.kind, sim.seat, decision, sim.mem[sim.seat - 1].clone())
-            )
-        return run_round(requests)
+    class Recording(TreeSearch):
+        def _run_network_round(self, requests):
+            for req in requests:
+                sim = req.sim
+                player = sim.world.players[sim.seat - 1]
+                decision = (
+                    tuple(player.hand),
+                    sim.world.cards_played,
+                    tuple(sim.valid),
+                )
+                # The simulation itself, not its id: ids are reused once a
+                # finished simulation is collected.
+                memory = sim.mem[sim.seat - 1].clone()
+                rows.append((sim, req.kind, sim.seat, decision, memory))
+            return super()._run_network_round(requests)
 
-    teacher._run_network_round = recording_round
+    teacher.search_class = Recording
     teacher.search(game, observer, forced, random.Random(7))
     return rows
 
