@@ -9,7 +9,6 @@ from server.realtime.chat import (
     post_presence_notice,
 )
 from server.runtime.models import ClientConn, Table
-from server.runtime.seating import seat_over_ai
 
 
 def _conn(table: Table, cid: str, player: str) -> ClientConn:
@@ -44,16 +43,3 @@ async def test_notice_posts_again_once_the_window_passes():
     await post_presence_notice(table, pat, "disconnected. Seat filled by AI.")
 
     assert len(table.chat_log) == 2
-
-
-async def test_rejoin_loop_through_seating_posts_once():
-    # A player bouncing in and out of AI seats announces themselves once.
-    table = Table(id="t", name="n")
-    _conn(table, "pest", "p1")
-
-    for seat in (1, 2, 3):
-        await seat_over_ai(table, seat, "pest")
-    if table.ai_task:
-        table.ai_task.cancel()
-
-    assert [m["body"] for m in table.chat_log] == ["joined and took seat 1"]

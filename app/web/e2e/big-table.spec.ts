@@ -136,3 +136,44 @@ test("a guest choosing a table size is told it is the host's", async ({
   ).toBeVisible();
   await expect(guest.getByText(/^Failed to update/)).toHaveCount(0);
 });
+
+// The host's phone sleeps while they send the link round, and someone goes
+// back to the lobby: neither costs anyone their place.
+test("coming and going in the waiting room of a bigger table", async ({
+  browser,
+  page,
+  request,
+}) => {
+  const tableId = await createTable(page, "Host", "e2e-big-table-lobby");
+  await page.getByText("Advanced").click();
+  await page
+    .getByRole("group", { name: "Table size" })
+    .getByRole("button", { name: "6" })
+    .click();
+  await expect(page.getByText("The table · 6 places")).toBeVisible();
+  const sockets = [];
+  for (let i = 1; i <= 4; i++) {
+    sockets.push(await joinWithSocket(request, tableId, `Player ${i}`));
+  }
+  const place = (name: string) =>
+    page.getByRole("group", { name: /^Place \d$/ }).filter({ hasText: name });
+  await expect(place("Player 4")).toHaveCount(1);
+
+  const waitingRoom = page.url();
+  await page.goto("about:blank");
+  const guest = await joinInNewPage(browser, tableId, "Guest");
+  await expect(guest.getByText("Away")).toBeVisible();
+  await page.goto(waitingRoom);
+  await expect(place("Host")).toHaveCount(1);
+  await expect(place("Guest")).toHaveCount(1);
+
+  await guest.getByText("Lobby ↗").click();
+  await expect(place("Guest")).toHaveCount(0);
+  await expect(page.getByText("Open", { exact: true })).toBeVisible();
+  sockets.push(await joinWithSocket(request, tableId, "Late"));
+  await expect(place("Late")).toHaveCount(1);
+
+  await page.getByRole("button", { name: "Deal cards →" }).click();
+  await page.waitForURL(/\/table\//);
+  for (const ws of sockets) ws.close();
+});

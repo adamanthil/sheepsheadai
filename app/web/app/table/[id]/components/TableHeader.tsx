@@ -12,11 +12,9 @@ export interface LeaveControls {
   onLeaveAfterHand: (on: boolean) => void;
 }
 
-/** Deal me out: sit out from the next deal on, keeping your place. */
+/** Deal me out: while you play, sit out from the next deal on, keeping
+ * your place. Out of the hand, the spectator bar has it instead. */
 export interface DealOutControls {
-  /** You are in the deal: playing a seat this hand, or sitting it out in
-   * turn. Not while you are dealt out, away, or yet to be dealt in. */
-  seated: boolean;
   /** You sit out from the next deal on. */
   dealtOutNext: boolean;
   /** Nobody else is dealt in, so you may not sit out. */
@@ -44,7 +42,7 @@ interface TableHeaderProps {
   leave: LeaveControls;
   /** Host only. */
   close: CloseControls | null;
-  /** Only with a place of your own. */
+  /** Only while you play. */
   dealOut: DealOutControls | null;
   onShowScores: () => void;
   onShowQuickReference: () => void;
@@ -101,7 +99,7 @@ function MobileHeader({
   const armed =
     leave.leavingAfterHand ||
     !!close?.closingAfterHand ||
-    !!(dealOut?.seated && dealOut.dealtOutNext);
+    !!dealOut?.dealtOutNext;
   return (
     <div className={styles.mob}>
       <div className={styles.mobLeft}>
@@ -173,7 +171,7 @@ function DesktopHeader({
           <button type="button" className={styles.link} onClick={onShowScores}>
             Scores
           </button>
-          {dealOut?.seated && <DesktopDealOut dealOut={dealOut} />}
+          {dealOut && <DesktopDealOut dealOut={dealOut} />}
           {close && <DesktopClose close={close} />}
           <DesktopLeave leave={leave} />
         </div>
@@ -243,8 +241,7 @@ function DesktopLeave({ leave }: { leave: LeaveControls }) {
   );
 }
 
-// While you play a seat: once asked for, sitting out can be undone until
-// the next deal. Out of the hand, the spectator bar deals you back in.
+// Once asked for, sitting out can be undone until the next deal.
 function DesktopDealOut({ dealOut }: { dealOut: DealOutControls }) {
   if (dealOut.dealtOutNext) {
     return (

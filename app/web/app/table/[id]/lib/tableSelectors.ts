@@ -8,17 +8,12 @@ import type {
 } from "../../../../lib/types";
 import { parseCard } from "../../../../lib/ds";
 import { gameModeLabel, scoringModeLabel } from "../../../../lib/rules";
-import {
-  accountForSeat,
-  nameForSeat,
-  isAiSeat,
-  occupantOfSeat,
-} from "../utils/seatMath";
+import { nameForSeat } from "../utils/seatMath";
 import { relSeat } from "./seatLayout";
 import { getSeatRole, type InterludeMode, type TablePhase } from "./phase";
 import type { CallOption, SeatView } from "../components/stage/types";
 import { GAME_SEATS, SEATS_PER_HAND } from "../../../../lib/seats";
-import { placeAtSeat, type PlaceView } from "../../../../lib/places";
+import { listNames, livePlaces, placeAtSeat } from "../../../../lib/places";
 
 export type PhaseLabelKind =
   "pick" | "bury" | "call" | "under" | "setup" | "play" | "done";
@@ -140,19 +135,22 @@ export function buildSeats(
   /** Client ids of the others typing in the chat. */
   typing: string[] = [],
 ): SeatView[] {
-  return GAME_SEATS.map((absSeat) => ({
-    absSeat,
-    rel: relSeat(absSeat, pov),
-    name: nameForSeat(absSeat, table),
-    isAI: isAiSeat(absSeat, table),
-    account: accountForSeat(absSeat, table),
-    role: getSeatRole(lastState, absSeat, started),
-    you: absSeat === yourSeat,
-    leaving: !!placeAtSeat(table, absSeat)?.leavingAfterHand,
-    dealer: dealsAt(table, absSeat),
-    typing: typing.includes(occupantOfSeat(absSeat, table) ?? ""),
-    standingInFor: standingInFor(placeAtSeat(table, absSeat)),
-  }));
+  return GAME_SEATS.map((absSeat) => {
+    const place = placeAtSeat(table, absSeat);
+    return {
+      absSeat,
+      rel: relSeat(absSeat, pov),
+      name: place?.name ?? `Seat ${absSeat}`,
+      isAI: !!place?.isAI,
+      standIn: !!place?.isAI && !!place.ownerId,
+      account: place?.account ?? null,
+      role: getSeatRole(lastState, absSeat, started),
+      you: absSeat === yourSeat,
+      leaving: !!place?.leavingAfterHand,
+      dealer: dealsAt(table, absSeat),
+      typing: typing.includes(place?.ownerId ?? ""),
+    };
+  });
 }
 
 /** Whether `seat` deals this hand. Past five the dealer sits the hand out,
@@ -162,8 +160,40 @@ export function dealsAt(table: TableView, seat: number): boolean {
   return placeAtSeat(table, seat)?.place === table.dealer;
 }
 
-function standingInFor(place: PlaceView | undefined): string | null {
-  return place?.state === "ai_playing" ? (place.ownerName ?? null) : null;
+/** Who deals this hand, who sits it out, and who deals next. Null where
+ * none of it needs saying: at a table of five the dealer plays, and the
+ * dealer button says who it is. */
+export interface DealInfo {
+  dealer: string;
+  /** With just five in play, the dealer plays too. */
+  dealerPlays: boolean;
+  sittingOut: string[];
+  nextDealer: string;
+}
+
+export function dealInfo(table: TableView): DealInfo | null {
+  const places = livePlaces(table);
+  const dealer = table.places.find((p) => p.place === table.dealer);
+  if (places.length <= SEATS_PER_HAND || !dealer || !table.nextDealer) {
+    return null;
+  }
+  return {
+    dealer: dealer.name,
+    dealerPlays: dealer.seat != null,
+    sittingOut: places
+      .filter((p) => p.state === "sitting_out" || p.state === "dealt_out")
+      .map((p) => p.name),
+    nextDealer: table.nextDealer,
+  };
+}
+
+/** Who the deal leaves out, in a line; null when it is nobody. */
+export function dealNoticeText(deal: DealInfo | null): string | null {
+  if (!deal || (deal.dealerPlays && !deal.sittingOut.length)) return null;
+  const out = deal.sittingOut.length
+    ? ` · ${listNames(deal.sittingOut)} sitting out`
+    : "";
+  return `${deal.dealer} deals${out}`;
 }
 
 export function computeDisplayCards(

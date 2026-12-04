@@ -1622,7 +1622,7 @@
           "nextDealer": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "string"
               },
               {
                 "type": "null"
@@ -1678,6 +1678,14 @@
             "default": 5,
             "title": "Tablesize",
             "type": "integer"
+          },
+          "waiting": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/WaitingPublic"
+            },
+            "title": "Waiting",
+            "type": "array"
           }
         },
         "required": [
@@ -2994,7 +3002,7 @@
         "type": "object"
       },
       "PlacePublic": {
-        "description": "A place at the table: whose it is this hand and where it sits.",
+        "description": "A place at the table: whose it is and how it stands this hand.",
         "properties": {
           "account": {
             "anyOf": [
@@ -3006,11 +3014,6 @@
               }
             ],
             "title": "Account"
-          },
-          "dealtOutNext": {
-            "default": false,
-            "title": "Dealtoutnext",
-            "type": "boolean"
           },
           "isAI": {
             "title": "Isai",
@@ -3039,17 +3042,6 @@
             ],
             "title": "Ownerid"
           },
-          "ownerName": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ownername"
-          },
           "place": {
             "title": "Place",
             "type": "integer"
@@ -3070,17 +3062,13 @@
               "dealt",
               "dealing",
               "sitting_out",
-              "watching",
+              "dealt_out",
+              "away",
               "ai_playing",
-              "joining",
               "left"
             ],
             "title": "State",
             "type": "string"
-          },
-          "takeable": {
-            "title": "Takeable",
-            "type": "boolean"
           },
           "total": {
             "title": "Total",
@@ -3093,7 +3081,6 @@
           "name",
           "isAI",
           "state",
-          "takeable",
           "leavingAfterHand",
           "total"
         ],
@@ -3762,23 +3749,6 @@
               }
             ],
             "title": "Partnermode"
-          },
-          "tableSize": {
-            "anyOf": [
-              {
-                "enum": [
-                  5,
-                  6,
-                  7,
-                  8
-                ],
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tablesize"
           }
         },
         "title": "RulesUpdate",
@@ -3932,7 +3902,7 @@
           "nextDealer": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "string"
               },
               {
                 "type": "null"
@@ -3988,6 +3958,14 @@
             "default": 5,
             "title": "Tablesize",
             "type": "integer"
+          },
+          "waiting": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/WaitingPublic"
+            },
+            "title": "Waiting",
+            "type": "array"
           }
         },
         "required": [
@@ -4145,6 +4123,41 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "WaitingPublic": {
+        "description": "Someone waiting for a place at the table.",
+        "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account"
+          },
+          "clientId": {
+            "title": "Clientid",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "placeDue": {
+            "title": "Placedue",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "clientId",
+          "name",
+          "placeDue"
+        ],
+        "title": "WaitingPublic",
         "type": "object"
       }
     }
@@ -5201,7 +5214,7 @@
     },
     "/api/tables/{table_id}/deal_out": {
       "post": {
-        "description": "Sit out from the next deal on, or be dealt back in (runtime.places).\n\nA player keeps their place while they sit out, and the AI plays it\nonly when fewer than five would play without it. Someone without a\nplace gives up their wait for a seat, or asks for one at the next deal.",
+        "description": "Sit out from the next deal on, or be dealt back in (runtime.places).\n\nA player keeps their place while they sit out, and the AI plays it\nonly when fewer than five would play without it. Someone without a\nplace stops waiting for one, or starts.",
         "operationId": "deal_me_out_api_tables__table_id__deal_out_post",
         "parameters": [
           {
@@ -5450,7 +5463,7 @@
     },
     "/api/tables/{table_id}/next-hand": {
       "post": {
-        "description": "Pass the deal to the next player and deal them a hand.\n\nOne step, so a refusal leaves the finished hand exactly as it was: the\nhost is told why and can try again, and no one's seat has moved.\n\nA host who isn't seated is sat back down first: dealing on means they\nmean to play. The AI may hold their seat because their phone slept on\nthe hand summary (and this request beat their reconnect), or the turn\nclock moved them out, or host passed to someone watching.",
+        "description": "Pass the deal to the next player and deal them a hand.\n\nOne step, so a refusal leaves the finished hand exactly as it was: the\nhost is told why and can try again, and no one's seat has moved. A host\nwho was away is back in: dealing on means they mean to play.",
         "operationId": "next_hand_api_tables__table_id__next_hand_post",
         "parameters": [
           {
@@ -5598,7 +5611,7 @@
     },
     "/api/tables/{table_id}/size": {
       "post": {
-        "description": "Host changes how many may sit at the table, mid-game too: never\nbelow the places already taken.",
+        "description": "Host changes how many may sit at the table, at any time: never\nbelow the places already taken.",
         "operationId": "set_table_size_api_tables__table_id__size_post",
         "parameters": [
           {

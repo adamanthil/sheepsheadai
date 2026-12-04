@@ -14,12 +14,13 @@ import pytest
 
 from server.runtime.dealing import new_game_for_table
 from server.runtime.models import Table
-from server.runtime.places import deal_out, pass_the_deal, seat_newcomer
+from server.runtime.next_deal import pass_the_deal
+from server.runtime.places import deal_out
 from server.runtime.scores import assign_score_columns
 from server.services.persistence.game_table import ensure_game_table
 from server.services.persistence.hand_setup import persist_started_game
 from server.services.persistence.players import ensure_player
-from server.tests.table_setup import ai_table, sit
+from server.tests.table_setup import ai_table, sit, wait_for_place
 
 TEST_DB = os.environ.get("TEST_DATABASE_URL", "")
 
@@ -36,10 +37,9 @@ class _Socket:
 async def _table(pool, size: int, humans: int) -> Table:
     table = ai_table(str(uuid.uuid4()), "records", rules={"tableSize": size})
     for i in range(humans):
-        conn = sit(table, None, f"p{i}")
+        conn = wait_for_place(table, f"p{i}")
         conn.sockets.add(_Socket())  # type: ignore[arg-type]
         await ensure_player(pool, UUID(conn.player_id), None)
-        seat_newcomer(table, f"p{i}", queue=False)
     await ensure_game_table(pool, table.id, table.name, False)
     return table
 

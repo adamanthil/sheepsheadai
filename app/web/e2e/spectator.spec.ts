@@ -7,13 +7,12 @@ import {
 } from "@playwright/test";
 import { createTable } from "./helpers";
 import type { TablePublic } from "../lib/types";
-import { placeAtSeat, placeOf } from "../lib/places";
+import { placeAtSeat, ownPlace } from "../lib/places";
 
-// A client with no seat watches the public view, and may take over a seat
-// mid-hand only if the AI was dealt it: a seat dealt to a human stays with
-// the AI covering for them until the hand ends. Four scripted humans and the
-// host fill the table (each script holding a socket open so it reads as
-// connected), and a sixth client joins as the spectator.
+// A client with no seat watches the public view, in line for a place. A seat
+// dealt to a human who drops is held for them, with the AI covering. Four
+// scripted humans and the host fill the table (each script holding a socket
+// open so it reads as connected), and a sixth client joins.
 
 const apiBase = "http://127.0.0.1:9100";
 
@@ -95,9 +94,7 @@ test("a seat dealt to a human is not offered when they drop", async ({
   );
   await deal(page);
   const { spectator, close } = await openAsWatcher(browser, tableId, watcher);
-  await expect(
-    spectator.getByText("No seats to take over this hand"),
-  ).toBeVisible();
+  await expect(spectator.getByText("In line for a seat")).toBeVisible();
 
   // After the (e2e) 5s grace an AI covers the seat, but keeps it for its
   // owner. (No chat notice to wait on: it is muted so soon after the join.)
@@ -107,21 +104,16 @@ test("a seat dealt to a human is not offered when they drop", async ({
     return tables.find((t) => t.id === tableId)!;
   };
   const before = await publicTable();
-  const seat = placeOf(before, humans[0].joined.client_id)!.seat;
+  const seat = ownPlace(before, humans[0].joined.client_id)!.seat;
   humans[0].ws.close();
   await expect
     .poll(async () => placeAtSeat(await publicTable(), seat)?.isAI, {
       timeout: 30_000,
     })
     .toBe(true);
-  const after = placeAtSeat(await publicTable(), seat)!;
-  expect(after.takeable).toBe(false);
-  const aiName = after.name;
-  // The spectator has the same table_update: the AI's name is in the ring.
-  await expect(spectator.getByText(aiName).first()).toBeVisible();
-  await expect(
-    spectator.getByText("No seats to take over this hand"),
-  ).toBeVisible();
+  // The AI plays under the name of whoever it is holding the seat for.
+  await expect(spectator.getByText("Scripted 1").first()).toBeVisible();
+  await expect(spectator.getByText("In line for a seat")).toBeVisible();
   await expect(
     spectator.getByRole("button", { name: /^Take seat/ }),
   ).toHaveCount(0);
@@ -130,41 +122,29 @@ test("a seat dealt to a human is not offered when they drop", async ({
   await close();
 });
 
-test("a spectator takes over a seat the AI was dealt", async ({
-  browser,
+test("someone in line gets the place a player leaves", async ({
   page,
   request,
 }) => {
   const { tableId, humans, watcher } = await fullTableWithWatcher(
     page,
     request,
-    "e2e-spectate-take",
+    "e2e-spectate-line",
   );
-  // Leaving before the deal gives the seat back to its AI, so the AI is
-  // dealt it. (A dropped connection's seat would be held for its return.)
+  const seat = (name: string) =>
+    page.getByRole("group", { name: /^Seat \d$/ }).filter({ hasText: name });
+  await expect(seat("Scripted 1")).toHaveCount(1);
+  await expect(seat("Watcher")).toHaveCount(0);
+
   const left = await request.post(`${apiBase}/api/tables/${tableId}/leave`, {
     data: { client_id: humans[0].joined.client_id },
     headers: { Authorization: `Bearer ${humans[0].joined.session_token}` },
   });
   expect(left.ok()).toBe(true);
-  humans[0].ws.close();
-  await expect(
-    page.getByRole("group", { name: /^Seat \d$/ }).filter({
-      hasText: "Scripted 1",
-    }),
-  ).toHaveCount(0, { timeout: 15_000 });
-  await deal(page);
 
-  const { spectator, close } = await openAsWatcher(browser, tableId, watcher);
-  const takeSeat = spectator.getByRole("button", { name: /^Take seat \d/ });
-  await expect(takeSeat).toHaveCount(1);
-  await takeSeat.click();
-
-  await expect(spectator.getByText(/^Watching/)).toHaveCount(0);
-  await expect(
-    spectator.getByText("You", { exact: true }).first(),
-  ).toBeVisible();
-
-  for (const h of humans.slice(1)) h.ws.close();
-  await close();
+  await expect(seat("Scripted 1")).toHaveCount(0);
+  await expect(seat("Watcher")).toHaveCount(1);
+  const ws = await openSocket(tableId, watcher);
+  for (const h of humans) h.ws.close();
+  ws.close();
 });

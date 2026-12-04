@@ -69,9 +69,7 @@ test("a refused house rule switches back", async ({ page }) => {
   const leasters = page.getByRole("button", { name: "Leasters", exact: true });
   await leasters.click();
 
-  await expect(
-    page.getByText("Only the host can change the house rules."),
-  ).toBeVisible();
+  await expect(page.getByText("Only the host can do that")).toBeVisible();
   await expect(doublers).toHaveAttribute("aria-pressed", "true");
   await expect(leasters).toHaveAttribute("aria-pressed", "false");
 });

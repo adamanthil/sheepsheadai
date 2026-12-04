@@ -1,3 +1,5 @@
+"""A seated player's connection drops: the AI takes over after a grace."""
+
 from __future__ import annotations
 
 import asyncio
@@ -7,47 +9,10 @@ from server.config import get_settings
 from server.realtime.broadcast import broadcast_table_update
 from server.realtime.chat import post_presence_notice
 from server.runtime.ai_loop import schedule_ai_turns
-from server.runtime.models import ClientConn, OwnerState, Table
-from server.runtime.places import pick_join_seat, step_away, take_over
+from server.runtime.models import OwnerState, Table
+from server.runtime.next_deal import arrange_waiting_room
+from server.runtime.places import step_away
 from server.runtime.timing import LOBBY_DISCONNECT_GRACE_SECONDS
-
-
-def seat_queued_joiners(table: Table) -> list[tuple[ClientConn, int]]:
-    """Seat each newcomer who has watched a hand through, before the next
-    deal: in the AI seat they were promised, or another free one if it has
-    gone. One who is offline stays queued for the deal after. Returns who
-    sat where. Caller holds ``table.state_lock``."""
-    seated: list[tuple[ClientConn, int]] = []
-    for conn in table.clients.values():
-        promised = next((p for p in table.places if p.incoming == conn.client_id), None)
-        if promised is None or not conn.connected:
-            continue
-        promised.incoming = None
-        if table.seat_of(conn.client_id) is not None:
-            continue
-        seat = (
-            pick_join_seat(table)
-            if promised.owner is not None
-            else table.seat_of_place(promised)
-        )
-        if seat is None:
-            continue
-        take_over(table, table.lineup[seat], conn.client_id)
-        seated.append((conn, seat))
-    return seated
-
-
-async def seat_over_ai(table: Table, seat: int, client_id: str) -> None:
-    """Seat a human where the AI plays; that AI stands in for them if
-    they drop."""
-    if not table.lineup[seat].ai_plays:
-        return
-    take_over(table, table.lineup[seat], client_id)
-    conn = table.clients.get(client_id)
-    if conn is not None:
-        await post_presence_notice(table, conn, f"joined and took seat {seat}")
-    await broadcast_table_update(table)
-    schedule_ai_turns(table)
 
 
 def cancel_disconnect_task(table: Table, client_id: str) -> None:
@@ -82,6 +47,8 @@ def schedule_ai_replacement_for_disconnected_human(
                 if table.place_of(client_id) is None:
                     return
                 seat = step_away(table, client_id, OwnerState.DROPPED)
+                # Anyone without a place may need this one.
+                arrange_waiting_room(table)
             if seat is not None:
                 await post_presence_notice(
                     table, conn, "disconnected. Seat filled by AI."

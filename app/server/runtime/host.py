@@ -12,6 +12,7 @@ from typing import Optional
 from server.realtime.broadcast import broadcast_table_state, broadcast_table_update
 from server.realtime.chat import add_chat_message, broadcast_chat_append
 from server.runtime.models import ClientConn, Table
+from server.runtime.next_deal import arrange_waiting_room
 from server.runtime.tasks import spawn
 from server.runtime.timing import HOST_HANDOFF_GRACE_SECONDS
 
@@ -35,6 +36,8 @@ def pass_host(table: Table, excluding: set[str]) -> Optional[ClientConn]:
     successor = _successor(table, excluding)
     if successor is not None:
         table.host_client_id = successor.client_id
+        # In the waiting room only the host's place is kept for them.
+        arrange_waiting_room(table)
     return successor
 
 

@@ -12,6 +12,7 @@ from server.api.ratelimit import client_key, remote_address
 from server.realtime.broadcast import (
     broadcast_table_state,
     broadcast_table_update,
+    table_updates,
 )
 from server.realtime.chat import (
     CHAT_MAX_LEN,
@@ -30,12 +31,12 @@ from server.runtime.host import (
 )
 from server.runtime.lifecycle import schedule_autoclose_if_no_humans
 from server.runtime.manager import tables
+from server.runtime.next_deal import arrange_waiting_room
 from server.runtime.places import come_back
 from server.runtime.seating import (
     cancel_disconnect_task,
     schedule_ai_replacement_for_disconnected_human,
 )
-from server.runtime.table_view import public_table
 from server.runtime.views import json_default
 from server.services.persistence import players as players_db
 from server.services.persistence.pool import DB_UNAVAILABLE, get_db_pool
@@ -176,6 +177,8 @@ async def _serve_connection(
                 # the AI held for them, if it did.
                 cancel_disconnect_task(table, client_id)
                 reclaimed_seat = come_back(table, client_id)
+                # Someone else may have needed their place meanwhile.
+                arrange_waiting_room(table)
     if over_cap:
         logging.info(
             "client %s on table %s refused: %d concurrent sockets",
@@ -202,24 +205,19 @@ async def _serve_connection(
                 f"reconnected and reclaimed seat {reclaimed_seat}",
                 chat=False,
             )
-            await broadcast_table_update(table)
             schedule_ai_turns(table)
         # On connect, cancel any pending autoclose
         schedule_autoclose_if_no_humans(table)
 
         await broadcast_table_state(table)
         await send_chat_init(table, websocket)
-        # Send a per-client table_update so the client knows their isHost status immediately
-        await websocket.send_text(
-            json.dumps(
-                {
-                    "type": "table_update",
-                    "table": public_table(table),
-                    "isHost": client_id == table.host_client_id,
-                },
-                default=json_default,
-            )
-        )
+        # So the client knows at once whether they host -- and, when they
+        # have only now arrived, so the others see them.
+        if first_socket:
+            await broadcast_table_update(table)
+        else:
+            update = table_updates(table)[client_id]
+            await websocket.send_text(json.dumps(update, default=json_default))
 
         while True:
             try:
@@ -264,6 +262,8 @@ async def _serve_connection(
             if not c.sockets:
                 c.disconnected_at = time.time()
                 await relay_typing(table, c, False)
+                if c.waiting:
+                    await broadcast_table_update(table)
                 if client_id == table.host_client_id:
                     schedule_host_handoff(table)
                 try:

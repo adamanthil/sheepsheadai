@@ -26,7 +26,9 @@
   display: flex;
   gap: 8px;
 }
-/* Stands in for Next hand for everyone but the host. */
+/* Stands in for Next hand for everyone but the host; and where the next
+   hand leaves you, when that is out of it. */
+.note,
 .waitingHost {
   font-family: var(--font-display);
   font-style: italic;

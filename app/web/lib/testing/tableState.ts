@@ -1,5 +1,21 @@
 import type { PlaceView } from "../places";
-import type { GameView, TableStateMsg, TableView } from "../types";
+import type {
+  GameView,
+  TableStateMsg,
+  TableView,
+  ViewerStanding,
+} from "../types";
+
+/** Someone playing this hand and the next, with others at the table. */
+export const PLAYING: ViewerStanding = {
+  now: "playing",
+  next: "playing",
+  aiPlays: false,
+  dealtOutNext: false,
+  sitOut: "allowed",
+  placeHeldFor: null,
+  openSeats: [],
+};
 
 /** Five human places, the one named `names[i]` in seat i + 1. */
 export function placesNamed(names: string[]): PlaceView[] {
@@ -9,12 +25,9 @@ export function placesNamed(names: string[]): PlaceView[] {
     name,
     isAI: false,
     ownerId: `c${i + 1}`,
-    ownerName: name,
     state: i === 4 ? "dealing" : "dealt",
-    dealtOutNext: false,
     account: null,
     seat: i + 1,
-    takeable: false,
     leavingAfterHand: false,
     total: 0,
   }));
@@ -39,6 +52,7 @@ export function tableState(overrides: Overrides = {}): TableStateMsg {
     isHost: true,
     state: {},
     valid_actions: [],
+    you: PLAYING,
     ...rest,
     table: {
       id: "t1",
@@ -57,6 +71,7 @@ export function tableState(overrides: Overrides = {}): TableStateMsg {
       passOutCount: 0,
       closingAfterHand: false,
       tableSize: 5,
+      waiting: [],
       places: placesNamed(["You", "Ann", "Bo", "Cy", "Di"]),
       ...table,
     },

@@ -8,7 +8,7 @@ from typing import Any, Dict, Optional
 from fastapi import WebSocketDisconnect
 
 from server.runtime.models import ClientConn, Table
-from server.runtime.table_view import public_table
+from server.runtime.table_view import public_table, viewer_standings
 from server.runtime.views import (
     build_spectator_state,
     get_actor_seat,
@@ -45,16 +45,27 @@ async def broadcast_table_event(table: Table, payload: Dict[str, Any]) -> None:
         await send_to_client(table, conn, msg_txt)
 
 
-async def broadcast_table_update(table: Table) -> None:
-    """Send per-client table_update events, each including the client's isHost status."""
+def table_updates(table: Table) -> Dict[str, Dict[str, Any]]:
+    """The table_update for each client: the table, whether they host it,
+    and how they stand with it."""
     table_dict = public_table(table)
-    for cid, conn in list(table.clients.items()):
-        payload = {
+    return {
+        client_id: {
             "type": "table_update",
             "table": table_dict,
-            "isHost": cid == table.host_client_id,
+            "isHost": client_id == table.host_client_id,
+            "you": standing,
         }
-        await send_to_client(table, conn, json.dumps(payload, default=json_default))
+        for client_id, standing in viewer_standings(table).items()
+    }
+
+
+async def broadcast_table_update(table: Table) -> None:
+    """Send each client the table as it is now."""
+    updates = table_updates(table)
+    for cid, conn in list(table.clients.items()):
+        text = json.dumps(updates[cid], default=json_default)
+        await send_to_client(table, conn, text)
 
 
 def _turn_seconds_left(table: Table, actor_seat: Optional[int]) -> Optional[float]:
@@ -65,10 +76,6 @@ def _turn_seconds_left(table: Table, actor_seat: Optional[int]) -> Optional[floa
     if key != (id(table.game), table.move_seq, actor_seat):
         return None
     return max(0.0, table.turn_deadline - time.monotonic())
-
-
-def _promised_ai(table: Table, client_id: str) -> Optional[str]:
-    return next((p.ai.id for p in table.places if p.incoming == client_id), None)
 
 
 async def broadcast_table_state(table: Table) -> None:
@@ -84,11 +91,12 @@ async def broadcast_table_state(table: Table) -> None:
     actor_seat = get_actor_seat(table)
     seconds_left = _turn_seconds_left(table, actor_seat)
     spectator_payload = None
+    table_dict = public_table(table)
+    standings = viewer_standings(table)
     for cid, conn in list(table.clients.items()):
         if not conn.connected:
             continue
         seat = table.seat_of(cid)
-        place = table.place_of(cid)
         if seat:
             player = table.game.players[seat - 1]
             payload = build_player_state(player, table.score_multiplier)
@@ -102,7 +110,7 @@ async def broadcast_table_state(table: Table) -> None:
             valid_actions = []
         msg = {
             "type": "state",
-            "table": public_table(table),
+            "table": table_dict,
             "yourSeat": seat,
             "actorSeat": actor_seat,
             # Moves applied at this table so far: a client holding a
@@ -114,14 +122,6 @@ async def broadcast_table_state(table: Table) -> None:
             "valid_actions": valid_actions if seat == actor_seat else [],
             "turnSecondsLeft": seconds_left,
             "turnSeconds": table.turn_seconds if seconds_left is not None else None,
-            # A spectator the turn timer moved out: the AI now in their seat,
-            # which is the one seat they may take back.
-            "homeOccupant": (
-                place.ai.id
-                if place and place.reclaimable and table.seat_of_place(place)
-                else None
-            ),
-            # A mid-hand newcomer: the AI they take over from at the next deal.
-            "queuedOccupant": None if seat else _promised_ai(table, cid),
+            "you": standings[cid],
         }
         await send_to_client(table, conn, json.dumps(msg, default=json_default))

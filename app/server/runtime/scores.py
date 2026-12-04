@@ -3,8 +3,8 @@
 Running scores count over a block of hands played by one set of players.
 A column belongs to a place, so it goes round the table with it, and
 stays with it while the AI stands in for a player who dropped, timed out,
-or left -- their place is kept, so their total carries on. Only a
-newcomer dealt into a place starts a new block, from 0, at that deal; a
+or left, so their total carries on. Only a newcomer taking the place over
+starts a new block, from 0, at the deal they get it; a
 hand they took over mid-way stays in the block it was dealt in. Everyone
 carried into the new block keeps their place in the scores table, so a
 column can be read down across blocks; newcomers fill the places left.
@@ -22,9 +22,9 @@ from server.runtime.models import Place, Table
 
 def assign_score_columns(table: Table) -> None:
     """Give each place its score column for the hand, opening a new block
-    when someone takes over an AI's place. Call once the lineup is final
+    when someone has taken a place over. Call once the lineup is final
     for the deal. Caller holds ``table.state_lock``."""
-    if _newcomer_dealt_in(table):
+    if _place_taken_over(table):
         _open_block(table)
     lineup = set(table.lineup.values())
     for place in table.live_places:
@@ -32,17 +32,18 @@ def assign_score_columns(table: Table) -> None:
             _join_block(table, place)
 
 
-def _newcomer_dealt_in(table: Table) -> bool:
-    """Whether a player is dealt into a place whose column was someone
-    else's: taking over an AI. A new place has no column yet; its player
-    joins the block (_join_block) without restarting it."""
+def _place_taken_over(table: Table) -> bool:
+    """Whether a player has taken over a place whose column was someone
+    else's: an AI's, or a player's it was no longer held for. It counts from
+    the deal they get it, even one they sit out. A new place has no column
+    yet; its player joins the block (_join_block) without restarting it."""
     if not table.score_segments:
         return True
     return any(
-        place.occupant_id in table.clients
+        place.owner in table.clients
         and place.column is not None
-        and table.score_column_key(place.occupant_id) != place.column
-        for place in table.lineup.values()
+        and place.column != _fresh_column(table, place)
+        for place in table.live_places
     )
 
 
@@ -65,7 +66,7 @@ def _join_block(table: Table, place: Place) -> None:
     """A place at the table for its first deal in this block, a newcomer's
     new place: its column joins the block from 0, beside everyone else's
     running totals. Its earlier hands show it wasn't there yet."""
-    place.column = table.score_column_key(place.occupant_id)
+    place.column = _fresh_column(table, place)
     columns = table.score_segments[-1]["columns"]
     if all(c["id"] != place.column for c in columns):
         columns.append(_column_entry(table, place))

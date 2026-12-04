@@ -13,19 +13,12 @@ from server.realtime.broadcast import broadcast_table_state, broadcast_table_upd
 from server.realtime.chat import post_presence_notice
 from server.runtime.ai_loop import schedule_ai_turns
 from server.runtime.dealing import new_game_for_table, refresh_table_agent
-from server.runtime.models import ClientConn, SitOut, Table
-from server.runtime.places import (
-    pass_the_deal,
-    seat_newcomer,
-    seat_the_deal,
-    take_over,
-)
+from server.runtime.models import ClientConn, Table
+from server.runtime.next_deal import pass_the_deal, seat_first_deal
+from server.runtime.places import plays_next_deal
 from server.runtime.rules import plays_doublers
 from server.runtime.scores import assign_score_columns
-from server.runtime.seating import (
-    schedule_ai_replacement_for_disconnected_human,
-    seat_queued_joiners,
-)
+from server.runtime.seating import schedule_ai_replacement_for_disconnected_human
 from server.runtime.timing import FIRST_AI_MOVE_DELAY_SECONDS
 from server.services.persistence.game_table import ensure_game_table
 from server.services.persistence.hand_setup import persist_started_game
@@ -51,21 +44,15 @@ async def deal_first_hand(table: Table) -> None:
         # Past five the first dealer sits out, host or not. A host who
         # asked out of the deal, or whose connection dropped, isn't seated.
         host_place = table.place_of(table.host_client_id)
-        if host_place is None or not table.plays_next_deal(host_place):
+        if host_place is None or not plays_next_deal(table, host_place):
             raise DealRefused("host_not_seated")
-        seat_the_deal(table, table.dealer or table.places[-1])
+        seat_first_deal(table)
         game = _deal(table)
     await _announce_deal(table, game)
 
 
 async def deal_next_hand(table: Table) -> None:
-    """Pass the deal to the next player and deal them a hand.
-
-    A host who isn't seated is sat back down first: dealing on means they
-    mean to play. The AI may hold their seat because their phone slept on
-    the hand summary (and this request beat their reconnect), or the turn
-    clock moved them out, or host passed to someone watching.
-    """
+    """Pass the deal to the next player and deal them a hand."""
     async with table.state_lock:
         if table.settling:
             raise DealRefused("table_closing")
@@ -76,41 +63,23 @@ async def deal_next_hand(table: Table) -> None:
         # Only a hand finish_hand has recorded is followed by another.
         if table.status != "finished" or table.game is None:
             raise DealRefused("no_hand_finished")
-        host = _seat_the_host(table)
-        joiners = seat_queued_joiners(table)
+        unplaced = [c for c in table.clients.values() if not _has_place(table, c)]
         pass_the_deal(table)
+        joiners = [c for c in unplaced if _has_place(table, c)]
         game = _deal(table)
 
-    # Seated by this request rather than a reconnect: if the socket
-    # doesn't come back, the AI takes the seat again after the usual grace.
-    if host is not None and not host.connected:
+    # Back in by this request rather than a reconnect: if the host's socket
+    # doesn't return, the AI takes the seat again after the usual grace.
+    host = table.clients.get(table.host_client_id or "")
+    if host is not None and not host.connected and _has_place(table, host):
         schedule_ai_replacement_for_disconnected_human(table, host.client_id)
-    for conn, _ in joiners:
+    for conn in joiners:
         await post_presence_notice(table, conn, "took a seat", toast=False)
     await _announce_deal(table, game)
 
 
-def _seat_the_host(table: Table) -> ClientConn | None:
-    """Sit an unseated host back down and return them, or None if the host
-    is already seated or every seat is held by another human (the hand is
-    then dealt with the host watching).
-
-    Their own place, unless they chose to sit out, else the first AI seat
-    nobody holds. Caller holds ``state_lock``.
-    """
-    host = table.clients.get(table.host_client_id or "")
-    if host is None or table.seat_of(host.client_id) is not None:
-        return None
-    place = table.place_of(host.client_id)
-    if place is None:
-        if not seat_newcomer(table, host.client_id, queue=False):
-            return None
-    elif place.sits_out is SitOut.CHOSEN:
-        return None
-    else:
-        take_over(table, place, host.client_id)
-    host.timeout_strikes = 0
-    return host
+def _has_place(table: Table, conn: ClientConn) -> bool:
+    return table.place_of(conn.client_id) is not None
 
 
 def _deal(table: Table) -> Game:

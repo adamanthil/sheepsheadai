@@ -66,7 +66,8 @@ function ResultHeadline({
   const stake = stakeBadgeText(result.multiplier);
   if (result.mode === "leaster") {
     const winner = result.winner ?? 0;
-    const name = seats.find((s) => s.absSeat === winner)?.name ?? "";
+    const seat = seats.find((s) => s.absSeat === winner);
+    const name = seat?.standIn ? `${seat.name}’s AI` : (seat?.name ?? "");
     return (
       <div className={`${styles.headline} ${mobile ? styles.headlineSm : ""}`}>
         <div className={ds.overline}>Leaster{stake && ` · ${stake}`}</div>

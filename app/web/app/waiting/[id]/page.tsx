@@ -7,28 +7,20 @@ import { apiFetch } from "../../../lib/api";
 import { reportCaught } from "../../../lib/reportCaught";
 import { useTableSocket } from "../../../lib/hooks/useTableSocket";
 import { useBusy } from "../../../lib/hooks/useBusy";
-import { useChatDraft } from "../../../lib/hooks/useChatDraft";
-import { useChatMutes } from "../../../lib/hooks/useChatMutes";
-import { useTypingSignal } from "../../../lib/hooks/useTypingSignal";
 import { useChatUnread } from "../../../lib/hooks/useChatUnread";
 import { STORAGE_KEYS, localStore } from "../../../lib/storage";
-import { refusalText } from "../../../lib/refusals";
 import { tableRoute } from "../../../lib/tableRoute";
 import styles from "./page.module.css";
-import { ChatPanel } from "../../components/chat";
+import { ChatPanel, useChatPanel } from "../../components/chat";
 import { RemovePlayerButton } from "../../components/RemovePlayerButton";
-import type { SeatInfo } from "./components/Seat";
-import { ds, useIsMobile } from "../../../lib/ds";
+import { useIsMobile } from "../../../lib/ds";
 import {
   DesktopWaitingLayout,
   MobileWaitingLayout,
 } from "./components/WaitingLayouts";
 import RulesPanel, { type AllPassMode } from "./components/RulesPanel";
-import { seatedPlaces } from "../../../lib/places";
-
-type TableInfo = TableSummary & {
-  seats: Record<string, string | null>;
-};
+import { refusalText } from "../../../lib/refusals";
+import { waitingSeats } from "./lib/waitingSeats";
 
 export default function WaitingRoom() {
   const params = useParams<{ id: string }>();
@@ -47,8 +39,10 @@ export default function WaitingRoom() {
     }
   }, [params?.id, router]);
 
-  const [table, setTable] = useState<TableInfo | null>(null);
+  const [table, setTable] = useState<TableSummary | null>(null);
   const [isHost, setIsHost] = useState(false);
+  /** The seats you may move into. */
+  const [openSeats, setOpenSeats] = useState<number[]>([]);
   // Set during load() but never rendered; kept so the fetch path stays
   // ready for a spinner without reintroducing an unused binding.
   const [, setLoading] = useState(false);
@@ -77,7 +71,7 @@ export default function WaitingRoom() {
     setError(null);
     try {
       const res = await apiFetch("/api/tables");
-      const list: TableInfo[] = await res.json();
+      const list: TableSummary[] = await res.json();
       const t = list.find((t) => t.id === params?.id);
       if (t && !socketHasTable.current) {
         setTable(t);
@@ -114,12 +108,15 @@ export default function WaitingRoom() {
     chatMessages,
     sendChatMessage,
     kickPlayer,
+    leaveTable,
+    setTableSize,
     sendTyping,
     typists,
   } = useTableSocket(params?.id, clientId, {
-    onTableUpdate: (t, hostFlag) => {
+    onTableUpdate: ({ table: t, isHost: hostFlag, you }) => {
       socketHasTable.current = true;
-      setTable(t as TableInfo);
+      setTable(t);
+      if (you) setOpenSeats(you.openSeats);
       if (typeof hostFlag === "boolean") setIsHost(hostFlag);
       const rules = t.rules ?? {};
       if (rules.partnerMode !== undefined) setPartnerMode(rules.partnerMode);
@@ -189,21 +186,20 @@ export default function WaitingRoom() {
     });
   }
 
+  /** Whether the viewer may change the table's settings. Told calmly, without
+   * asking the server: it is not an error to try. */
+  function mayChange(what: string): boolean {
+    setNotice(isHost ? null : `Only the host can change the ${what}.`);
+    return isHost;
+  }
+
   /** PATCH some of the table's rules; false (with the error shown) when the
    * server refused. */
   async function patchRules(
     rules: Partial<Rules>,
     what: string,
   ): Promise<boolean> {
-    setNotice(null);
-    // Said calmly, without asking the server: it is not an error to try.
-    const hostOnly = `Only the host can change the ${
-      "tableSize" in rules ? "table size" : "house rules"
-    }.`;
-    if (!isHost) {
-      setNotice(hostOnly);
-      return false;
-    }
+    if (!mayChange("house rules")) return false;
     try {
       const res = await apiFetch(`/api/tables/${params?.id}/rules`, {
         method: "PATCH",
@@ -211,11 +207,7 @@ export default function WaitingRoom() {
       });
       if (!res.ok) {
         const j = await res.json().catch(() => ({}));
-        if (j?.detail === "not_host") {
-          setNotice(hostOnly);
-        } else {
-          showCallout(refusalText(j?.detail, `Couldn’t change the ${what}`));
-        }
+        showCallout(refusalText(j?.detail, `Couldn’t change the ${what}`));
         return false;
       }
       return true;
@@ -257,7 +249,7 @@ export default function WaitingRoom() {
 
   function updateTableSize(size: number) {
     if (!clientId) return;
-    void patchRules({ tableSize: size as 5 | 6 | 7 | 8 }, "table size");
+    if (mayChange("table size")) void setTableSize(size);
   }
 
   // Held busy on success: the table page replaces this one.
@@ -286,60 +278,32 @@ export default function WaitingRoom() {
   }
 
   // Host-only Remove for another human: on their seat, and on their chat
-  // messages (the only place an unseated spectator shows up).
+  // messages (the only place someone without a seat shows up).
   const removableId = useCallback(
     (target: string | null | undefined) =>
       isHost && target && target !== clientId ? target : null,
     [isHost, clientId],
   );
+  const { panel, typistIds } = useChatPanel({
+    tableId: params?.id,
+    clientId,
+    messages: chatMessages,
+    typists,
+    sendMessage: sendChatMessage,
+    sendTyping,
+    removeControl: (target, name) =>
+      removableId(target) && (
+        <RemovePlayerButton name={name} onRemove={() => kickPlayer(target)} />
+      ),
+  });
 
-  const mutes = useChatMutes(params?.id);
-  const signalTyping = useTypingSignal(sendTyping);
-  const { visibleTypists } = mutes;
-  const shownTypists = useMemo(
-    () => visibleTypists(typists),
-    [visibleTypists, typists],
+  const seatItems = useMemo(
+    () =>
+      table
+        ? waitingSeats({ table, clientId, openSeats, typistIds, removableId })
+        : [],
+    [table, removableId, clientId, openSeats, typistIds],
   );
-  const typingNames = shownTypists.map((t) => t.name);
-
-  const seatItems = useMemo(() => {
-    if (!table) return [] as SeatInfo[];
-    const out: SeatInfo[] = [];
-    // Past five, every place in deal order and the open ones after them;
-    // at five, the seats in order.
-    const places = table.places.filter((p) => p.state !== "left");
-    const wide = table.tableSize > 5 || places.length > 5;
-    for (const [i, place] of (wide ? places : seatedPlaces(table)).entries()) {
-      const occupant = place.occupantId;
-      out.push({
-        key: place.place,
-        seat: place.seat ?? 0,
-        label: wide ? `Place ${i + 1}` : `Seat ${place.seat}`,
-        name: place.name,
-        isAI: place.isAI,
-        isYou: !!clientId && occupant === clientId,
-        account: place.account ?? null,
-        removableId: place.isAI ? null : removableId(occupant),
-        takeable: place.takeable,
-        typing: shownTypists.some((t) => t.clientId === occupant),
-      });
-    }
-    for (let i = places.length; wide && i < table.tableSize; i++) {
-      out.push({
-        key: 100 + i,
-        seat: 0,
-        label: `Place ${i + 1}`,
-        open: true,
-        name: "Open",
-        isAI: false,
-        isYou: false,
-        account: null,
-        removableId: null,
-        takeable: false,
-      });
-    }
-    return out;
-  }, [table, removableId, clientId, shownTypists]);
 
   const isMobile = useIsMobile();
   const shortId = `#${String(params?.id || "")
@@ -347,51 +311,11 @@ export default function WaitingRoom() {
     .toUpperCase()}`;
   const roomName = table?.name || params?.id || "Table";
   const hostName = table?.host || null;
-  const humanCount = seatItems.filter((s) => !s.isAI && !s.open).length;
+  const humanCount = table?.places.filter((p) => p.ownerId).length ?? 0;
+  const inLine = !!table?.waiting.some((w) => w.clientId === clientId);
   const tableSize = table?.tableSize ?? 5;
-  const visibleChat = mutes.visible(chatMessages);
-  const chatUnread = useChatUnread(visibleChat, clientId, chatOpen);
-  const [chatDraft, setChatDraft] = useChatDraft(params?.id);
+  const chatUnread = useChatUnread(panel.messages, clientId, chatOpen);
 
-  // Anyone can mute another player's chat for themselves; the host can
-  // also remove them.
-  const chat = (
-    <ChatPanel
-      messages={visibleChat}
-      onSendMessage={sendChatMessage}
-      muted={mutes.muted}
-      onUnmute={mutes.unmute}
-      draft={chatDraft}
-      onDraftChange={(draft) => {
-        setChatDraft(draft);
-        signalTyping(draft);
-      }}
-      typing={typingNames}
-      authorActions={(msg) => {
-        const author = msg.author_id;
-        if (!author || author === clientId) return null;
-        const name = msg.author ?? "this player";
-        const target = removableId(author);
-        return (
-          <>
-            <button
-              type="button"
-              className={`${ds.btn} ${ds.btnGhost} ${ds.btnSm}`}
-              onClick={() => mutes.mute(author, name)}
-            >
-              Mute
-            </button>
-            {target && (
-              <RemovePlayerButton
-                name={name}
-                onRemove={() => kickPlayer(target)}
-              />
-            )}
-          </>
-        );
-      }}
-    />
-  );
   const rules = (
     <RulesPanel
       partnerMode={partnerMode}
@@ -415,7 +339,11 @@ export default function WaitingRoom() {
     humanCount,
     tableSize,
     error,
-    notice,
+    notice:
+      notice ??
+      (inLine
+        ? "The table is full. You’re in line for the next open place."
+        : null),
     isHost,
     chooseSeat,
     takingSeat: seating.busy ? seatPressed : null,
@@ -424,10 +352,15 @@ export default function WaitingRoom() {
     starting: starting.busy,
     closeTable,
     closing: closing.busy,
-    onLeave: () => router.push("/"),
-    chat,
+    // Anyone else gives up their place; the host keeps the table while they
+    // look round the lobby.
+    onLeave: () =>
+      isHost
+        ? router.push("/")
+        : void leaveTable().finally(() => router.push("/")),
+    chat: <ChatPanel {...panel} />,
     rules,
-    typing: typingNames,
+    typing: panel.typing ?? [],
   };
 
   return (

@@ -25,6 +25,7 @@ from server.realtime.broadcast import broadcast_table_update
 from server.realtime.chat import add_chat_message, broadcast_chat_append
 from server.runtime.host import announce_new_host, pass_host
 from server.runtime.models import ClientConn, Table
+from server.runtime.next_deal import arrange_waiting_room
 from server.runtime.places import forget
 from server.runtime.table_view import public_table
 from server.runtime.views import json_default
@@ -81,6 +82,7 @@ def _unseat(
     )
     for conn in leaving:
         del table.clients[conn.client_id]
+    arrange_waiting_room(table)
     return departed, new_host
 
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import styles from "./DealNotice.module.css";
 
 const SHOW_MS = 4000;
@@ -15,17 +15,20 @@ export default function DealNotice({
   /** Changes with each deal. */
   dealKey: number;
 }) {
-  const [shown, setShown] = useState<number | null>(null);
+  const [shown, setShown] = useState<string | null>(null);
+  // Said once a deal, as it was dealt: people coming and going mid-hand
+  // don't bring it back.
+  const atDeal = useRef(text);
+  atDeal.current = text;
   useEffect(() => {
-    if (!text) return;
-    setShown(dealKey);
+    setShown(atDeal.current);
     const timer = window.setTimeout(() => setShown(null), SHOW_MS);
     return () => window.clearTimeout(timer);
-  }, [dealKey, text]);
-  if (!text || shown !== dealKey) return null;
+  }, [dealKey]);
+  if (!shown) return null;
   return (
     <div className={styles.notice} role="status">
-      {text}
+      {shown}
     </div>
   );
 }

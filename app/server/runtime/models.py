@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 
 from fastapi import WebSocket
 
-from server.runtime.lineup import Lineup, deal_lineup
+from server.runtime.lineup import deal_lineup
 from server.runtime.occupants import Occupant, opening_ai_occupant
 from server.runtime.rules import MAX_STACKED_DOUBLINGS, table_size
 from server.runtime.seats import GAME_SEATS, SEATS_PER_HAND
@@ -49,6 +49,9 @@ class ClientConn:
     # When the others were last told this player is typing in the chat
     # (realtime.chat.relay_typing); None while they are not.
     typing_relayed_at: Optional[float] = None
+    # Wants to play and has no place: given one at the next deal that has
+    # one free, in the order they joined (runtime.places.give_places).
+    waiting: bool = False
 
     @property
     def connected(self) -> bool:
@@ -97,11 +100,12 @@ class Place:
     owner: Optional[str] = None
     owner_state: OwnerState = OwnerState.PLAYING
     # Set while the owner is dealt out of the hands to come. A place stays
-    # its owner's while they sit out: nobody else may take it over.
+    # its owner's for as long as they choose to sit out.
     sits_out: Optional[SitOut] = None
-    # A mid-hand newcomer who takes the place over from the AI at the next
-    # deal (runtime.seating.seat_queued_joiners); they watch until then.
-    incoming: Optional[str] = None
+    # Hands dealt since its owner went away (dropped, or moved out by the
+    # turn timer). Held for them through the first; after that, someone
+    # waiting for a place may have it.
+    deals_missed: int = 0
     # The score column the place's hands add to (runtime.scores); None
     # until it is first dealt in.
     column: Optional[str] = None
@@ -119,6 +123,14 @@ class Place:
     @property
     def ai_plays(self) -> bool:
         return self.occupant_id == self.ai.id
+
+    @property
+    def owner_away(self) -> bool:
+        """Its owner is not at the table: their connection dropped, or the
+        turn timer moved them out and they haven't come back."""
+        return self.owner is not None and (
+            self.owner_state is OwnerState.DROPPED or self.sits_out is SitOut.TIMED_OUT
+        )
 
     @property
     def reclaimable(self) -> bool:
@@ -265,51 +277,6 @@ class Table:
             self.dealer = ring[lineup.dealer]
             self.lineup = {s: ring[i] for s, i in zip(GAME_SEATS, lineup.seats)}
 
-    def plays_next_deal(self, place: Place) -> bool:
-        """Whether a player will be dealt into ``place`` next deal: it is
-        theirs, they haven't asked to sit out, and they aren't away."""
-        return (
-            place.owner in self.clients
-            and place.sits_out is None
-            and place.owner_state is not OwnerState.DROPPED
-        )
-
-    def deal_roles(self) -> tuple[list[Place], list[Place]]:
-        """The places the AI plays for an absent owner next deal (filling
-        the hand up to five), and the places left out of it altogether.
-
-        An AI place always plays. A player who is dealt out or away has the
-        AI stand in for them only when fewer than five would play without
-        it, the first such places in deal order.
-        """
-        live = self.live_places
-        absent = [
-            p for p in live if p.owner is not None and not self.plays_next_deal(p)
-        ]
-        short = SEATS_PER_HAND - (len(live) - len(absent))
-        return absent[: max(0, short)], absent[max(0, short) :]
-
-    def lineup_for(self, dealer: Place) -> Lineup:
-        """Who would play which seat next deal, were ``dealer`` (a place
-        still at the table) to deal."""
-        ring = self.live_places
-        _, out = self.deal_roles()
-        return deal_lineup(
-            len(ring), ring.index(dealer), out={ring.index(p) for p in out}
-        )
-
-    def upcoming_dealer(self) -> Place:
-        """The place the next deal passes to: the next one in play."""
-        ring = self.places
-        dealer = self.dealer or ring[-1]
-        k = ring.index(dealer)
-        candidate = next(
-            p
-            for p in (ring[(k + step) % len(ring)] for step in range(1, len(ring) + 1))
-            if not p.retired
-        )
-        return self.live_places[self.lineup_for(candidate).dealer]
-
     @property
     def live_places(self) -> List[Place]:
         """The places still at the table, in deal order."""
@@ -356,30 +323,6 @@ class Table:
             and self.game is not None
             and not self.game.is_done()
         )
-
-    def seat_takeable(self, seat: int) -> bool:
-        """Whether a player may move into ``seat``: it is empty or the AI
-        holds it. While a hand is in play, the AI must also hold the seat's
-        own row -- a seat dealt to a human stays with the AI until the hand
-        ends, so nobody finishes (and is credited for) someone else's hand.
-        Only its owner may take it back (places.may_reclaim_seat).
-
-        A hand whose deal was never persisted has no row owners recorded;
-        its seats count as AI-dealt, since nothing about it reaches stats.
-        """
-        place = self.lineup.get(seat)
-        # A place whose player left goes at the next deal: nobody moves in.
-        if place is None or place.retired or not place.ai_plays:
-            return False
-        # Before the first deal any AI seat is free; after it, a player's
-        # place stays theirs while they are away or sit out.
-        if self.status == "open":
-            return True
-        if place.owner is not None:
-            return False
-        if not self.hand_in_play:
-            return True
-        return self.game_player_is_ai.get(seat, True)
 
     def score_column_key(self, occ_id: str) -> str:
         """The score column a hand played by ``occ_id`` adds to on its

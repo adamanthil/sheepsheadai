@@ -3,16 +3,8 @@ import { useRouter } from "next/navigation";
 import { useCountdown } from "../../../../lib/hooks/useCountdown";
 import { useChatUnread } from "../../../../lib/hooks/useChatUnread";
 import { useIsMobile, useMediaQuery } from "../../../../lib/ds";
-import {
-  type PlaceView,
-  listNames,
-  ownPlace,
-  placeAtSeat,
-  placeName,
-  placeNumbered,
-  placeOf,
-  placesSittingOut,
-} from "../../../../lib/places";
+import { livePlaces, ownPlace } from "../../../../lib/places";
+import { sittingOutNext } from "../../../../lib/standing";
 import type { TableStateMsg } from "../../../../lib/types";
 import { useChatPanel } from "../../../components/chat";
 import { RemovePlayerButton } from "../../../components/RemovePlayerButton";
@@ -29,6 +21,8 @@ import {
   computeHandNumber,
   computeHasLastTrick,
   computeKind,
+  dealInfo,
+  dealNoticeText,
   dealsAt,
   resultLine,
   rulesBadgeText,
@@ -90,7 +84,7 @@ export default function TableScreen({
   tricks,
   callout,
 }: TableScreenProps) {
-  const { table, view, yourSeat, isHost, actorSeat } = state;
+  const { table, view, yourSeat, you, isHost, actorSeat } = state;
   const { departure } = socket;
   const { showPrev, lastTrickOpen, animTrick, setLastTrickOpen } = tricks;
   const router = useRouter();
@@ -136,8 +130,8 @@ export default function TableScreen({
         compact={compact}
       />
     ) : null;
-  const placeControls = (place: PlaceView) =>
-    place.ownerId ? removeControl(place.ownerId, placeName(place), true) : null;
+  const rowControls = (target: string, name: string) =>
+    removeControl(target, name, true);
   const { panel, typistIds } = useChatPanel({
     tableId: table.id,
     clientId,
@@ -172,7 +166,7 @@ export default function TableScreen({
   // --- Your place at the table ---
 
   const [leavingAfterHand, setLeavingAfterHand] = useAfterHandChoice(
-    !!placeAtSeat(table, yourSeat)?.leavingAfterHand,
+    !!ownPlace(table, clientId)?.leavingAfterHand,
     socket.setLeaveAfterHand,
   );
   const [closingAfterHand, setClosingAfterHand] = useAfterHandChoice(
@@ -198,61 +192,19 @@ export default function TableScreen({
         onCloseTable: socket.closeTable,
       }
     : null;
-  const myPlace = ownPlace(table, clientId);
-  // Your own place, if you have one: you may sit out from the next deal
-  // on while someone else is still dealt in.
-  // Alone at the table there is nobody to sit out for: no offer at all.
-  const othersAtTable = table.places.some((p) => p !== myPlace && p.ownerId);
   const dealOut =
-    myPlace && (othersAtTable || myPlace.dealtOutNext)
+    yourSeat !== null && (you.sitOut || you.dealtOutNext)
       ? {
-          seated:
-            (yourSeat !== null && myPlace.state !== "ai_playing") ||
-            myPlace.state === "sitting_out" ||
-            myPlace.state === "dealing",
-          dealtOutNext: myPlace.dealtOutNext,
-          lastIn: !table.places.some(
-            (p) => p !== myPlace && p.ownerId && !p.dealtOutNext,
-          ),
+          dealtOutNext: you.dealtOutNext,
+          lastIn: you.sitOut === "last_in",
           onDealOut: (on: boolean) => void socket.setDealOut(on),
         }
       : null;
-  // A newcomer waiting on a seat at the next deal may give the wait up.
-  const justWatch =
-    !myPlace && !state.homeOccupant && placeOf(table, state.queuedOccupant)
-      ? () => void socket.setDealOut(true)
-      : null;
-  const placesTaken = table.places.filter((p) => p.state !== "left").length;
-  const dealerPlace = placeNumbered(table, table.dealer);
-  const nextDealerPlace = placeNumbered(table, table.nextDealer);
-  // Who deals only matters past five, where the dealer sits the hand
-  // out; at five the dealer button on the table says it all.
-  const dealerSitsOut = placesTaken > 5;
-  const thisHand =
-    dealerSitsOut && table.status !== "open" && dealerPlace && nextDealerPlace
-      ? {
-          dealer: placeName(dealerPlace),
-          sittingOut: placesSittingOut(table)
-            .filter((p) => p !== dealerPlace)
-            .map(placeName),
-          nextDealer: placeName(nextDealerPlace),
-        }
-      : null;
-  // At each deal on a phone: who deals, and who sits the hand out.
-  const dealNotice =
-    thisHand &&
-    table.status === "playing" &&
-    (thisHand.sittingOut.length > 0 || !dealerPlace?.seat)
-      ? `${thisHand.dealer} deals${
-          thisHand.sittingOut.length
-            ? ` · ${listNames(thisHand.sittingOut)} sitting out`
-            : ""
-        }`
-      : null;
+  const deal = dealInfo(table);
   const tableSize = isHost
     ? {
         size: table.tableSize,
-        min: placesTaken,
+        min: livePlaces(table).length,
         onChange: (size: number) => void socket.setTableSize(size),
       }
     : null;
@@ -363,21 +315,19 @@ export default function TableScreen({
         onCloseTable={socket.closeTable}
         onLeave={leaveNow}
         lastTrick={mobLastTrick}
+        note={sittingOutNext(you)}
         typing={isMobile ? [] : panel.typing}
       />
     ),
     spectatorBar: watching && (
       <SpectatorBar
         table={table}
+        you={you}
         actorName={nameForSeat(actorSeat, table)}
         isMobile={isMobile}
         secondsLeft={secondsLeft}
-        homeOccupant={state.homeOccupant}
-        queuedOccupant={state.queuedOccupant}
-        ownPlace={myPlace}
-        waitingNote={
-          betweenHands && !hasHandOver ? waitingForDeal(table) : undefined
-        }
+        betweenHands={betweenHands}
+        waitingNote={hasHandOver ? null : waitingForDeal(table)}
         onTakeSeat={socket.takeSeat}
         onDealOut={socket.setDealOut}
         lastTrick={betweenHands && !hasHandOver ? mobLastTrick : undefined}
@@ -407,10 +357,8 @@ export default function TableScreen({
             table={table}
             clientId={clientId}
             chat={chat}
-            placeControls={placeControls}
-            scoresFooter={
-              <ScoresFooter thisHand={thisHand} tableSize={tableSize} />
-            }
+            rowControls={rowControls}
+            scoresFooter={<ScoresFooter deal={deal} tableSize={tableSize} />}
           />
         }
       />
@@ -423,7 +371,7 @@ export default function TableScreen({
           table={table}
           clientId={clientId}
           chat={chat}
-          placeControls={placeControls}
+          rowControls={rowControls}
           onClose={() => setShowMobileLog(false)}
         />
         {parts.overlays}
@@ -437,7 +385,7 @@ export default function TableScreen({
       chat={chat}
       heldChat={heldChat}
       resultLine={final && resultLine(final, table, yourSeat)}
-      dealNotice={dealNotice}
+      dealNotice={dealNoticeText(deal)}
       handNumber={handNumber}
       menu={
         showMenu && (
@@ -448,8 +396,12 @@ export default function TableScreen({
             leave={leave}
             close={close}
             dealOut={dealOut}
-            justWatch={justWatch}
-            thisHand={thisHand}
+            justWatch={
+              you.now === "waiting" && you.openSeats.length
+                ? () => void socket.setDealOut(true)
+                : null
+            }
+            deal={deal}
             tableSize={tableSize}
             onClose={() => setShowMenu(false)}
           />

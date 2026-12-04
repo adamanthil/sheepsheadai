@@ -525,7 +525,7 @@ export interface paths {
          *
          *     A player keeps their place while they sit out, and the AI plays it
          *     only when fewer than five would play without it. Someone without a
-         *     place gives up their wait for a seat, or asks for one at the next deal.
+         *     place stops waiting for one, or starts.
          */
         post: operations["deal_me_out_api_tables__table_id__deal_out_post"];
         delete?: never;
@@ -628,12 +628,8 @@ export interface paths {
          * @description Pass the deal to the next player and deal them a hand.
          *
          *     One step, so a refusal leaves the finished hand exactly as it was: the
-         *     host is told why and can try again, and no one's seat has moved.
-         *
-         *     A host who isn't seated is sat back down first: dealing on means they
-         *     mean to play. The AI may hold their seat because their phone slept on
-         *     the hand summary (and this request beat their reconnect), or the turn
-         *     clock moved them out, or host passed to someone watching.
+         *     host is told why and can try again, and no one's seat has moved. A host
+         *     who was away is back in: dealing on means they mean to play.
          */
         post: operations["next_hand_api_tables__table_id__next_hand_post"];
         delete?: never;
@@ -687,7 +683,7 @@ export interface paths {
         put?: never;
         /**
          * Set Table Size
-         * @description Host changes how many may sit at the table, mid-game too: never
+         * @description Host changes how many may sit at the table, at any time: never
          *     below the places already taken.
          */
         post: operations["set_table_size_api_tables__table_id__size_post"];
@@ -1270,7 +1266,7 @@ export interface components {
             /** Name */
             name: string;
             /** Nextdealer */
-            nextDealer?: number | null;
+            nextDealer?: string | null;
             /**
              * Passoutcount
              * @default 0
@@ -1300,6 +1296,11 @@ export interface components {
              * @default 5
              */
             tableSize: number;
+            /**
+             * Waiting
+             * @default []
+             */
+            waiting: components["schemas"]["WaitingPublic"][];
         };
         /** DealOutRequest */
         DealOutRequest: {
@@ -1714,16 +1715,11 @@ export interface components {
         };
         /**
          * PlacePublic
-         * @description A place at the table: whose it is this hand and where it sits.
+         * @description A place at the table: whose it is and how it stands this hand.
          */
         PlacePublic: {
             /** Account */
             account?: string | null;
-            /**
-             * Dealtoutnext
-             * @default false
-             */
-            dealtOutNext: boolean;
             /** Isai */
             isAI: boolean;
             /** Leavingafterhand */
@@ -1734,8 +1730,6 @@ export interface components {
             occupantId: string;
             /** Ownerid */
             ownerId?: string | null;
-            /** Ownername */
-            ownerName?: string | null;
             /** Place */
             place: number;
             /** Seat */
@@ -1744,9 +1738,7 @@ export interface components {
              * State
              * @enum {string}
              */
-            state: "dealt" | "dealing" | "sitting_out" | "watching" | "ai_playing" | "joining" | "left";
-            /** Takeable */
-            takeable: boolean;
+            state: "dealt" | "dealing" | "sitting_out" | "dealt_out" | "away" | "ai_playing" | "left";
             /** Total */
             total: number;
         };
@@ -2003,8 +1995,6 @@ export interface components {
             doubleOnTheBump?: boolean | null;
             /** Partnermode */
             partnerMode?: (0 | 1) | null;
-            /** Tablesize */
-            tableSize?: (5 | 6 | 7 | 8) | null;
         };
         /** RulesUpdateResponse */
         RulesUpdateResponse: {
@@ -2058,7 +2048,7 @@ export interface components {
             /** Name */
             name: string;
             /** Nextdealer */
-            nextDealer?: number | null;
+            nextDealer?: string | null;
             /**
              * Passoutcount
              * @default 0
@@ -2088,6 +2078,11 @@ export interface components {
              * @default 5
              */
             tableSize: number;
+            /**
+             * Waiting
+             * @default []
+             */
+            waiting: components["schemas"]["WaitingPublic"][];
         };
         /** TableSizeRequest */
         TableSizeRequest: {
@@ -2137,6 +2132,20 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /**
+         * WaitingPublic
+         * @description Someone waiting for a place at the table.
+         */
+        WaitingPublic: {
+            /** Account */
+            account?: string | null;
+            /** Clientid */
+            clientId: string;
+            /** Name */
+            name: string;
+            /** Placedue */
+            placeDue: boolean;
         };
     };
     responses: never;

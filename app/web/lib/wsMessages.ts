@@ -43,28 +43,51 @@ const looseTable = z.looseObject({
       name: z.string(),
       isAI: z.boolean(),
       ownerId: z.string().nullable().optional(),
-      ownerName: z.string().nullable().optional(),
       state: z.enum([
         "dealt",
         "dealing",
         "sitting_out",
-        "watching",
+        "dealt_out",
+        "away",
         "ai_playing",
-        "joining",
         "left",
       ]),
-      dealtOutNext: z.boolean().default(false),
       account: z.string().nullable().optional(),
       seat: z.number().nullable().optional(),
-      takeable: z.boolean(),
       leavingAfterHand: z.boolean(),
       total: z.number(),
     }),
   ),
+  waiting: z.array(
+    z.object({
+      clientId: z.string(),
+      name: z.string(),
+      account: z.string().nullable().optional(),
+      placeDue: z.boolean(),
+    }),
+  ),
   tableSize: z.number().default(5),
   dealer: z.number().nullable().optional(),
-  nextDealer: z.number().nullable().optional(),
+  nextDealer: z.string().nullable().optional(),
   closingAfterHand: z.boolean(),
+});
+
+const standing = z.object({
+  now: z.enum([
+    "playing",
+    "dealing",
+    "sitting_out",
+    "dealt_out",
+    "away",
+    "waiting",
+    "watching",
+  ]),
+  next: z.enum(["playing", "dealing", "sitting_out"]).nullable(),
+  aiPlays: z.boolean(),
+  dealtOutNext: z.boolean(),
+  sitOut: z.enum(["allowed", "last_in"]).nullable(),
+  placeHeldFor: z.string().nullable(),
+  openSeats: z.array(z.number()),
 });
 
 const chatMessage = z.looseObject({
@@ -134,13 +157,13 @@ export const wsMessageSchema = z.discriminatedUnion("type", [
     valid_actions: z.array(z.number()),
     turnSecondsLeft: z.number().nullable().optional(),
     turnSeconds: z.number().nullable().optional(),
-    homeOccupant: z.string().nullable().optional(),
-    queuedOccupant: z.string().nullable().optional(),
+    you: standing,
   }),
   z.looseObject({
     type: z.literal("table_update"),
     table: looseTable,
     isHost: z.boolean().optional(),
+    you: standing.optional(),
   }),
   z.looseObject({
     type: z.literal("lobby_event"),

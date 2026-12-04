@@ -9,6 +9,7 @@ from server.runtime.ai_move import ai_act_for_seat
 from server.runtime.dealing import redeal_passed_out_hand
 from server.runtime.lifecycle import finish_hand
 from server.runtime.models import Table
+from server.runtime.table_view import spoken_name
 from server.runtime.timing import (
     AI_PASS_PAUSE_SECONDS,
     AI_PLAY_PAUSE_SECONDS,
@@ -29,7 +30,7 @@ async def ai_take_turns(table: Table) -> None:
     while table.game and not table.game.is_done():
         actor = None
         move = None
-        ai_occupant = None
+        author, badge = "", False
         async with table.game_lock:
             if not table.game:
                 break
@@ -43,8 +44,10 @@ async def ai_take_turns(table: Table) -> None:
             if not occ or not occ.is_ai:
                 # Human's turn
                 break
+            place = table.lineup[actor]
+            # "Ann's AI" says what it is; an AI's own name needs the badge.
+            author, badge = spoken_name(table, place), place.owner is None
             move = await ai_act_for_seat(table, actor)
-            ai_occupant = occ
 
         if actor is None or move is None:
             break
@@ -52,8 +55,7 @@ async def ai_take_turns(table: Table) -> None:
         await fire_game_hooks(table, move.pre, move.post, seat=actor, by_ai=True)
 
         action_str = move.action_str
-        display_name = ai_occupant.display_name if ai_occupant else f"Seat {actor}"
-        await emit_bid_chat_message(table, action_str, display_name, is_ai=True)
+        await emit_bid_chat_message(table, action_str, author, is_ai=badge)
 
         # A doublers table that just passed out swaps in a fresh deal before
         # any state goes out, so the momentary leaster state is never

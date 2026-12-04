@@ -15,11 +15,16 @@ from server.api.auth import PlayerIdentity, current_player
 from server.runtime.dealing import new_game_for_table
 from server.runtime.manager import tables
 from server.runtime.models import OwnerState, Table
-from server.runtime.places import step_away, take_over, time_out
+from server.runtime.places import (
+    places_due,
+    seats_open_to,
+    step_away,
+    take_over,
+    time_out,
+)
 from server.runtime.seats import GAME_SEATS
-from server.runtime.table_view import public_table
 from server.services.persistence.sessions import hash_token
-from server.tests.table_setup import ai_table, by_seat, sit
+from server.tests.table_setup import ai_table, sit
 
 
 def _table_in_play() -> tuple[Table, uuid.UUID, uuid.UUID]:
@@ -62,7 +67,7 @@ async def test_seated_player_cannot_hop_seats_mid_hand(client):
     )
 
     assert r.status_code == 409
-    assert r.json()["detail"] == "seat_locked_in_play"
+    assert r.json()["detail"] == "seat_not_open"
     # Neither seat 4's hand exposed nor seat 2 stranded empty.
     assert table.seats[2] == "seated"
     assert table.seats[4] == "ai4"
@@ -112,7 +117,7 @@ async def test_timed_out_player_may_only_take_back_their_own_seat(client):
         headers=headers,
     )
     assert elsewhere.status_code == 409
-    assert elsewhere.json()["detail"] == "not_your_seat"
+    assert elsewhere.json()["detail"] == "seat_not_open"
 
     home = await client.post(
         "/api/tables/t/seat",
@@ -140,7 +145,7 @@ async def test_nobody_else_takes_a_timed_out_players_seat(client):
         headers={"x-test-player": str(other)},
     )
 
-    assert (r.status_code, r.json()["detail"]) == (409, "seat_owned_by_player")
+    assert (r.status_code, r.json()["detail"]) == (409, "seat_not_open")
     assert table.place_of("spectator") is table.lineup[4]
 
 
@@ -170,13 +175,11 @@ async def _join_as_newcomer(client, monkeypatch) -> dict:
     return r.json()
 
 
-async def test_public_table_marks_human_dealt_seats_untakeable():
+async def test_only_seats_dealt_to_the_ai_are_open_to_a_watcher():
     table, _, _ = _table_in_play()
     _with_human_dealt_ai_seat(table)
 
-    takeable = by_seat(public_table(table), "takeable")
-
-    assert takeable == {1: True, 2: False, 3: False, 4: True, 5: True}
+    assert seats_open_to(table, "spectator") == [1, 4, 5]
 
 
 async def test_mid_hand_joiner_watches_queued_for_an_ai_dealt_seat(client, monkeypatch):
@@ -187,7 +190,9 @@ async def test_mid_hand_joiner_watches_queued_for_an_ai_dealt_seat(client, monke
     joined = await _join_as_newcomer(client, monkeypatch)
 
     cid = joined["client_id"]
-    assert table.seat_of(cid) is None and table.lineup[4].incoming == cid
+    assert table.seat_of(cid) is None and table.clients[cid].waiting
+    # They may sit down early in the seat they are due.
+    assert seats_open_to(table, cid) == [4]
     assert [table.seats[i] for i in (1, 3, 4, 5)] == ["ai1", "ai3", "ai4", "ai5"]
 
 
@@ -205,8 +210,8 @@ async def test_mid_hand_joiner_waits_for_the_deal_when_no_ai_seat_is_free_now(
 
     cid = joined["client_id"]
     assert table.seat_of(cid) is None
-    assert table.lineup[1].incoming == cid
-    assert not by_seat(public_table(table), "takeable")[1]
+    assert places_due(table)[cid] is table.lineup[1]
+    assert seats_open_to(table, cid) == []
     assert [table.seats[i] for i in (1, 3, 4, 5)] == ["ai1", "ai3", "ai4", "ai5"]
 
 
@@ -220,7 +225,7 @@ async def test_unseated_client_cannot_take_another_humans_dealt_seat(client):
         headers={"x-test-player": str(spectator)},
     )
 
-    assert (r.status_code, r.json()["detail"]) == (409, "seat_owned_by_player")
+    assert (r.status_code, r.json()["detail"]) == (409, "seat_not_open")
     assert table.seats[3] == "ai3"
 
 
@@ -257,7 +262,22 @@ async def test_timed_out_owner_may_take_back_their_human_dealt_seat(client):
 
 async def test_take_seat_now_ends_the_wait_for_the_next_deal(client):
     table, _, spectator = _table_in_play()
-    table.lineup[4].incoming = "spectator"
+    table.clients["spectator"].waiting = True
+
+    r = await client.post(
+        "/api/tables/t/seat",
+        json={"client_id": "spectator", "seat": 1},
+        headers={"x-test-player": str(spectator)},
+    )
+
+    assert r.status_code == 200
+    assert table.seat_of("spectator") == 1
+    assert not table.clients["spectator"].waiting
+
+
+async def test_asking_for_a_seat_as_the_hand_ends_means_the_next_one(client):
+    table, _, spectator = _table_in_play()
+    table.status = "finished"
 
     r = await client.post(
         "/api/tables/t/seat",
@@ -266,4 +286,5 @@ async def test_take_seat_now_ends_the_wait_for_the_next_deal(client):
     )
 
     assert r.status_code == 200
-    assert table.seat_of("spectator") == 4 and table.lineup[4].incoming is None
+    assert table.seat_of("spectator") is None
+    assert table.clients["spectator"].waiting

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import uuid
 
 import httpx2
@@ -13,9 +14,9 @@ import server.runtime.dealing as dealing
 from server.api.auth import PlayerIdentity, current_player
 from server.runtime.manager import tables
 from server.runtime.models import ClientConn, OwnerState, Table
-from server.runtime.places import give_back, step_away, time_out
+from server.runtime.places import forget, step_away, time_out
 from server.runtime.seats import GAME_SEATS
-from server.tests.table_setup import ai_table, sit
+from server.tests.table_setup import ai_table, sit, wait_for_place
 
 
 class _Socket:
@@ -172,7 +173,7 @@ async def test_a_host_without_a_free_seat_deals_and_watches(client):
     table = _table("finished")
     host = table.clients["host"]
     host.sockets.add(_Socket())  # type: ignore[arg-type]
-    give_back(table, "host")
+    forget(table, "host")
     # Other players have since taken every AI seat.
     for seat in (1, 3, 4, 5):
         _join(table, f"p{seat}", seat=seat)
@@ -183,59 +184,43 @@ async def test_a_host_without_a_free_seat_deals_and_watches(client):
     assert table.seat_of("host") is None and "host" not in table.seats.values()
 
 
-def _queue(table: Table, cid: str, seat: int) -> ClientConn:
-    """A connected newcomer watching the hand, promised ``seat``'s AI."""
-    conn = sit(table, None, cid)
+def _wait(table: Table, cid: str) -> ClientConn:
+    """A connected newcomer watching, due a place at the next deal."""
+    conn = wait_for_place(table, cid)
     conn.sockets.add(_Socket())  # type: ignore[arg-type]
-    table.lineup[seat].incoming = cid
     return conn
 
 
-async def test_a_queued_newcomer_takes_their_ai_seat_at_the_deal(client):
+async def test_a_waiting_newcomer_is_dealt_in(client):
     table = _table("finished")
-    _queue(table, "late", 3)
+    _wait(table, "late")
 
     r = await _next_hand(client, table)
 
     assert r.status_code == 200, r.text
-    # Seat 3, then down a seat with everyone else.
-    assert table.seats[2] == "late"
-    assert table.lineup[2].ai.id == "ai3" and table.lineup[2].incoming is None
-
-
-async def test_a_queued_newcomer_whose_ai_is_gone_takes_another(client):
-    table = _table("finished")
-    _queue(table, "late", 3)
-    _join(table, "quick", seat=3)  # took seat 3 over between hands
-
-    r = await _next_hand(client, table)
-
-    assert r.status_code == 200, r.text
-    # Seat 1, the first AI seat left, then down into seat 5.
+    # Seat 1, the first AI seat, then down into seat 5 with everyone else.
     assert table.seats[5] == "late"
+    assert table.lineup[5].ai.id == "ai1"
 
 
-async def test_an_offline_queued_newcomer_waits_for_a_later_deal(client):
+async def test_an_offline_newcomer_waits_for_a_later_deal(client):
     table = _table("finished")
-    late = _queue(table, "late", 3)
+    late = _wait(table, "late")
     late.sockets.clear()
+    late.disconnected_at = time.time()
 
     r = await _next_hand(client, table)
 
     assert r.status_code == 200, r.text
-    assert table.seat_of("late") is None
-    assert next(p for p in table.places if p.incoming == "late").ai.id == "ai3"
+    assert table.place_of("late") is None and late.waiting
 
 
-async def test_the_host_and_a_queued_newcomer_get_different_seats(client):
+async def test_a_host_who_only_watches_is_not_sat_down_by_dealing(client):
     table = _table("finished")
-    host = table.clients["host"]
-    host.sockets.add(_Socket())  # type: ignore[arg-type]
-    give_back(table, "host")  # seat 5 to its AI, nobody's to reclaim
-    _queue(table, "late", 1)
+    table.clients["host"].sockets.add(_Socket())  # type: ignore[arg-type]
+    forget(table, "host")
 
     r = await _next_hand(client, table)
 
     assert r.status_code == 200, r.text
-    # The host skips the AI promised to the newcomer.
-    assert {table.seat_of("host"), table.seat_of("late")} == {5, 2}
+    assert table.place_of("host") is None and table.seat_of("guest") is not None

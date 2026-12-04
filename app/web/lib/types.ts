@@ -145,10 +145,34 @@ export type TableStateMsg = {
   turnSecondsLeft?: number | null;
   /** Full length of that turn clock in seconds, or null when none runs. */
   turnSeconds?: number | null;
-  /** A spectator the turn clock moved out: the AI occupant now holding
-   * their seat, which is the only seat they may take back. */
-  homeOccupant?: string | null;
-  /** A mid-hand newcomer: the AI occupant they take over from at the next
-   * deal, while they watch this hand. */
-  queuedOccupant?: string | null;
+  /** Where you stand at the table, and what you may do about it. */
+  you: ViewerStanding;
+};
+
+/** How one player stands at the table, worked out by the server
+ * (runtime/table_view.py): the page shows it and never second-guesses it.
+ * lib/standing.ts puts it into words. */
+export type ViewerStanding = {
+  /** This hand. Waiting: no place yet, and wanting one; watching: not. */
+  now:
+    | "playing"
+    | "dealing"
+    | "sitting_out"
+    | "dealt_out"
+    | "away"
+    | "waiting"
+    | "watching";
+  /** What the next deal does with you; null when you are not in it. */
+  next: "playing" | "dealing" | "sitting_out" | null;
+  /** The AI is playing your seat. */
+  aiPlays: boolean;
+  /** You sit out from the next deal on. */
+  dealtOutNext: boolean;
+  /** Whether you may ask to: not as the last one in, and not offered at
+   * all (null) alone at the table. */
+  sitOut: "allowed" | "last_in" | null;
+  /** You are in the next hand unless they are back for it. */
+  placeHeldFor: string | null;
+  /** Seats you may sit down in now; your own, if the AI took it over. */
+  openSeats: number[];
 };

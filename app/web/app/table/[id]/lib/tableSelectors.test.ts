@@ -5,6 +5,8 @@ import {
   computeContext,
   computeIsYourTurn,
   computeValidActionStrings,
+  dealInfo,
+  dealNoticeText,
   formatClock,
   handsInCurrentBlock,
   resultLine,
@@ -52,6 +54,36 @@ describe("computeIsYourTurn", () => {
     expect(
       computeIsYourTurn(tableState({ yourSeat: null, actorSeat: null })),
     ).toBe(false);
+  });
+});
+
+describe("dealInfo", () => {
+  const six = () => {
+    const places = placesNamed(["Ann", "Bo", "Cy", "Di", "Ed"]);
+    const dealer = { ...places[4], place: 6, name: "Flo", seat: null };
+    places[4] = { ...places[4], state: "dealt" };
+    return tableState({
+      table: {
+        places: [...places, dealer],
+        dealer: 6,
+        nextDealer: "Ann",
+      },
+    }).table;
+  };
+
+  it("has nothing to say at a table of five", () => {
+    expect(dealInfo(tableState().table)).toBeNull();
+  });
+
+  it("names the dealer, who sits out past five", () => {
+    expect(dealNoticeText(dealInfo(six()))).toBe("Flo deals");
+  });
+
+  it("leaves out people who aren't here", () => {
+    const table = six();
+    table.places[0] = { ...table.places[0], seat: null, state: "away" };
+    table.places[1] = { ...table.places[1], seat: null, state: "dealt_out" };
+    expect(dealNoticeText(dealInfo(table))).toBe("Flo deals · Bo sitting out");
   });
 });
 

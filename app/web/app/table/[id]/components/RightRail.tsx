@@ -1,15 +1,14 @@
 import React from "react";
 import { ChatPanel, type ChatPanelProps } from "../../../components/chat";
 import type { TableView } from "../../../../lib/types";
-import Scoreboard from "./Scoreboard";
-import type { PlaceView } from "../../../../lib/places";
+import Scoreboard, { type RowControls } from "./Scoreboard";
 import styles from "./RightRail.module.css";
 
 interface RightRailProps {
   table: TableView;
   clientId: string;
   chat: ChatPanelProps;
-  placeControls?: (place: PlaceView) => React.ReactNode;
+  rowControls?: RowControls;
   /** Under the scores: who deals next, the host's table size. */
   scoresFooter?: React.ReactNode;
 }
@@ -19,7 +18,7 @@ export default function RightRail({
   table,
   clientId,
   chat,
-  placeControls,
+  rowControls,
   scoresFooter,
 }: RightRailProps) {
   return (
@@ -28,7 +27,7 @@ export default function RightRail({
         <Scoreboard
           table={table}
           clientId={clientId}
-          placeControls={placeControls}
+          rowControls={rowControls}
           footer={scoresFooter}
         />
       </div>

@@ -31,7 +31,6 @@ class RulesUpdate(BaseModel):
     partnerMode: Optional[Literal[0, 1]] = None
     allPassMode: Optional[Literal["leasters", "doublers"]] = None
     doubleOnTheBump: Optional[bool] = None
-    tableSize: Optional[Literal[5, 6, 7, 8]] = None
 
 
 class CreateTableRequest(BaseModel):
@@ -716,42 +715,46 @@ class ScoreSegment(BaseModel):
 
 
 class PlacePublic(BaseModel):
-    """A place at the table: whose it is this hand and where it sits."""
+    """A place at the table: whose it is and how it stands this hand."""
 
     # The place's number at the table, 1-8; the list is in deal order.
     place: int
     # Who plays it now: a player's client id, or the AI's id.
     occupantId: str
+    # Its player's name, the AI's on a place nobody owns. With an owner and
+    # isAI both, the AI is playing for them.
     name: str
     isAI: bool
-    # The player it belongs to, who may be away or sitting out while the
-    # AI plays it (or while it sits the hand out).
     ownerId: Optional[str] = None
-    ownerName: Optional[str] = None
     # Where it stands this hand: dealt in, dealing, sitting out in turn,
-    # watching (its player dealt out or away), or the AI playing for them.
-    # Joining: its player arrived mid-game and is dealt in from the next
-    # hand. Left: its player left; it goes once this hand is over.
+    # dealt out (its player asked to be), away, or the AI playing for them.
+    # Left: its player left; it goes once this hand is over.
     state: Literal[
         "dealt",
         "dealing",
         "sitting_out",
-        "watching",
+        "dealt_out",
+        "away",
         "ai_playing",
-        "joining",
         "left",
     ]
-    # Its player has asked to sit out from the next deal on.
-    dealtOutNext: bool = False
-    # Verified account username of the player playing it, for the badge.
+    # Its player's verified account username.
     account: Optional[str] = None
     # The seat it plays this hand.
     seat: Optional[int] = None
-    # Whether another player may move into it now (Table.seat_takeable).
-    takeable: bool
     leavingAfterHand: bool
     # Its running total over the current block of hands (runtime.scores).
     total: int
+
+
+class WaitingPublic(BaseModel):
+    """Someone waiting for a place at the table."""
+
+    clientId: str
+    name: str
+    account: Optional[str] = None
+    # There is a place for them at the next deal; else they are in line.
+    placeDue: bool
 
 
 class TablePublic(BaseModel):
@@ -766,11 +769,13 @@ class TablePublic(BaseModel):
     passOutCount: int = 0
     # Every place at the table, in deal order.
     places: List[PlacePublic]
+    # Those waiting for one, first in line first.
+    waiting: List[WaitingPublic] = []
     # How many may sit at the table (rules.tableSize).
     tableSize: int = 5
-    # The place number dealing this hand, and the one the deal passes to.
+    # The place number dealing this hand, and who the deal passes to.
     dealer: Optional[int] = None
-    nextDealer: Optional[int] = None
+    nextDealer: Optional[str] = None
     closingAfterHand: bool
     host: Optional[str]
     # Verified account username of the host, as a place's account, or None.

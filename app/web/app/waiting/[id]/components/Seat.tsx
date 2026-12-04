@@ -14,6 +14,8 @@ export interface SeatInfo {
   name: string;
   isAI: boolean;
   isYou: boolean;
+  /** Not here right now; their place is kept for them. */
+  away: boolean;
   /** The seated human's verified account username, or null. */
   account: string | null;
   /** The seated human's client id, when the viewer (the host) may remove
@@ -65,7 +67,7 @@ export function SeatTile({ seat, onTake, taking, onRemove }: SeatProps) {
   }
   const sub = [
     seat.isYou ? "You" : null,
-    seat.label,
+    seat.away ? "Away" : seat.label,
     seat.account ? `@${seat.account}` : null,
   ]
     .filter(Boolean)
@@ -124,7 +126,7 @@ export function SeatChip({ seat, onTake, taking, onRemove }: SeatProps) {
       {avatar(seat, 42)}
       <span className={styles.chipName}>{seat.name}</span>
       <span className={`${styles.sub} ${seat.isYou ? styles.you : ""}`}>
-        {seat.isYou ? "You" : seat.label}
+        {seat.isYou ? "You" : seat.away ? "Away" : seat.label}
       </span>
     </>
   );

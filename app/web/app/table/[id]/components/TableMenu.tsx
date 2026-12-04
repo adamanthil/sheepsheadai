@@ -8,6 +8,7 @@ import type {
 } from "./TableHeader";
 import BottomSheet, { SheetIcon } from "../../../components/BottomSheet";
 import styles from "../../../components/BottomSheet.module.css";
+import type { DealInfo } from "../lib/tableSelectors";
 import { listNames } from "../../../../lib/places";
 import { TableSizePicker } from "../../../components/Segmented";
 
@@ -19,12 +20,12 @@ interface TableMenuProps {
   leave: LeaveControls;
   /** Host only. */
   close: CloseControls | null;
-  /** Only with a place of your own. */
+  /** Only while you play. */
   dealOut: DealOutControls | null;
   /** For a newcomer due a seat at the next deal: give the wait up. */
   justWatch: (() => void) | null;
   /** Who deals this hand, who sits it out, and who deals next. */
-  thisHand: { dealer: string; sittingOut: string[]; nextDealer: string } | null;
+  deal: DealInfo | null;
   /** Host only: how many may sit at the table. */
   tableSize: {
     size: number;
@@ -57,7 +58,7 @@ export default function TableMenu({
   close,
   dealOut,
   justWatch,
-  thisHand,
+  deal,
   tableSize,
   onClose,
 }: TableMenuProps) {
@@ -120,19 +121,15 @@ export default function TableMenu({
 
   let dealOutRow: React.ReactNode = null;
   if (dealOut) {
-    const { seated, dealtOutNext, lastIn, onDealOut } = dealOut;
-    // Asked for, a change waits for the next deal and can be undone.
-    const pending = seated === dealtOutNext;
-    dealOutRow = pending ? (
+    const { dealtOutNext, lastIn, onDealOut } = dealOut;
+    dealOutRow = dealtOutNext ? (
       <div className={styles.row}>
         <SheetIcon d={ICONS.dealOut} />
-        <span className={styles.armed}>
-          {seated ? "Sitting out next hand" : "Back in next hand"}
-        </span>
+        <span className={styles.armed}>Sitting out next hand</span>
         <button
           type="button"
           className={styles.inline}
-          onClick={() => onDealOut(!dealtOutNext)}
+          onClick={() => onDealOut(false)}
         >
           Undo
         </button>
@@ -141,15 +138,13 @@ export default function TableMenu({
       <button
         type="button"
         className={styles.row}
-        onClick={() => onDealOut(!dealtOutNext)}
-        disabled={seated && lastIn}
+        onClick={() => onDealOut(true)}
+        disabled={lastIn}
       >
         <SheetIcon d={ICONS.dealOut} />
-        <span className={styles.grow}>
-          {seated ? "Deal me out" : "Deal me back in"}
-        </span>
+        <span className={styles.grow}>Deal me out</span>
         <span className={styles.note}>
-          {seated && lastIn ? "someone has to stay in" : "from the next hand"}
+          {lastIn ? "someone has to stay in" : "from the next hand"}
         </span>
       </button>
     );
@@ -231,15 +226,15 @@ export default function TableMenu({
           </span>
         )}
       </div>
-      {thisHand && (
+      {deal && (
         <div className={styles.info}>
           <div>
-            <b>{thisHand.dealer}</b> deals.
-            {thisHand.sittingOut.length > 0 &&
-              ` Sitting out: ${listNames(thisHand.sittingOut)}.`}
+            <b>{deal.dealer}</b> deals.
+            {deal.sittingOut.length > 0 &&
+              ` Sitting out: ${listNames(deal.sittingOut)}.`}
           </div>
           <div>
-            Next to deal: <b>{thisHand.nextDealer}</b>
+            Next to deal: <b>{deal.nextDealer}</b>
           </div>
         </div>
       )}

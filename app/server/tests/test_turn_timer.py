@@ -15,7 +15,7 @@ from server.runtime import turn_timer
 from server.runtime.dealing import new_game_for_table
 from server.runtime.manager import tables
 from server.runtime.models import ClientConn, Table
-from server.runtime.places import come_back, may_reclaim_seat
+from server.runtime.places import come_back, seats_open_to
 from server.runtime.views import get_actor_seat, get_valid_action_ids_for_seat
 from server.tests.table_setup import ai_table, sit
 
@@ -124,7 +124,7 @@ async def test_third_strike_in_a_row_moves_the_player_to_spectator(hooks):
     # Nothing held for them, so reconnecting doesn't seat them again...
     assert come_back(table, conn.client_id) is None
     # ...but the seat stays theirs to take back by hand.
-    assert may_reclaim_seat(table, conn, 1)
+    assert seats_open_to(table, conn.client_id) == [1]
     assert conn.timeout_strikes == 0
     assert "is now watching" in table.chat_log[-1]["body"]
 

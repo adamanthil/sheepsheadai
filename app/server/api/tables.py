@@ -57,24 +57,17 @@ from server.runtime.manager import (
     tables,
 )
 from server.runtime.models import ClientConn, Table
+from server.runtime.next_deal import arrange_waiting_room
 from server.runtime.places import (
     PlaceRefused,
-    add_place,
     deal_out,
     forget,
-    has_room,
     home_seat,
-    lowest_ai_seat,
-    may_reclaim_seat,
-    pick_join_seat,
-    seat_newcomer,
+    seats_open_to,
     take_over,
 )
-from server.runtime.seating import (
-    cancel_disconnect_task,
-    seat_over_ai,
-)
-from server.runtime.seats import DEALER_SEAT, GAME_SEATS
+from server.runtime.seating import cancel_disconnect_task
+from server.runtime.seats import GAME_SEATS
 from server.runtime.table_view import public_table
 from server.runtime.timing import NEW_TABLE_GRACE_SECONDS
 from server.services.persistence import accounts as accounts_db
@@ -215,34 +208,14 @@ async def join_table(request: Request, table_id: str, req: JoinTableRequest):
             if table.creator_player_id is None:
                 table.creator_player_id = str(player_uuid)
 
-        if table.status == "playing":
-            # Mid-hand, a newcomer watches the hand through and is dealt in
-            # at the next deal: over an AI (or sooner, with Take seat now),
-            # or in a new place if the table has room.
-            seat_newcomer(table, client_id, queue=True)
-            await post_presence_notice(table, conn, "joined and is watching")
-            # The others see a new place, or a seat spoken for.
-            await broadcast_table_update(table)
-        else:
-            # Before the first deal the host sits at 5 and anyone else takes
-            # over the lowest AI seat; between hands, the first nobody holds.
-            # With no AI seat, a table with room gives them a new place.
-            if table.status != "open":
-                seat_to_take = pick_join_seat(table)
-            elif (
-                table.host_client_id == client_id and table.lineup[DEALER_SEAT].ai_plays
-            ):
-                seat_to_take = DEALER_SEAT
-            else:
-                seat_to_take = lowest_ai_seat(table)
-            if seat_to_take is not None:
-                await seat_over_ai(table, seat_to_take, client_id)
-            elif has_room(table):
-                add_place(table, client_id)
-                await post_presence_notice(table, conn, "joined the table")
-                await broadcast_table_update(table)
-            else:
-                await post_presence_notice(table, conn, "joined the table")
+        # In the waiting room they get a place at once, if there is one;
+        # after that, at the next deal.
+        conn.waiting = True
+        arrange_waiting_room(table)
+        seat = table.seat_of(client_id)
+        took = f"joined and took seat {seat}" if seat else "joined the table"
+        await post_presence_notice(table, conn, took)
+        await broadcast_table_update(table)
 
     return {
         "client_id": client_id,
@@ -272,40 +245,24 @@ async def choose_seat(
         raise HTTPException(status_code=400, detail="invalid_seat")
     async with table.state_lock:
         # Check and write under the same lock so two clients cannot both pass
-        # the occupancy check and land in one seat.
-        place = table.lineup[req.seat]
-        if not place.ai_plays:
-            raise HTTPException(status_code=409, detail="seat_taken")
+        # the check and land in one seat.
         conn = require_client(table, req.client_id, identity)
-        own = table.place_of(conn.client_id)
+        hand_over = table.status != "open" and not table.hand_in_play
+        if hand_over and table.seat_of(conn.client_id) is None:
+            # The hand ended as they asked: they play from the next one.
+            deal_out(table, conn.client_id, False)
+        elif req.seat in seats_open_to(table, conn.client_id):
+            take_over(table, table.lineup[req.seat], conn.client_id)
+        elif table.lineup[req.seat].ai_plays:
+            raise HTTPException(status_code=409, detail="seat_not_open")
+        else:
+            raise HTTPException(status_code=409, detail="seat_taken")
+        seated = table.seat_of(conn.client_id) == req.seat
 
-        # Once a hand is dealt, a seat change is only an unseated client
-        # taking over from an AI. Letting a seated player move would show
-        # them another seat's hand and strand their own seat empty, which
-        # stalls the AI turn loop.
-        in_play = table.status != "open"
-        if in_play:
-            if table.seat_of(conn.client_id) is not None:
-                raise HTTPException(status_code=409, detail="seat_locked_in_play")
-            if not table.seat_takeable(req.seat) and not may_reclaim_seat(
-                table, conn, req.seat
-            ):
-                raise HTTPException(status_code=409, detail="seat_owned_by_player")
-
-        # A player whose place the AI plays for them may only take that one
-        # back, like a reconnect.
-        if own is not None and own.ai_plays and own is not place:
-            raise HTTPException(status_code=409, detail="not_your_seat")
-
-        # Moving between seats before the deal: the AI the player took
-        # their old seat from sits back down in it.
-        take_over(table, place, conn.client_id)
-
-    await post_presence_notice(
-        table, table.clients[req.client_id], f"took seat {req.seat}", toast=False
-    )
+    if seated:
+        await post_presence_notice(table, conn, f"took seat {req.seat}", toast=False)
     await broadcast_table_update(table)
-    if in_play:
+    if table.status != "open":
         # The new occupant needs the seat's hand, and the AI loop must stop
         # acting for a seat a human now holds.
         await broadcast_table_state(table)
@@ -332,9 +289,6 @@ async def update_table_rules(
 
     require_host(table, req.client_id, identity)
 
-    size = req.rules.tableSize
-    if size is not None and size < len(table.live_places):
-        raise HTTPException(status_code=409, detail="table_too_full")
     if not table.rules:
         table.rules = {}
     table.rules.update(req.rules.model_dump(exclude_none=True))
@@ -351,7 +305,7 @@ async def set_table_size(
     req: TableSizeRequest,
     identity: PlayerIdentity = Depends(current_player),
 ):
-    """Host changes how many may sit at the table, mid-game too: never
+    """Host changes how many may sit at the table, at any time: never
     below the places already taken."""
     try:
         table = tables.get_table(table_id)
@@ -363,6 +317,7 @@ async def set_table_size(
         if req.size < len(table.live_places):
             raise HTTPException(status_code=409, detail="table_too_full")
         table.rules = {**table.rules, "tableSize": req.size}
+        arrange_waiting_room(table)
     await broadcast_table_update(table)
     return {"ok": True}
 
@@ -429,7 +384,7 @@ async def deal_me_out(
 
     A player keeps their place while they sit out, and the AI plays it
     only when fewer than five would play without it. Someone without a
-    place gives up their wait for a seat, or asks for one at the next deal.
+    place stops waiting for one, or starts.
     """
     try:
         table = tables.get_table(table_id)
@@ -531,6 +486,7 @@ async def kick_player(
         seat = forget(table, target.client_id)
         cancel_disconnect_task(table, target.client_id)
         del table.clients[target.client_id]
+        arrange_waiting_room(table)
         sockets = list(target.sockets)
         target.sockets.clear()
 

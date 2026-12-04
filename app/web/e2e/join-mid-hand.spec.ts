@@ -21,9 +21,7 @@ test("a mid-hand joiner watches, then sits down at the next deal", async ({
   await guest.waitForURL(/\/table\//);
 
   await expect(guest.getByText(/^Watching/)).toBeVisible();
-  await expect(
-    guest.getByText(/^You take over from .+ next hand$/),
-  ).toBeVisible();
+  await expect(guest.getByText("You’re in next hand")).toBeVisible();
   await expect(
     guest.getByRole("button", { name: "Take seat now" }),
   ).toBeVisible();
@@ -52,13 +50,15 @@ test("a watcher on a phone takes a seat from a sheet", async ({
   const guest = await joinInNewPage(browser, tableId, "Guest", PHONE);
   await guest.waitForURL(/\/table\//);
 
-  await expect(
-    guest.getByText(/^You take over from .+ next hand$/),
-  ).toBeVisible();
+  await expect(guest.getByText("You’re in next hand")).toBeVisible();
   await expect(guest.getByRole("button", { name: "Sit now" })).toBeVisible();
   await expect(guest.getByPlaceholder("Type a message...")).toHaveCount(0);
 
-  // Giving up the wait is in the table menu; then any AI seat may be taken.
+  // The others see them coming.
+  await expect(page.getByText("Joining", { exact: true })).toBeVisible();
+
+  // Giving up the wait is in the table menu; then any AI seat may be taken,
+  // or the next hand waited for after all.
   await guest.getByRole("button", { name: "Table menu" }).click();
   await guest.getByRole("button", { name: /^Just watch/ }).click();
   await expect(guest.getByText(/^Watching/)).toBeVisible();
@@ -66,6 +66,11 @@ test("a watcher on a phone takes a seat from a sheet", async ({
   const sheet = guest.getByRole("dialog", { name: "Take a seat" });
   const sit = sheet.getByRole("button", { name: /^Sit in seat \d/ });
   await expect(sit).toHaveCount(4);
+  await sheet.getByRole("button", { name: "Deal me in" }).click();
+  await expect(guest.getByText("You’re in next hand")).toBeVisible();
+  await guest.getByRole("button", { name: "Table menu" }).click();
+  await guest.getByRole("button", { name: /^Just watch/ }).click();
+  await guest.getByRole("button", { name: "Take a seat" }).click();
   await sit.first().click();
 
   await expect(guest.getByText(/^Watching/)).toHaveCount(0);

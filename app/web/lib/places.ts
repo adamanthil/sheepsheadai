@@ -15,22 +15,6 @@ export function placeAtSeat(
   return table?.places.find((p) => p.seat === seat);
 }
 
-/** The place `occupantId` plays now. */
-export function placeOf(
-  table: WithPlaces,
-  occupantId: string | null | undefined,
-): PlaceView | undefined {
-  if (!occupantId) return undefined;
-  return table?.places.find((p) => p.occupantId === occupantId);
-}
-
-/** The places playing a seat this hand, in seat order. */
-export function seatedPlaces(table: WithPlaces): PlaceView[] {
-  return (table?.places ?? [])
-    .filter((p) => p.seat != null)
-    .sort((a, b) => (a.seat ?? 0) - (b.seat ?? 0));
-}
-
 /** The place that belongs to `clientId`, whether or not they play it now. */
 export function ownPlace(
   table: WithPlaces,
@@ -40,23 +24,17 @@ export function ownPlace(
   return table?.places.find((p) => p.ownerId === clientId);
 }
 
-/** The place numbered `n` in deal order. */
-export function placeNumbered(
-  table: WithPlaces,
-  n: number | null | undefined,
-): PlaceView | undefined {
-  if (!n) return undefined;
-  return table?.places.find((p) => p.place === n);
+/** Who plays a place, in a sentence. On the table an AI playing for Ann
+ * goes by Ann's name under an AI badge; where there is no badge, it is
+ * "Ann's AI". */
+export function spokenName(place: PlaceView): string {
+  return place.ownerId && place.isAI ? `${place.name}’s AI` : place.name;
 }
 
-/** Who a place is: its player's name, or the AI's on an AI place. */
-export function placeName(place: PlaceView): string {
-  return place.ownerName ?? place.name;
-}
-
-/** The places sitting this hand out, in deal order. */
-export function placesSittingOut(table: WithPlaces): PlaceView[] {
-  return (table?.places ?? []).filter((p) => p.seat == null);
+/** The places still at the table: not one whose player has left, which
+ * only stays for the hand it is in. */
+export function livePlaces(table: WithPlaces): PlaceView[] {
+  return (table?.places ?? []).filter((p) => p.state !== "left");
 }
 
 /** "Ann", "Ann and Bo", "Ann, Bo and Cy". */

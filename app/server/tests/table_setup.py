@@ -10,6 +10,7 @@ import uuid
 from typing import Any, Optional
 
 from server.runtime.models import ClientConn, Place, Table
+from server.runtime.next_deal import arrange_waiting_room
 from server.runtime.occupants import Occupant
 from server.runtime.places import take_over
 from server.runtime.seats import GAME_SEATS
@@ -52,4 +53,13 @@ def sit(
     conn = table.clients.get(client_id) or join(table, client_id, **conn_fields)
     if seat is not None:
         take_over(table, table.lineup[seat], client_id)
+    return conn
+
+
+def wait_for_place(table: Table, client_id: str) -> ClientConn:
+    """Add a client who wants to play, as joining does: they have a place
+    from the next deal that has one."""
+    conn = table.clients.get(client_id) or join(table, client_id)
+    conn.waiting = True
+    arrange_waiting_room(table)
     return conn

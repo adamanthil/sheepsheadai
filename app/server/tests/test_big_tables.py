@@ -16,21 +16,19 @@ import server.runtime.seating as seating
 from server.api.auth import PlayerIdentity, current_player
 from server.runtime.manager import tables
 from server.runtime.models import OwnerState, Table
+from server.runtime.next_deal import pass_the_deal, seat_first_deal
 from server.runtime.places import (
-    PlaceRefused,
-    add_place,
     come_back,
     deal_out,
     forget,
-    pass_the_deal,
-    seat_newcomer,
-    seat_the_deal,
+    plays_next_deal,
+    seats_open_to,
     step_away,
 )
 from server.runtime.scores import assign_score_columns
 from server.runtime.table_view import place_state, public_table
 from server.runtime.views import record_hand_result
-from server.tests.table_setup import ai_table, sit
+from server.tests.table_setup import ai_table, wait_for_place
 from sheepshead.game import turns
 
 
@@ -39,10 +37,9 @@ def _table(size: int, humans: int) -> Table:
     hand: the first five over the AIs, the rest in new places."""
     table = ai_table("big", "big", rules={"tableSize": size})
     for i in range(humans):
-        sit(table, None, f"p{i}")
-        seat_newcomer(table, f"p{i}", queue=False)
+        wait_for_place(table, f"p{i}")
     table.host_client_id = "p0"
-    seat_the_deal(table, table.dealer or table.places[-1])
+    seat_first_deal(table)
     _deal(table)
     tables.tables[table.id] = table
     return table
@@ -106,17 +103,14 @@ def test_a_late_joiner_sits_at_the_dealers_right_and_starts_from_zero():
     dealer = table.dealer
     assert dealer is not None
 
-    sit(table, None, "late")
-    seat_newcomer(table, "late", queue=True)
+    wait_for_place(table, "late")
+    _next(table)
+    _play(table)
 
     late = table.place_of("late")
     assert late is not None
     # Just before the dealer in deal order: they deal last in the round.
     assert table.places.index(late) == table.places.index(dealer) - 1
-    assert place_state(table, late) == "joining"
-
-    _next(table)
-    _play(table)
 
     # Nobody's total restarted; the newcomer's column joined the block.
     assert len(table.score_segments) == 1
@@ -132,8 +126,7 @@ def test_the_fifth_player_still_takes_over_an_ai_and_restarts_the_scores():
     table = _table(size=7, humans=4)
     _play(table)
 
-    sit(table, None, "fifth")
-    seat_newcomer(table, "fifth", queue=False)  # between hands
+    wait_for_place(table, "fifth")
     _next(table)
 
     assert len(table.places) == 5
@@ -185,54 +178,17 @@ def test_at_five_a_leaver_hands_their_place_to_the_ai():
     assert all(p.owner != "p2" for p in table.places)
 
 
-def test_just_watch_before_the_first_deal_in_gives_the_place_back():
-    table = _table(size=7, humans=6)
-    sit(table, None, "late")
-    seat_newcomer(table, "late", queue=True)
-
-    deal_out(table, "late", True)
-
-    assert table.place_of("late") is None and len(table.places) == 6
-
-
-def test_a_full_table_has_no_place_to_give():
-    table = _table(size=6, humans=6)
-    sit(table, None, "late")
-
-    with pytest.raises(PlaceRefused):
-        deal_out(table, "late", False)
-
-
 def test_a_new_place_before_the_first_deal_is_seated_at_once():
     table = ai_table("w", "w", rules={"tableSize": 6})
     for i in range(5):
-        sit(table, None, f"p{i}")
-        seat_newcomer(table, f"p{i}", queue=False)
+        wait_for_place(table, f"p{i}")
 
-    sit(table, None, "sixth")
-    add_place(table, "sixth")
+    wait_for_place(table, "sixth")
 
     # The dealer sits out the first hand; the five to their left play.
     dealer = table.dealer
     assert dealer is not None and table.seat_of_place(dealer) is None
     assert len({p for p in table.lineup.values()}) == 5
-
-
-def test_just_watch_never_leaves_fewer_than_five_places():
-    table = _table(size=6, humans=5)
-    sit(table, None, "late")
-    seat_newcomer(table, "late", queue=True)  # a sixth place
-    forget(table, "p1")  # leaves mid-hand: gone at the next deal
-    del table.clients["p1"]
-
-    deal_out(table, "late", True)
-
-    # The newcomer's place stays as an AI's: the next hand needs it.
-    assert table.place_of("late") is None and len(table.live_places) == 5
-    public_table(table)
-    _play(table)
-    _next(table)
-    assert len(table.places) == 5 and len(table.lineup) == 5
 
 
 def test_nobody_takes_the_seat_of_a_place_on_its_way_out():
@@ -243,41 +199,61 @@ def test_nobody_takes_the_seat_of_a_place_on_its_way_out():
     _play(table)
 
     assert leaving.retired
-    assert not table.seat_takeable(seat)
-    public = {p["place"]: p for p in public_table(table)["places"]}
-    assert public[leaving.number]["takeable"] is False
+    wait_for_place(table, "late")
+    table.status = "playing"  # as if mid-hand
+    assert seat not in seats_open_to(table, "late")
 
 
-def test_a_new_place_never_shares_a_number_with_one_on_its_way_out():
-    table = _table(size=6, humans=6)
-    dealer = table.dealer
-    assert dealer is not None and dealer.owner is not None
-    forget(table, dealer.owner)  # sitting out as dealer: stays for the hand
-    assert dealer.retired and dealer in table.places
-
-    sit(table, None, "late")
-    seat_newcomer(table, "late", queue=True)
-
-    numbers = [p.number for p in table.places]
-    assert len(set(numbers)) == len(numbers)
-    public = public_table(table)
-    dealing_now = [p for p in public["places"] if p["place"] == public["dealer"]]
-    assert [p["state"] for p in dealing_now] == ["left"]
-
-
-def test_a_table_of_eight_has_no_room_until_a_leaver_is_gone():
+def test_a_newcomer_replaces_a_leaver_at_a_table_of_eight():
     table = _table(size=8, humans=8)
     leaving = next(p for p in table.lineup.values())
     assert leaving.owner is not None
     forget(table, leaving.owner)
-    sit(table, None, "late")
-
-    assert not seat_newcomer(table, "late", queue=True)
+    wait_for_place(table, "late")
 
     _play(table)
     _next(table)
-    assert seat_newcomer(table, "late", queue=True)
+
+    assert table.place_of("late") is not None
     assert sorted(p.number for p in table.places) == list(range(1, 9))
+
+
+def test_leaving_the_waiting_room_frees_the_place():
+    table = ai_table("w", "w", rules={"tableSize": 7})
+    for i in range(7):
+        wait_for_place(table, f"p{i}")
+
+    forget(table, "p6")
+    del table.clients["p6"]
+    wait_for_place(table, "late")
+
+    assert "late" in _owners(table) and len(table.places) == 7
+
+
+def test_a_host_whose_phone_sleeps_in_the_waiting_room_keeps_their_place():
+    table = ai_table("w", "w", rules={"tableSize": 5})
+    table.host_client_id = "p0"
+    for i in range(5):
+        wait_for_place(table, f"p{i}")
+    for away in ("p0", "p2"):
+        step_away(table, away, OwnerState.DROPPED)
+
+    wait_for_place(table, "late")
+
+    # The table is full, so someone away makes way: anyone but the host.
+    assert "p0" in _owners(table) and "late" in _owners(table)
+    assert table.clients["p2"].waiting
+
+
+def test_a_newcomer_gets_a_new_place_before_anyone_away_loses_theirs():
+    table = ai_table("w", "w", rules={"tableSize": 7})
+    for i in range(5):
+        wait_for_place(table, f"p{i}")
+    step_away(table, "p0", OwnerState.DROPPED)
+
+    wait_for_place(table, "late")
+
+    assert "p0" in _owners(table) and len(table.places) == 6
 
 
 def test_a_player_who_drops_while_sitting_out_is_not_dealt_in():
@@ -293,7 +269,7 @@ def test_a_player_who_drops_while_sitting_out_is_not_dealt_in():
     _play(table)
     _next(table)
     assert table.seat_of_place(dealer) is None and dealer.owner == away
-    assert place_state(table, dealer) == "watching"
+    assert place_state(table, dealer) == "away"
     # Back before the next deal, they are dealt into it.
     assert come_back(table, away) is None
     _play(table)
@@ -340,7 +316,7 @@ async def test_a_disconnect_while_sitting_out_marks_the_place_away(monkeypatch):
     await table.disconnect_tasks[dealer.owner]
 
     assert dealer.owner_state is OwnerState.DROPPED
-    assert not table.plays_next_deal(dealer)
+    assert not plays_next_deal(table, dealer)
     assert notices == []  # no seat changed hands
 
 
@@ -391,3 +367,28 @@ async def test_only_the_host_changes_the_size(client):
     r = await _resize(client, table, "p1", 6)
 
     assert r.status_code == 403
+
+
+@pytest.mark.parametrize("size", [5, 6, 7, 8])
+@pytest.mark.parametrize("who", range(8))
+def test_taking_over_a_held_place_restarts_the_scores(size, who):
+    if who >= size:
+        pytest.skip("no such player")
+    table = _table(size=size, humans=size)
+    table.host_client_id = "p1" if who == 0 else "p0"  # the host is here
+    _play(table)
+    wait_for_place(table, "late")
+    step_away(table, f"p{who}", OwnerState.DROPPED)
+    _next(table)  # held for them through this hand
+    _play(table)
+    assert len(table.score_segments) == 1
+
+    _next(table)
+
+    # At the deal they get the place, whether or not they sit it out.
+    late = table.place_of("late")
+    assert late is not None
+    assert len(table.score_segments) == 2 and table.running_scores == {}
+    columns = [c["name"] for c in table.score_segments[-1]["columns"]]
+    assert "late" in columns and f"p{who}" not in columns
+    assert late.column == table.score_column_key("late")

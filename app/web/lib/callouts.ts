@@ -1,5 +1,5 @@
 import type { TableStateMsg } from "./types";
-import { placeAtSeat } from "./places";
+import { placeAtSeat, spokenName } from "./places";
 
 export interface TrickCompleteEvent {
   cards: string[];
@@ -61,7 +61,8 @@ export function diffCallouts(
 
   const getPickerName = () => {
     const seat = next.view?.picker;
-    return placeAtSeat(next.table, seat)?.name || `Seat ${seat}`;
+    const place = placeAtSeat(next.table, seat);
+    return place ? spokenName(place) : `Seat ${seat}`;
   };
 
   let phase: PhaseCallout | null = null;

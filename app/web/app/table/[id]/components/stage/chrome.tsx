@@ -104,8 +104,7 @@ export function RingChip({
         <div
           className={`${styles.chipName} ${compact ? styles.chipNameSm : ""}`}
           title={[
-            seat.name,
-            seat.standingInFor && `playing for ${seat.standingInFor}`,
+            seat.standIn ? `The AI plays for ${seat.name}` : seat.name,
             seat.leaving && "leaving after this hand",
           ]
             .filter(Boolean)
@@ -116,7 +115,6 @@ export function RingChip({
         {!compact && (
           <div className={ds.overline} style={{ fontSize: 9 }}>
             Seat {seat.absSeat}
-            {seat.standingInFor && ` · for ${seat.standingInFor}`}
             {seat.leaving && " · leaving"}
           </div>
         )}

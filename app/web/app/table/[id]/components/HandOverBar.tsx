@@ -15,6 +15,8 @@ interface HandOverBarProps {
   /** The last-trick button, set on mobile, where the status line that holds
    * it in play is gone between hands. */
   lastTrick?: React.ReactNode;
+  /** You sit out the next hand: said before it is dealt. */
+  note?: string | null;
   /** Names of the others typing in the chat, shown to the host so the
    * next deal doesn't cut a conversation off. */
   typing?: string[];
@@ -36,6 +38,7 @@ export default function HandOverBar({
   onCloseTable,
   onLeave,
   lastTrick,
+  note,
   typing = [],
 }: HandOverBarProps) {
   const [confirmClose, setConfirmClose] = useState(false);
@@ -68,6 +71,7 @@ export default function HandOverBar({
           <span className={styles.waitingHost}>{waitingForDeal(table)}</span>
         )}
       </div>
+      {note && <span className={styles.note}>{note}</span>}
       <div className={styles.secondary}>
         {/* Hidden while the close is confirmed, to keep the buttons on one
             line on a phone: cancelling brings it back. */}

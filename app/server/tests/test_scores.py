@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from server.runtime.dealing import new_game_for_table
 from server.runtime.models import OwnerState, Table
-from server.runtime.places import come_back, forget, pass_the_deal, step_away
+from server.runtime.next_deal import pass_the_deal
+from server.runtime.places import come_back, forget, step_away
 from server.runtime.scores import assign_score_columns
 from server.runtime.seats import GAME_SEATS
 from server.runtime.table_view import public_table

@@ -17,7 +17,7 @@ from server.runtime.departures import LEFT_WS_CODE
 from server.runtime.lifecycle import finish_hand
 from server.runtime.manager import tables
 from server.runtime.models import ClientConn, Table
-from server.runtime.places import give_back
+from server.runtime.places import forget
 from server.runtime.table_view import public_table
 from server.tests.table_setup import ai_table, by_seat, sit
 
@@ -188,7 +188,7 @@ async def test_leaving_host_hands_off_to_a_staying_player(client):
 
 async def test_leaving_host_with_no_one_to_take_over(client):
     table = _table_in_play()
-    give_back(table, "guest")
+    forget(table, "guest")
     del table.clients["guest"]
     table.clients["host"].leave_after_hand = True
 

@@ -75,12 +75,8 @@ async def next_hand(
     """Pass the deal to the next player and deal them a hand.
 
     One step, so a refusal leaves the finished hand exactly as it was: the
-    host is told why and can try again, and no one's seat has moved.
-
-    A host who isn't seated is sat back down first: dealing on means they
-    mean to play. The AI may hold their seat because their phone slept on
-    the hand summary (and this request beat their reconnect), or the turn
-    clock moved them out, or host passed to someone watching.
+    host is told why and can try again, and no one's seat has moved. A host
+    who was away is back in: dealing on means they mean to play.
     """
     try:
         table = tables.get_table(table_id)

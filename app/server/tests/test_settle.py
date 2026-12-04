@@ -17,7 +17,7 @@ from server.runtime.ai_loop import schedule_ai_turns
 from server.runtime.dealing import new_game_for_table
 from server.runtime.manager import tables
 from server.runtime.models import Table
-from server.runtime.places import give_back
+from server.runtime.places import forget
 from server.runtime.settle import settle_hand
 from server.services.persistence import games as games_hooks
 from server.tests.recording_pool import RecordingConn, RecordingPool
@@ -240,7 +240,7 @@ def _ai_plays_every_seat(monkeypatch, table: Table) -> None:
     """Both humans have left and the AI holds their seats, so the AI turn
     loop plays the whole hand; its pauses are dropped."""
     for seat in (2, 3):
-        give_back(table, f"h{seat}")
+        forget(table, f"h{seat}")
     for name in (
         "AI_PLAY_PAUSE_SECONDS",
         "AI_PASS_PAUSE_SECONDS",

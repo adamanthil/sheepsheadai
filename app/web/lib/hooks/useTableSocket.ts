@@ -1,5 +1,10 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import type { ChatMessage, TableStateMsg, TableView } from "../types";
+import type {
+  ChatMessage,
+  TableStateMsg,
+  TableView,
+  ViewerStanding,
+} from "../types";
 import { apiFetch, wsSubprotocols, wsUrl } from "../api";
 import { HttpStatusError } from "../apiError";
 import { reportCaught } from "../reportCaught";
@@ -9,6 +14,12 @@ import { parseWsMessage } from "../wsMessages";
 import { diffCallouts } from "../callouts";
 import { applyPendingMove, isPredicted, type PendingMove } from "../optimistic";
 import { applyTyping, dropStale, type Typist } from "../typing";
+
+export interface TableUpdate {
+  table: TableView;
+  isHost?: boolean;
+  you?: ViewerStanding;
+}
 
 export interface TableSocketCallbacks {
   /** A trick was taken. ``shownForMs`` is how long it has already been on
@@ -27,7 +38,7 @@ export interface TableSocketCallbacks {
   onTableClosed?: () => void;
   onLobbyEvent?: (message: string) => void;
   /** Fired on table_update messages (waiting room seat/rules changes). */
-  onTableUpdate?: (table: TableView, isHost?: boolean) => void;
+  onTableUpdate?: (update: TableUpdate) => void;
   /** A REST action or the socket failed in a way the user should see. */
   onError?: (message: string) => void;
 }
@@ -271,12 +282,17 @@ export function useTableSocket(
           }
         } else if (data.type === "table_update") {
           const tbl = data.table;
-          callbacksRef.current?.onTableUpdate?.(tbl, data.isHost);
-          // isHost rides along so a host handoff shows up without waiting
-          // for the next state message.
+          callbacksRef.current?.onTableUpdate?.(data);
+          // Your standing and host ride along, so a change to either shows
+          // up without waiting for the next state message.
           setLastState((prev: TableStateMsg | null) =>
             prev
-              ? { ...prev, table: tbl, isHost: data.isHost ?? prev.isHost }
+              ? {
+                  ...prev,
+                  table: tbl,
+                  isHost: data.isHost ?? prev.isHost,
+                  you: data.you ?? prev.you,
+                }
               : prev,
           );
         } else if (data.type === "chat:init") {
@@ -491,7 +507,7 @@ export function useTableSocket(
   );
 
   /** Sit out from the next deal on, or be dealt back in. Without a place
-   * of your own, gives up the wait for a seat (Just watch) or asks for one. */
+   * of your own, stop waiting for one (Just watch), or start. */
   const setDealOut = useCallback(
     (on: boolean) => post("deal_out", { on }, "Couldn’t change that"),
     [post],

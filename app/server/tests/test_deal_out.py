@@ -14,22 +14,21 @@ import server.runtime.dealing as dealing
 from server.api.auth import PlayerIdentity, current_player
 from server.runtime.manager import tables
 from server.runtime.models import OwnerState, Place, SitOut, Table
+from server.runtime.next_deal import pass_the_deal, seat_first_deal
 from server.runtime.occupants import Occupant
 from server.runtime.places import (
-    PlaceRefused,
     come_back,
     deal_out,
-    may_reclaim_seat,
-    pass_the_deal,
-    seat_the_deal,
+    forget,
+    seats_open_to,
     step_away,
     take_over,
     time_out,
 )
 from server.runtime.scores import assign_score_columns
-from server.runtime.table_view import place_state, public_table
+from server.runtime.table_view import place_state, public_table, viewer_standings
 from server.runtime.views import record_hand_result
-from server.tests.table_setup import ai_table, by_seat, sit
+from server.tests.table_setup import ai_table, by_seat, sit, wait_for_place
 from sheepshead.game import turns
 
 
@@ -109,7 +108,7 @@ async def test_a_player_dealt_out_has_the_ai_stand_in_and_keeps_their_total(clie
     r = await _post(client, table, "g1", "deal_out", on=True)
     assert r.status_code == 200, r.text
     # Still in the hand being shown; out from the next one.
-    assert public_table(table)["places"][0]["dealtOutNext"] is True
+    assert viewer_standings(table)["g1"]["dealtOutNext"] is True
     r = await _post(client, table, "host", "next-hand")
     assert r.status_code == 200, r.text
 
@@ -177,35 +176,78 @@ def test_a_player_still_away_at_the_deal_is_dealt_out():
 def test_a_newcomer_cannot_take_a_dealt_out_players_place():
     table = _finished_table()
     deal_out(table, "g1", True)
-    pass_the_deal(table)
     held = table.place_of("g1")
 
-    sit(table, None, "late")
-    deal_out(table, "late", False)
+    wait_for_place(table, "late")
+    pass_the_deal(table)
 
-    promised = next(p for p in table.places if p.incoming == "late")
-    assert promised is not held and promised.owner is None
+    assert table.place_of("g1") is held
+    assert table.seat_of("late") is not None
 
 
 def test_just_watch_gives_up_the_wait_for_a_seat():
     table = _finished_table()
-    sit(table, None, "late")
-    deal_out(table, "late", False)
-    assert any(p.incoming == "late" for p in table.places)
+    wait_for_place(table, "late")
 
     deal_out(table, "late", True)
+    pass_the_deal(table)
 
-    assert all(p.incoming is None for p in table.places)
+    assert table.place_of("late") is None
 
 
-def test_no_seat_to_ask_for_at_a_full_table():
+def test_at_a_full_table_a_newcomer_is_in_line():
     table = _finished_table(humans=5)
-    sit(table, None, "late")
+    wait_for_place(table, "first")
+    wait_for_place(table, "second")
+    pass_the_deal(table)
+    assert table.place_of("first") is None
 
-    with pytest.raises(PlaceRefused) as refused:
-        deal_out(table, "late", False)
+    forget(table, "g1")
+    del table.clients["g1"]
+    assert [w["placeDue"] for w in public_table(table)["waiting"]] == [True, False]
+    pass_the_deal(table)
 
-    assert refused.value.reason == "table_full"
+    assert table.seat_of("first") is not None
+    assert table.place_of("second") is None
+
+
+def test_an_away_players_place_is_held_for_one_whole_hand():
+    table = _finished_table(humans=5)
+    wait_for_place(table, "late")
+    step_away(table, "g1", OwnerState.DROPPED)
+
+    pass_the_deal(table)
+    _play_a_hand(table)
+    assert table.place_of("g1") is not None and table.place_of("late") is None
+    # They are told whose place it is, should they not be back.
+    assert viewer_standings(table)["late"]["placeHeldFor"] == "g1"
+
+    pass_the_deal(table)
+    assert table.place_of("g1") is None and table.seat_of("late") is not None
+    # And whoever lost it is in line for the next one.
+    assert table.clients["g1"].waiting
+
+
+def test_an_away_player_keeps_their_place_while_nobody_needs_it():
+    table = _finished_table()
+    step_away(table, "g1", OwnerState.DROPPED)
+
+    for _ in range(4):
+        pass_the_deal(table)
+        _play_a_hand(table)
+
+    assert come_back(table, "g1") is not None
+
+
+def test_a_hand_always_has_someone_in_it():
+    # The host sits out, and the only other player drops.
+    table = _finished_table()
+    deal_out(table, "host", True)
+    step_away(table, "g1", OwnerState.DROPPED)
+
+    pass_the_deal(table)
+
+    assert table.seat_of("host") is not None
 
 
 def _ring_table(owners: list[str]) -> Table:
@@ -243,7 +285,7 @@ def test_past_five_a_dealt_out_player_just_watches():
 
     place = table.place_of("c")
     assert place is not None and table.seat_of_place(place) is None
-    assert place_state(table, place) == "watching"
+    assert place_state(table, place) == "dealt_out"
     # Five others play, so nobody sits out in turn.
     assert table.dealer is not None and table.seat_of_place(table.dealer) == 5
 
@@ -278,7 +320,7 @@ def test_a_player_whose_connection_dropped_before_the_first_deal_keeps_their_sea
     sit(table, 2, "gone")
     step_away(table, "gone", OwnerState.DROPPED)
 
-    seat_the_deal(table, table.dealer or table.places[-1])
+    seat_first_deal(table)
 
     # The AI plays their hand until they are back, when it is theirs.
     assert table.lineup[2].owner == "gone" and table.lineup[2].ai_plays
@@ -293,7 +335,7 @@ def test_a_player_who_asked_out_before_ever_playing_leaves_a_plain_ai_seat():
     sit(table, 2, "out")
     deal_out(table, "out", True)
 
-    seat_the_deal(table, table.dealer or table.places[-1])
+    seat_first_deal(table)
 
     assert table.place_of("out") is None
     assert table.lineup[2].owner is None
@@ -329,12 +371,13 @@ async def test_the_first_hand_is_not_dealt_with_the_host_sitting_out(client):
 
 def test_a_timed_out_player_dealt_back_in_may_still_take_their_hand_back():
     table = _finished_table()
+    table.game = dealing.new_game_for_table(table)
     table.status = "playing"
     time_out(table, "g1")
 
     deal_out(table, "g1", False)
 
-    assert may_reclaim_seat(table, table.clients["g1"], 1)
+    assert seats_open_to(table, "g1") == [1]
 
 
 async def test_a_player_who_sat_out_by_choice_waits_for_the_next_deal(client):
@@ -347,7 +390,24 @@ async def test_a_player_who_sat_out_by_choice_waits_for_the_next_deal(client):
     deal_out(table, "g1", False)
 
     # The stand-in's hand is not theirs to take over.
-    assert not may_reclaim_seat(table, table.clients["g1"], 1)
+    assert seats_open_to(table, "g1") == []
+
+
+def test_sitting_down_mid_hand_then_out_keeps_the_place():
+    table = _finished_table()
+    wait_for_place(table, "late")
+    take_over(table, table.lineup[3], "late")
+    place = table.place_of("late")
+    deal_out(table, "late", True)
+
+    pass_the_deal(table)
+    assign_score_columns(table)
+    _play_a_hand(table)
+
+    # The AI plays it for them, toward a total of their own from here on.
+    assert place is not None and table.place_of("late") is place
+    assert place.column == table.score_column_key("late")
+    assert len(table.score_segments) == 2
 
 
 def test_a_place_left_for_another_seat_is_a_plain_ai_place_again():
@@ -361,5 +421,3 @@ def test_a_place_left_for_another_seat_is_a_plain_ai_place_again():
 
     assert left.owner is None and left.sits_out is None
     assert left.owner_state is OwnerState.PLAYING
-    public = {p["place"]: p for p in public_table(table)["places"]}
-    assert public[left.number]["dealtOutNext"] is False
