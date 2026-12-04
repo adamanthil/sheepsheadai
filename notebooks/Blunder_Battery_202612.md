@@ -628,8 +628,6 @@ over-takes are untouched), θ₅ teacher, plays at 0.25. Columns as in §8.4.
   the 600 decisions).
 - **Four decisions (0.6%) are skipped** because their worlds fall below the
   search's floor of 4 effective worlds, against one with plays weighted alone.
-- **Each decision's search still differs from the played-out value.** Wrong
-  cells where the named play is search's top choice are 2% to 15%.
 
 ## 10. The verdict, and why there is no stop rule
 
