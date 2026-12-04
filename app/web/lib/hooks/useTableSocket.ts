@@ -4,6 +4,7 @@ import { apiFetch, wsSubprotocols, wsUrl } from "../api";
 import { HttpStatusError } from "../apiError";
 import { reportCaught } from "../reportCaught";
 import { STORAGE_KEYS, localStore } from "../storage";
+import { refusalText } from "../refusals";
 import { parseWsMessage } from "../wsMessages";
 import { diffCallouts } from "../callouts";
 import { applyPendingMove, isPredicted, type PendingMove } from "../optimistic";
@@ -403,7 +404,7 @@ export function useTableSocket(
           withdraw();
           const j = await res.json().catch(() => ({}));
           callbacksRef.current?.onError?.(
-            `Action failed: ${j?.detail || res.status}`,
+            refusalText(j?.detail, "That move didn’t go through"),
           );
           return false;
         }
@@ -412,7 +413,9 @@ export function useTableSocket(
         withdraw();
         console.warn("action POST failed", err);
         reportCaught(err, "action post");
-        callbacksRef.current?.onError?.("Action failed: network error");
+        callbacksRef.current?.onError?.(
+          "That move didn’t go through. Check your connection",
+        );
         return false;
       }
     },
@@ -420,9 +423,9 @@ export function useTableSocket(
   );
 
   /** POST a table request; false (with the reason shown) when it failed.
-   * ``what`` names it in the error, e.g. "Close failed: not_host". */
+   * ``failed`` says what didn't happen, when the reason has no words. */
   const post = useCallback(
-    async (path: string, body: object, what: string): Promise<boolean> => {
+    async (path: string, body: object, failed: string): Promise<boolean> => {
       if (!tableId || !clientId) return false;
       try {
         const res = await apiFetch(`/api/tables/${tableId}/${path}`, {
@@ -431,16 +434,14 @@ export function useTableSocket(
         });
         if (!res.ok) {
           const j = await res.json().catch(() => ({}));
-          callbacksRef.current?.onError?.(
-            `${what}: ${j?.detail || res.status}`,
-          );
+          callbacksRef.current?.onError?.(refusalText(j?.detail, failed));
           return false;
         }
         return true;
       } catch (err) {
         console.warn(`${path} POST failed`, err);
         reportCaught(err, `${path} post`);
-        callbacksRef.current?.onError?.(`${what}: network error`);
+        callbacksRef.current?.onError?.(`${failed}. Check your connection`);
         return false;
       }
     },
@@ -448,14 +449,14 @@ export function useTableSocket(
   );
 
   const closeTable = useCallback(
-    () => post("close", {}, "Close failed"),
+    () => post("close", {}, "Couldn’t close the table"),
     [post],
   );
 
   /** Leave now: the AI takes the seat at once, instead of holding it for
    * a return as it does when the connection merely drops. */
   const leaveTable = useCallback(async () => {
-    const ok = await post("leave", {}, "Leave failed");
+    const ok = await post("leave", {}, "Couldn’t leave");
     if (ok && tableId) {
       localStore.removeItem(STORAGE_KEYS.clientId(tableId));
     }
@@ -463,35 +464,36 @@ export function useTableSocket(
   }, [post, tableId]);
 
   const setLeaveAfterHand = useCallback(
-    (on: boolean) => post("leave_after_hand", { on }, "Leave failed"),
+    (on: boolean) => post("leave_after_hand", { on }, "Couldn’t leave"),
     [post],
   );
 
   const setCloseAfterHand = useCallback(
-    (on: boolean) => post("close_after_hand", { on }, "Close failed"),
+    (on: boolean) =>
+      post("close_after_hand", { on }, "Couldn’t close the table"),
     [post],
   );
 
   const nextHand = useCallback(
-    () => post("next-hand", {}, "Next hand failed"),
+    () => post("next-hand", {}, "Couldn’t deal the next hand"),
     [post],
   );
 
   const takeSeat = useCallback(
-    (seat: number) => post("seat", { seat }, "Couldn't take seat"),
+    (seat: number) => post("seat", { seat }, "Couldn’t take that seat"),
     [post],
   );
 
   /** Host: how many may sit at the table, never fewer than are there. */
   const setTableSize = useCallback(
-    (size: number) => post("size", { size }, "Couldn't change the table size"),
+    (size: number) => post("size", { size }, "Couldn’t change the table size"),
     [post],
   );
 
   /** Sit out from the next deal on, or be dealt back in. Without a place
    * of your own, gives up the wait for a seat (Just watch) or asks for one. */
   const setDealOut = useCallback(
-    (on: boolean) => post("deal_out", { on }, "Couldn't change that"),
+    (on: boolean) => post("deal_out", { on }, "Couldn’t change that"),
     [post],
   );
 
@@ -500,7 +502,7 @@ export function useTableSocket(
       post(
         "kick",
         { target_client_id: targetClientId },
-        "Couldn't remove player",
+        "Couldn’t remove them",
       ),
     [post],
   );

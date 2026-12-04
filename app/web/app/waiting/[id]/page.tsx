@@ -12,6 +12,7 @@ import { useChatMutes } from "../../../lib/hooks/useChatMutes";
 import { useTypingSignal } from "../../../lib/hooks/useTypingSignal";
 import { useChatUnread } from "../../../lib/hooks/useChatUnread";
 import { STORAGE_KEYS, localStore } from "../../../lib/storage";
+import { refusalText } from "../../../lib/refusals";
 import { tableRoute } from "../../../lib/tableRoute";
 import styles from "./page.module.css";
 import { ChatPanel } from "../../components/chat";
@@ -58,6 +59,10 @@ export default function WaitingRoom() {
   const [allPassMode, setAllPassMode] = useState<AllPassMode>("leasters"); // "leasters" (default) or "doublers"
   const [scoringMode, setScoringMode] = useState<number>(1); // 1 = Double on the Bump (default), 0 = Symmetric
   const [callout, setCallout] = useState<string | null>(null);
+  const showCallout = useCallback((message: string, ms = 2500) => {
+    setCallout(message);
+    setTimeout(() => setCallout(null), ms);
+  }, []);
   // Mobile only: the chat is a full screen opened from the menu.
   const [chatOpen, setChatOpen] = useState(false);
 
@@ -122,16 +127,10 @@ export default function WaitingRoom() {
       if (rules.doubleOnTheBump !== undefined)
         setScoringMode(rules.doubleOnTheBump ? 1 : 0);
     },
-    onLobbyEvent: (msg) => {
-      setCallout(msg);
-      setTimeout(() => setCallout(null), 1800);
-    },
+    onLobbyEvent: (msg) => showCallout(msg, 1800),
     // "Server restarting…" before a deploy, or a refused action; held as
     // long as the table page holds it.
-    onError: (msg) => {
-      setCallout(msg);
-      setTimeout(() => setCallout(null), 2500);
-    },
+    onError: showCallout,
     onTableClosed: () => setCallout("Table closed"),
   });
 
@@ -167,13 +166,13 @@ export default function WaitingRoom() {
       });
       if (!res.ok) {
         const j = await res.json().catch(() => ({}));
-        setError(j?.detail || failed);
+        showCallout(refusalText(j?.detail, failed));
         return null;
       }
       return res;
     } catch (err) {
       reportCaught(err, `${path} post`);
-      setError(`${failed}: network error`);
+      showCallout(`${failed}. Check your connection`);
       return null;
     }
   }
@@ -183,7 +182,7 @@ export default function WaitingRoom() {
   function chooseSeat(seat: number) {
     setSeatPressed(seat);
     void seating.run(async () => {
-      const res = await postTable("seat", { seat }, "Seat selection failed");
+      const res = await postTable("seat", { seat }, "Couldn’t take that seat");
       if (!res) return false;
       setTable(await res.json());
       return true;
@@ -215,13 +214,13 @@ export default function WaitingRoom() {
         if (j?.detail === "not_host") {
           setNotice(hostOnly);
         } else {
-          setError(j?.detail || `Failed to update ${what}`);
+          showCallout(refusalText(j?.detail, `Couldn’t change the ${what}`));
         }
         return false;
       }
       return true;
     } catch {
-      setError(`Failed to update ${what}`);
+      showCallout(`Couldn’t change the ${what}. Check your connection`);
       return false;
     }
   }
@@ -266,7 +265,8 @@ export default function WaitingRoom() {
   function startGame() {
     void starting.run(
       async () => {
-        if (!(await postTable("start", {}, "Start failed"))) return false;
+        if (!(await postTable("start", {}, "Couldn’t deal the cards")))
+          return false;
         router.push(`/table/${params?.id}`);
         return true;
       },
@@ -279,7 +279,8 @@ export default function WaitingRoom() {
   function closeTable() {
     if (!params?.id || !clientId) return;
     void closing.run(
-      async () => (await postTable("close", {}, "Close failed")) !== null,
+      async () =>
+        (await postTable("close", {}, "Couldn’t close the table")) !== null,
       { hold: true },
     );
   }

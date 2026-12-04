@@ -77,6 +77,6 @@ test("a refused move goes back, with the reason", async ({ page }) => {
   );
   await pass.click();
 
-  await expect(page.getByText("Action failed: not_your_turn")).toBeVisible();
+  await expect(page.getByText("It isn’t your turn")).toBeVisible();
   await expect(pass).toBeVisible();
 });
