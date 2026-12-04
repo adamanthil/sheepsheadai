@@ -41,12 +41,8 @@ from sheepshead.agent import ppo
 from sheepshead.agent.ppo import PPOAgent
 from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, Game, turns
 from sheepshead.rl.training_utils import set_all_seeds
-from sheepshead.search.ismcts import (
-    ISMCTSConfig,
-    ISMCTSTeacher,
-    infer_head,
-    is_private_action,
-)
+from sheepshead.search.decisions import infer_head, is_private_action
+from sheepshead.search.ismcts import ISMCTSConfig, ISMCTSTeacher
 
 SEED = 20260810
 ARCH = "perceiver-shared-v2"
@@ -225,7 +221,7 @@ def capture() -> dict:
 def _world_record(pool_entry) -> dict:
     """Exact fingerprint of one built world: game state and weight as repr,
     per-seat memory tensor bytes as sha256."""
-    world, memory_snapshot, log_weight = pool_entry
+    world, memory_snapshot, log_weight = pool_entry[:3]
     return {
         "state": repr(
             {

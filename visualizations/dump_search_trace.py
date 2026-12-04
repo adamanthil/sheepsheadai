@@ -40,7 +40,8 @@ import torch
 from sheepshead.agent.observation import observation_for
 from sheepshead.agent.ppo import load_agent
 from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, Game, turns
-from sheepshead.search.ismcts import ISMCTSConfig, ISMCTSTeacher, is_private_action
+from sheepshead.search.decisions import is_private_action
+from sheepshead.search.ismcts import ISMCTSConfig, ISMCTSTeacher
 from sheepshead.training.distill_corpus import lead_features
 
 ROOT = Path(__file__).resolve().parent.parent

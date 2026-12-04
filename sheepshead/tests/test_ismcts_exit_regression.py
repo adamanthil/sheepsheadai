@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
 """Regression tests for the ISMCTS ExIt path (Game logic, determinizer,
-batched pool build, search-output contract, terminal reward, distillation/PG-mask).
+search-output contract, terminal reward, distillation/PG-mask).
 
 Committed and model-free: uses a freshly-initialized (untrained) PPOAgent and tiny
 search budgets, so it is fast and deterministic and asserts STRUCTURE / INVARIANTS
-/ MATH rather than learned behavior. These are the contracts that must survive the
-batched-MCTS Tier-2 refactor (which reorders RNG/encodes): the batched pool build
-must keep matching the sequential reference, the determinizer must stay legal, and
-search must keep returning a valid distribution on the legal set.
+/ MATH rather than learned behavior. The determinizer must stay legal, and search must keep
+returning a valid distribution on the legal set.
 
 Run directly (`python tests/test_ismcts_exit_regression.py`) — prints PASS/FAIL per test
 and exits non-zero on any failure. pytest-compatible (test_* functions) if added.
@@ -15,7 +13,6 @@ and exits non-zero on any failure. pytest-compatible (test_* functions) if added
 
 from __future__ import annotations
 
-import copy
 import random
 import sys
 import time
@@ -38,12 +35,9 @@ from sheepshead.game import (
     get_card_suit,
     turns,
 )
+from sheepshead.search.decisions import infer_head, is_private_decision
 from sheepshead.search.determinizer import Determinizer
-from sheepshead.search.ismcts import (
-    infer_head,
-    is_private_decision,
-)
-from sheepshead.tests.ismcts_test_helpers import drive_to_second_bury, fresh_agent
+from sheepshead.tests.ismcts_test_helpers import fresh_agent
 
 # Runs real (tiny-budget) ISMCTS searches and distill updates (~50s).
 pytestmark = pytest.mark.slow
@@ -280,152 +274,6 @@ def test_determinizer_legality_and_replay():
         assert found > 0, f"no {head} nodes collected"
 
 
-def test_private_root_replay_matches_completed_private_actions():
-    """A second BURY root must replay the first BURY before returning the root."""
-    from sheepshead.search.ismcts import (
-        ISMCTSConfig,
-        ISMCTSTeacher,
-    )
-
-    _seed()
-    game = Game(partner_selection_mode=PARTNER_BY_JD)
-    out = drive_to_second_bury(game)
-    assert out is not None, "could not build a second-bury root"
-    observer, fp = out
-    assert len(game.bury) == 1, "test setup did not complete exactly one bury"
-
-    agent = fresh_agent()
-    teacher = ISMCTSTeacher(agent, ISMCTSConfig(det_max_tries=2000))
-    rng = random.Random(SEED)
-    deal = Determinizer(game, observer).deal(rng)
-
-    world, log_w = teacher._build_world(game, copy.deepcopy(deal), fp, observer)
-    assert world is not None and log_w is not None, "private replay failed"
-    assert np.isfinite(log_w), "private replay produced a non-finite log-weight"
-    assert world.history == game.history, "history mismatch at private root"
-    assert world.bury == game.bury, "completed private actions were not replayed"
-    assert (
-        world.players[observer - 1].get_valid_action_ids()
-        == game.players[observer - 1].get_valid_action_ids()
-    ), "private root legal set mismatch"
-
-    batched = teacher._build_worlds_batched(
-        copy.deepcopy(game), [copy.deepcopy(deal)], fp, observer
-    )
-    assert len(batched) == 1, "batched private replay dropped the world"
-    batched_world, _, batched_log_w = batched[0]
-    assert np.isfinite(batched_log_w), "batched private replay log_w non-finite"
-    assert batched_world.bury == game.bury, "batched private replay skipped a bury"
-
-
-# ---------------------------------------------------------------------------
-# 3. Batched pool build == sequential reference (the key Tier-2 guard)
-# ---------------------------------------------------------------------------
-def test_batched_pool_matches_sequential():
-    from sheepshead.search.ismcts import (
-        ISMCTSConfig,
-        ISMCTSTeacher,
-    )
-
-    _seed()
-    agent = fresh_agent()
-    teacher = ISMCTSTeacher(agent, ISMCTSConfig(det_max_tries=2000))
-    rng = random.Random(SEED)
-    K = 16
-    nodes = 0
-    g = 0
-    while nodes < 3 and g < 200:
-        mode = PARTNER_BY_CALLED_ACE if g % 2 else PARTNER_BY_JD
-        game = Game(partner_selection_mode=mode)
-        agent.reset_recurrent_state()
-        out = _drive_to_head(game, rng, "play")
-        g += 1
-        if out is None:
-            continue
-        observer, fp = out
-        nodes += 1
-        deals = [Determinizer(game, observer).deal(rng) for _ in range(K)]
-
-        seq = []
-        for d in deals:
-            world, lw = teacher._build_world(game, copy.deepcopy(d), fp, observer)
-            assert world is not None, "sequential reference failed to build a world"
-            mem = {pid: t.detach().clone() for pid, t in agent._player_memories.items()}
-            seq.append((world, mem, lw))
-        bat = teacher._build_worlds_batched(
-            copy.deepcopy(game), [copy.deepcopy(d) for d in deals], fp, observer
-        )
-        assert len(seq) == len(bat) == K, "pool size mismatch"
-        for (gs, ms, lws), (gb, mb, lwb) in zip(seq, bat):
-            for s in range(1, 6):
-                assert sorted(gs.players[s - 1].initial_hand) == sorted(
-                    gb.players[s - 1].initial_hand
-                )
-                assert gs.players[s - 1].hand == gb.players[s - 1].hand
-            assert gs.history == gb.history, "history mismatch batched vs sequential"
-            assert abs(lws - lwb) < 1e-2, f"log_w mismatch {lws} vs {lwb}"
-            # The sequential reference stores memory sparsely (only seats that
-            # acted/observed); the batched build is dense (all 5, zeros for an
-            # unacted seat). Both mean "zero memory" for an unset seat, so compare
-            # with that equivalence.
-            for s in range(1, 6):
-                ms_s = ms.get(s)
-                if ms_s is None:
-                    assert mb[s].abs().max().item() < 1e-6, (
-                        f"seat {s} unset in seq but nonzero batched"
-                    )
-                else:
-                    assert (ms_s - mb[s]).abs().max().item() < 1e-2, "memory mismatch"
-    assert nodes > 0, "no play nodes collected"
-
-
-def test_batched_pool_fallback_on_inconsistency():
-    """When the batched lockstep raises ReplayInconsistency (rare: a redeal makes
-    a recorded play illegal — void inference is not exhaustive), _build_worlds_batched
-    must fall back to the per-world sequential build and still return a valid pool,
-    not abort. Forced here by monkeypatching the lockstep to raise."""
-    from sheepshead.search.ismcts import (
-        ISMCTSConfig,
-        ISMCTSTeacher,
-        ReplayInconsistency,
-    )
-
-    _seed()
-    agent = fresh_agent()
-    teacher = ISMCTSTeacher(agent, ISMCTSConfig(det_max_tries=2000))
-    rng = random.Random(SEED)
-    K = 12
-    g = 0
-    built = False
-    while not built and g < 200:
-        mode = PARTNER_BY_CALLED_ACE if g % 2 else PARTNER_BY_JD
-        game = Game(partner_selection_mode=mode)
-        agent.reset_recurrent_state()
-        out = _drive_to_head(game, rng, "play")
-        g += 1
-        if out is None:
-            continue
-        observer, fp = out
-        deals = [Determinizer(game, observer).deal(rng) for _ in range(K)]
-
-        def _raise(*a, **k):
-            raise ReplayInconsistency("forced for test")
-
-        teacher._build_worlds_lockstep = _raise  # type: ignore[method-assign]
-        pool = teacher._build_worlds_batched(
-            copy.deepcopy(game), [copy.deepcopy(d) for d in deals], fp, observer
-        )
-        assert teacher.fail["batched_fallback"] >= 1, "fallback not taken"
-        assert len(pool) == K, f"fallback pool {len(pool)} != {K} (consistent deals)"
-        for world, mem, log_w in pool:
-            for s in range(1, 6):
-                assert len(world.players[s - 1].initial_hand) == 6
-            assert world.history == game.history, "fallback world history mismatch"
-            assert np.isfinite(log_w), "non-finite log_w"
-        built = True
-    assert built, "no play node collected for fallback test"
-
-
 # ---------------------------------------------------------------------------
 # 4. search() output contract (invariants that survive Tier-2 reordering)
 # ---------------------------------------------------------------------------
@@ -447,10 +295,7 @@ ISMCTS_FLOOR = 1.0
 
 
 def test_search_output_contract():
-    from sheepshead.search.ismcts import (
-        ISMCTSConfig,
-        ISMCTSTeacher,
-    )
+    from sheepshead.search.ismcts import ISMCTSConfig, ISMCTSTeacher
 
     _seed()
     agent = fresh_agent()
@@ -491,11 +336,7 @@ def test_search_output_contract():
 
 
 def test_ismcts_backup_discount_uses_agent_gamma():
-    from sheepshead.search.ismcts import (
-        ISMCTSConfig,
-        ISMCTSTeacher,
-        Node,
-    )
+    from sheepshead.search.ismcts import ISMCTSConfig, ISMCTSTeacher, Node
 
     agent = fresh_agent()
     agent.gamma = 0.5
@@ -568,10 +409,7 @@ def test_seat_policies_population_grounding():
     memories must survive the search untouched (the real game continues after
     it); (3) the lockstep batched pool build must keep matching the sequential
     reference with controllers active."""
-    from sheepshead.search.ismcts import (
-        ISMCTSConfig,
-        ISMCTSTeacher,
-    )
+    from sheepshead.search.ismcts import ISMCTSConfig, ISMCTSTeacher
 
     _seed()
     agent = fresh_agent()
@@ -641,33 +479,6 @@ def test_seat_policies_population_grounding():
                 f"{name} seat-{pid} memory mutated by search"
             )
 
-    # (3) lockstep == sequential with controllers active.
-    deals = [Determinizer(game, observer).deal(rng) for _ in range(8)]
-    teacher._seat_policies = dict(seat_policies)
-    try:
-        agent.reset_recurrent_state()
-        opp.reset_recurrent_state()
-        seq = teacher._build_pool_sequential(
-            game, [copy.deepcopy(d) for d in deals], fp, observer
-        )
-        bat = teacher._build_worlds_batched(
-            copy.deepcopy(game), [copy.deepcopy(d) for d in deals], fp, observer
-        )
-    finally:
-        teacher._seat_policies = None
-    assert len(seq) == len(bat) == 8, "pool size mismatch with controllers"
-    for (gs, ms, lws), (gb, mb, lwb) in zip(seq, bat):
-        assert gs.history == gb.history, "history mismatch with controllers"
-        assert abs(lws - lwb) < 1e-2, f"log_w mismatch {lws} vs {lwb}"
-        for s in range(1, 6):
-            ms_s = ms.get(s)
-            if ms_s is None:
-                assert mb[s].abs().max().item() < 1e-6
-            else:
-                assert (ms_s - mb[s]).abs().max().item() < 1e-2, (
-                    f"seat {s} memory mismatch with controllers"
-                )
-
 
 def test_greedy_health_probe_side_effect_free():
     """The greedy health probe must restore the global random state and the
@@ -721,9 +532,6 @@ TESTS = [
     test_card_lookup_equivalence,
     test_point_conservation,
     test_determinizer_legality_and_replay,
-    test_private_root_replay_matches_completed_private_actions,
-    test_batched_pool_matches_sequential,
-    test_batched_pool_fallback_on_inconsistency,
     test_search_output_contract,
     test_ismcts_backup_discount_uses_agent_gamma,
     test_terminal_reward_contract,

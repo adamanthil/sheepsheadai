@@ -520,10 +520,7 @@ def main() -> int:
 
     teacher = None
     if not (args.no_search and args.no_belief_mc):
-        from sheepshead.search.ismcts import (
-            ISMCTSConfig,
-            ISMCTSTeacher,
-        )
+        from sheepshead.search.ismcts import ISMCTSConfig, ISMCTSTeacher
 
         cfg = ISMCTSConfig()
         cfg.iters = {k: args.iters for k in cfg.iters}
