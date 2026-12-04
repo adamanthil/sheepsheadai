@@ -27,6 +27,7 @@ from server.runtime.places import (
     time_out,
 )
 from server.runtime.scores import assign_score_columns
+from server.runtime.table_view import place_state, public_table
 from server.runtime.views import record_hand_result
 from server.tests.table_setup import ai_table, by_seat, sit
 from sheepshead.game import turns
@@ -96,7 +97,7 @@ async def _post(client, table: Table, cid: str, path: str, **body) -> httpx2.Res
 def _state_of(table: Table, cid: str) -> str:
     place = table.place_of(cid)
     assert place is not None
-    return table.place_state(place)
+    return place_state(table, place)
 
 
 async def test_a_player_dealt_out_has_the_ai_stand_in_and_keeps_their_total(client):
@@ -108,7 +109,7 @@ async def test_a_player_dealt_out_has_the_ai_stand_in_and_keeps_their_total(clie
     r = await _post(client, table, "g1", "deal_out", on=True)
     assert r.status_code == 200, r.text
     # Still in the hand being shown; out from the next one.
-    assert table.to_public_dict()["places"][0]["dealtOutNext"] is True
+    assert public_table(table)["places"][0]["dealtOutNext"] is True
     r = await _post(client, table, "host", "next-hand")
     assert r.status_code == 200, r.text
 
@@ -225,7 +226,7 @@ def _ring_table(owners: list[str]) -> Table:
 def test_past_five_the_dealer_sits_out():
     table = _ring_table(["a", "b", "c", "d", "e", "f"])
 
-    public = table.to_public_dict()
+    public = public_table(table)
     states = {p["ownerId"]: p["state"] for p in public["places"]}
     assert list(states.values()).count("dealing") == 1
     assert sum(1 for s in states.values() if s in ("dealt", "dealing")) == 6
@@ -242,7 +243,7 @@ def test_past_five_a_dealt_out_player_just_watches():
 
     place = table.place_of("c")
     assert place is not None and table.seat_of_place(place) is None
-    assert table.place_state(place) == "watching"
+    assert place_state(table, place) == "watching"
     # Five others play, so nobody sits out in turn.
     assert table.dealer is not None and table.seat_of_place(table.dealer) == 5
 
@@ -360,5 +361,5 @@ def test_a_place_left_for_another_seat_is_a_plain_ai_place_again():
 
     assert left.owner is None and left.sits_out is None
     assert left.owner_state is OwnerState.PLAYING
-    public = {p["place"]: p for p in table.to_public_dict()["places"]}
+    public = {p["place"]: p for p in public_table(table)["places"]}
     assert public[left.number]["dealtOutNext"] is False

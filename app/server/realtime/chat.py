@@ -10,6 +10,7 @@ from fastapi import WebSocket
 
 from server.realtime.broadcast import broadcast_table_event, send_to_client
 from server.runtime.models import ClientConn, Table
+from server.runtime.table_view import public_table
 from server.runtime.views import json_default
 from sheepshead.game import CARD_FULL_NAMES
 
@@ -140,7 +141,7 @@ async def post_presence_notice(
             {
                 "type": "lobby_event",
                 "message": f"{conn.display_name} {event}",
-                "table": table.to_public_dict(),
+                "table": public_table(table),
             },
         )
 

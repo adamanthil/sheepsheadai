@@ -26,6 +26,7 @@ from server.realtime.chat import add_chat_message, broadcast_chat_append
 from server.runtime.host import announce_new_host, pass_host
 from server.runtime.models import ClientConn, Table
 from server.runtime.places import forget
+from server.runtime.table_view import public_table
 from server.runtime.views import json_default
 
 # Close code for a player's tabs once they have left; the client treats it
@@ -61,7 +62,7 @@ async def see_off_departures(table: Table) -> None:
     farewell = {
         "type": "left_after_hand",
         "tableId": table.id,
-        "table": table.to_public_dict(),
+        "table": public_table(table),
     }
     await _see_off(table, departed, new_host, "left after the hand", farewell)
 

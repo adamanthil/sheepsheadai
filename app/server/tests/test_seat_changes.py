@@ -17,6 +17,7 @@ from server.runtime.manager import tables
 from server.runtime.models import OwnerState, Table
 from server.runtime.places import step_away, take_over, time_out
 from server.runtime.seats import GAME_SEATS
+from server.runtime.table_view import public_table
 from server.services.persistence.sessions import hash_token
 from server.tests.table_setup import ai_table, by_seat, sit
 
@@ -173,7 +174,7 @@ async def test_public_table_marks_human_dealt_seats_untakeable():
     table, _, _ = _table_in_play()
     _with_human_dealt_ai_seat(table)
 
-    takeable = by_seat(table.to_public_dict(), "takeable")
+    takeable = by_seat(public_table(table), "takeable")
 
     assert takeable == {1: True, 2: False, 3: False, 4: True, 5: True}
 
@@ -205,7 +206,7 @@ async def test_mid_hand_joiner_waits_for_the_deal_when_no_ai_seat_is_free_now(
     cid = joined["client_id"]
     assert table.seat_of(cid) is None
     assert table.lineup[1].incoming == cid
-    assert not by_seat(table.to_public_dict(), "takeable")[1]
+    assert not by_seat(public_table(table), "takeable")[1]
     assert [table.seats[i] for i in (1, 3, 4, 5)] == ["ai1", "ai3", "ai4", "ai5"]
 
 

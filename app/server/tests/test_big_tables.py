@@ -28,6 +28,7 @@ from server.runtime.places import (
     step_away,
 )
 from server.runtime.scores import assign_score_columns
+from server.runtime.table_view import place_state, public_table
 from server.runtime.views import record_hand_result
 from server.tests.table_setup import ai_table, sit
 from sheepshead.game import turns
@@ -112,7 +113,7 @@ def test_a_late_joiner_sits_at_the_dealers_right_and_starts_from_zero():
     assert late is not None
     # Just before the dealer in deal order: they deal last in the round.
     assert table.places.index(late) == table.places.index(dealer) - 1
-    assert table.place_state(late) == "joining"
+    assert place_state(table, late) == "joining"
 
     _next(table)
     _play(table)
@@ -151,7 +152,7 @@ def test_a_player_leaving_a_big_table_takes_their_place_with_them():
     del table.clients[owner]
 
     # It stays for the hand on the table, then goes.
-    assert seated in table.places and table.place_state(seated) == "left"
+    assert seated in table.places and place_state(table, seated) == "left"
     _next(table)
     assert seated not in table.places and len(table.places) == 5
     # Their column stays in the scores, its total kept.
@@ -228,7 +229,7 @@ def test_just_watch_never_leaves_fewer_than_five_places():
 
     # The newcomer's place stays as an AI's: the next hand needs it.
     assert table.place_of("late") is None and len(table.live_places) == 5
-    table.to_public_dict()
+    public_table(table)
     _play(table)
     _next(table)
     assert len(table.places) == 5 and len(table.lineup) == 5
@@ -243,7 +244,7 @@ def test_nobody_takes_the_seat_of_a_place_on_its_way_out():
 
     assert leaving.retired
     assert not table.seat_takeable(seat)
-    public = {p["place"]: p for p in table.to_public_dict()["places"]}
+    public = {p["place"]: p for p in public_table(table)["places"]}
     assert public[leaving.number]["takeable"] is False
 
 
@@ -259,7 +260,7 @@ def test_a_new_place_never_shares_a_number_with_one_on_its_way_out():
 
     numbers = [p.number for p in table.places]
     assert len(set(numbers)) == len(numbers)
-    public = table.to_public_dict()
+    public = public_table(table)
     dealing_now = [p for p in public["places"] if p["place"] == public["dealer"]]
     assert [p["state"] for p in dealing_now] == ["left"]
 
@@ -292,7 +293,7 @@ def test_a_player_who_drops_while_sitting_out_is_not_dealt_in():
     _play(table)
     _next(table)
     assert table.seat_of_place(dealer) is None and dealer.owner == away
-    assert table.place_state(dealer) == "watching"
+    assert place_state(table, dealer) == "watching"
     # Back before the next deal, they are dealt into it.
     assert come_back(table, away) is None
     _play(table)
@@ -372,7 +373,7 @@ async def test_the_host_raises_the_size_mid_game(client):
 
     assert r.status_code == 200, r.text
     assert table.size == 8
-    assert table.to_public_dict()["tableSize"] == 8
+    assert public_table(table)["tableSize"] == 8
 
 
 async def test_the_size_never_drops_below_the_places_taken(client):

@@ -75,6 +75,7 @@ from server.runtime.seating import (
     seat_over_ai,
 )
 from server.runtime.seats import DEALER_SEAT, GAME_SEATS
+from server.runtime.table_view import public_table
 from server.runtime.timing import NEW_TABLE_GRACE_SECONDS
 from server.services.persistence import accounts as accounts_db
 from server.services.persistence import players as players_db
@@ -139,7 +140,7 @@ async def create_table(request: Request, req: CreateTableRequest):
     # forever: the other autoclose triggers live in the ws connect/disconnect
     # paths. Give it a generous window to acquire its first connection.
     schedule_autoclose_if_no_humans(table, delay_seconds=NEW_TABLE_GRACE_SECONDS)
-    return {**table.to_public_dict(), "host_key": table.host_key}
+    return {**public_table(table), "host_key": table.host_key}
 
 
 @router.post("/api/tables/{table_id}/join", response_model=JoinTableResponse)
@@ -199,7 +200,7 @@ async def join_table(request: Request, table_id: str, req: JoinTableRequest):
                 "player_id": str(player_uuid),
                 "session_token": session_token,
                 "is_host": existing.client_id == table.host_client_id,
-                "table": table.to_public_dict(),
+                "table": public_table(table),
             }
         table.clients[client_id] = conn
         if (
@@ -250,7 +251,7 @@ async def join_table(request: Request, table_id: str, req: JoinTableRequest):
         # store it and send it as Authorization: Bearer from then on.
         "session_token": session_token,
         "is_host": client_id == table.host_client_id,
-        "table": table.to_public_dict(),
+        "table": public_table(table),
     }
 
 
@@ -310,7 +311,7 @@ async def choose_seat(
         await broadcast_table_state(table)
         schedule_ai_turns(table)
 
-    return table.to_public_dict()
+    return public_table(table)
 
 
 @router.patch("/api/tables/{table_id}/rules", response_model=RulesUpdateResponse)

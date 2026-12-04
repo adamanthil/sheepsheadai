@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 
 from server.runtime.models import Table
 from server.runtime.places import forget
+from server.runtime.table_view import public_table
 from server.runtime.timing import STALE_CLIENT_SECONDS
 
 # DoS backstop: hard ceiling on concurrently open tables. Each table holds an
@@ -79,7 +80,7 @@ class TableManager:
         return self.tables[table_id]
 
     def list_tables(self) -> List[Dict[str, Any]]:
-        return [t.to_public_dict() for t in self.tables.values()]
+        return [public_table(t) for t in self.tables.values()]
 
     def delete_table(self, table_id: str) -> None:
         if table_id in self.tables:

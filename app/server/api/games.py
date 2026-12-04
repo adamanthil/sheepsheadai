@@ -29,6 +29,7 @@ from server.runtime.dealing import (
 )
 from server.runtime.lifecycle import finish_hand, is_draining
 from server.runtime.manager import tables
+from server.runtime.table_view import public_table
 from server.runtime.turn_timer import cancel_turn_timer
 from server.runtime.views import (
     get_actor_seat,
@@ -60,7 +61,7 @@ async def start_game(
     require_host(table, req.client_id, identity)
 
     await _deal_or_refuse(deal_first_hand(table))
-    return table.to_public_dict()
+    return public_table(table)
 
 
 @router.post("/api/tables/{table_id}/next-hand", response_model=TablePublic)
@@ -91,7 +92,7 @@ async def next_hand(
     require_host(table, req.client_id, identity)
 
     await _deal_or_refuse(deal_next_hand(table))
-    return table.to_public_dict()
+    return public_table(table)
 
 
 # A refusal is a 400 unless the request raced the table's own state.

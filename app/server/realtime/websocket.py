@@ -35,6 +35,7 @@ from server.runtime.seating import (
     cancel_disconnect_task,
     schedule_ai_replacement_for_disconnected_human,
 )
+from server.runtime.table_view import public_table
 from server.runtime.views import json_default
 from server.services.persistence import players as players_db
 from server.services.persistence.pool import DB_UNAVAILABLE, get_db_pool
@@ -213,7 +214,7 @@ async def _serve_connection(
             json.dumps(
                 {
                     "type": "table_update",
-                    "table": table.to_public_dict(),
+                    "table": public_table(table),
                     "isHost": client_id == table.host_client_id,
                 },
                 default=json_default,

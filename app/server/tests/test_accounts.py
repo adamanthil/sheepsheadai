@@ -318,6 +318,7 @@ async def test_password_reset_signs_out_everywhere(client, outbox):
 
 async def test_badge_shows_only_once_verified_and_without_rejoin(client, outbox):
     from server.runtime.manager import tables
+    from server.runtime.table_view import public_table
     from server.tests.table_setup import by_seat
 
     created = await client.post("/api/tables", json={"name": "badge"})
@@ -355,7 +356,7 @@ async def test_badge_shows_only_once_verified_and_without_rejoin(client, outbox)
     await client.post(
         "/api/account/verify", json={"token": await _emailed_token(outbox)}
     )
-    table = tables.get_table(table_id).to_public_dict()
+    table = public_table(tables.get_table(table_id))
     assert by_seat(table, "account")[seat] == username
     # The seat keeps showing the in-game name, not the username.
     assert by_seat(table, "name")[seat] == "Bea"

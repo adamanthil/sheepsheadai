@@ -7,6 +7,7 @@ from server.runtime.models import OwnerState, Table
 from server.runtime.places import come_back, forget, pass_the_deal, step_away
 from server.runtime.scores import assign_score_columns
 from server.runtime.seats import GAME_SEATS
+from server.runtime.table_view import public_table
 from server.runtime.views import record_hand_result
 from server.tests.table_setup import ai_table, by_seat, sit
 from sheepshead.game import turns
@@ -64,7 +65,7 @@ def test_columns_follow_their_players_round_the_table():
     first, second = table.results_history
     assert second["segment"] == 0
     assert first["bySeat"][2]["column"] == second["bySeat"][1]["column"] == "p-ann"
-    assert by_seat(table.to_public_dict(), "total")[1] == (
+    assert by_seat(public_table(table), "total")[1] == (
         first["bySeat"][2]["score"] + second["bySeat"][1]["score"]
     )
 
@@ -100,7 +101,7 @@ def test_a_newcomer_dealt_in_opens_a_new_block_from_zero():
     _play_hand(table)
     sit(table, 4, "bob", display_name="Bob", player_id="p-bob")
     # Seated between hands: Bob shows 0, not AI 4's total.
-    assert by_seat(table.to_public_dict(), "total")[4] == 0
+    assert by_seat(public_table(table), "total")[4] == 0
     _next_deal(table)
 
     assert len(table.score_segments) == 2
@@ -112,7 +113,7 @@ def test_a_newcomer_dealt_in_opens_a_new_block_from_zero():
         "Bob",
         "AI 5",
     ]
-    assert by_seat(table.to_public_dict(), "total") == {i: 0 for i in GAME_SEATS}
+    assert by_seat(public_table(table), "total") == {i: 0 for i in GAME_SEATS}
     _play_hand(table)
     assert table.results_history[-1]["segment"] == 1
 

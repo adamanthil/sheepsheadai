@@ -14,6 +14,7 @@ from uuid import UUID
 import asyncpg
 
 from server.runtime.seats import GAME_SEATS
+from server.runtime.table_view import sit_outs, stands_in_for
 from server.services.persistence.cards import upsert_cardset
 from server.services.persistence.pool import DB_UNAVAILABLE, get_ai_player_id
 from sheepshead.game import DECK_IDS, Game
@@ -80,7 +81,7 @@ async def persist_started_game(
                 new_gp_is_ai: Dict[int, bool] = {}
                 for seat in GAME_SEATS:
                     place = table.lineup[seat]
-                    stand_in_for = table.stands_in_for(place)
+                    stand_in_for = stands_in_for(table, place)
                     occ_id = table.seats.get(seat)
                     occ = table.occupants.get(occ_id) if occ_id else None
                     is_ai = bool(occ and occ.is_ai)
@@ -148,9 +149,9 @@ async def persist_started_game(
                     new_gp_is_ai[seat] = is_ai
 
                 # Everyone at the table who isn't playing a seat, and why.
-                sit_outs = [
+                sit_out_rows = [
                     (UUID(game_id), player, number, reason)
-                    for client_id, number, reason in table.sit_outs()
+                    for client_id, number, reason in sit_outs(table)
                     if (player := _player_uuid(table.clients[client_id]))
                 ]
                 await conn.executemany(
@@ -158,7 +159,7 @@ async def persist_started_game(
                     INSERT INTO game_sit_out (game_id, player_id, place, reason)
                     VALUES ($1, $2, $3, $4)
                     """,
-                    sit_outs,
+                    sit_out_rows,
                 )
 
         # Only update table state after the transaction commits successfully.

@@ -18,6 +18,7 @@ from server.runtime.lifecycle import finish_hand
 from server.runtime.manager import tables
 from server.runtime.models import ClientConn, Table
 from server.runtime.places import give_back
+from server.runtime.table_view import public_table
 from server.tests.table_setup import ai_table, by_seat, sit
 
 
@@ -85,7 +86,7 @@ async def test_guest_leaves_when_the_hand_ends(client):
         headers=_as(guest),
     )
     assert r.status_code == 200, r.text
-    assert by_seat(table.to_public_dict(), "leavingAfterHand")[2] is True
+    assert by_seat(public_table(table), "leavingAfterHand")[2] is True
     # Nothing happens until the hand is over.
     assert table.seats[2] == "guest"
 
@@ -208,7 +209,7 @@ async def test_host_closes_the_table_after_the_hand(client):
         headers=_as(host),
     )
     assert r.status_code == 200, r.text
-    assert table.to_public_dict()["closingAfterHand"] is True
+    assert public_table(table)["closingAfterHand"] is True
 
     await finish_hand(table)
     for _ in range(20):

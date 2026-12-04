@@ -8,6 +8,7 @@ from typing import Any, Dict, Optional
 from fastapi import WebSocketDisconnect
 
 from server.runtime.models import ClientConn, Table
+from server.runtime.table_view import public_table
 from server.runtime.views import (
     build_spectator_state,
     get_actor_seat,
@@ -46,7 +47,7 @@ async def broadcast_table_event(table: Table, payload: Dict[str, Any]) -> None:
 
 async def broadcast_table_update(table: Table) -> None:
     """Send per-client table_update events, each including the client's isHost status."""
-    table_dict = table.to_public_dict()
+    table_dict = public_table(table)
     for cid, conn in list(table.clients.items()):
         payload = {
             "type": "table_update",
@@ -101,7 +102,7 @@ async def broadcast_table_state(table: Table) -> None:
             valid_actions = []
         msg = {
             "type": "state",
-            "table": table.to_public_dict(),
+            "table": public_table(table),
             "yourSeat": seat,
             "actorSeat": actor_seat,
             # Moves applied at this table so far: a client holding a
