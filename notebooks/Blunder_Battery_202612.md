@@ -1,16 +1,15 @@
 # The Blunder Battery and What It Found — December 2026
 
-**Status (2026-12-03): OPEN. The battery is built and its validation is
-nearly complete. The instrument repeats, and no cell's label changes sign
+**Status (2026-12-04): validation complete, decisions open. The battery
+is built. The instrument repeats, and no cell's label changes sign
 when the hands are played out under three different continuations. It
 found two places where the 1.0 search teacher taught the wrong thing: the
 picker over-taking its partner's led queen (traced to the search's world
 sampling, which ignores what plays say about who the partner is), and
 defenders becoming too reluctant to throw points on a trick a teammate
-behind may take (family F, cause only partly found). Second-driver reads
-have finished (§4.2). The direction for the search is set: weight
-its worlds by the plays at a low exponent, from a larger pool sized per
-node (§8); it is not built. Whether training adopts a stop rule from the
+behind may take (family F, cause only partly found). Weighting the
+search's worlds by the plays corrects the first and barely moves the
+second (§8.4). Whether training adopts a stop rule from the
 battery is undecided (§10).**
 
 A match score cannot see corner-case mistakes: each is worth a few
@@ -514,15 +513,42 @@ same cost per useful world.
   real play almost zero probability. With β 0.25 a one-in-a-million play
   still counts 30 to 1 against a world.
 
-Gate before building anything: rerun the search verdict (§3.3) on the
-over_take and family F nodes with plays weighted, and check that search
-then agrees with the played-out values and that the other cells' signs
-hold.
+The gate was to rerun the search verdict (§3.3) with plays weighted and
+check that search then agrees with the played-out values on over_take and
+family F, and that the other cells' signs hold. **Result: over_take passes,
+the other cells hold, family F fails.** Run on 880 nodes with the θ₅
+teacher, β 0.25 and a fixed pool of four times the worlds. Values are the
+likeliest named card's Q minus the likeliest other card's, in points (§3.3
+takes the best card of each, so its numbers differ). The played-out column
+is the cell's value from §3.1.
+
+| Cell | Nodes | Bids only | Plays weighted | Played out | Named play is search's top choice, before / after |
+|---|---|---|---|---|---|
+| **over_take wrong** | 100 | +0.76 ± 0.13 | **−1.00 ± 0.10** | −1.24 | 71% / 9% |
+| over_take control | 100 | +1.16 ± 0.15 | +0.61 ± 0.17 | +0.42 | 83% / 55% |
+| over_trump wrong | 59 | −0.68 ± 0.09 | −0.66 ± 0.08 | −0.62 | 3% / 7% |
+| over_trump control | 59 | +1.47 ± 0.10 | +1.40 ± 0.11 | +1.36 | 98% / 95% |
+| over_trump picker_winning_cheap | 60 | +0.70 ± 0.11 | +0.73 ± 0.13 | +0.52 | 78% / 78% |
+| schmear wrong | 58 | −0.35 ± 0.04 | −0.33 ± 0.04 | −0.21 | 5% / 5% |
+| schmear control | 60 | +0.26 ± 0.04 | +0.28 ± 0.04 | +0.33 | 72% / 82% |
+| **F beater_behind** | 150 | −0.11 ± 0.03 | **−0.06 ± 0.03** | +0.24 | 38% / 35% |
+| F no_beater_behind | 149 | −0.22 ± 0.03 | −0.20 ± 0.03 | −0.13 | 22% / 20% |
+| trump_lead wrong | 40 | −0.51 ± 0.07 | −0.63 ± 0.06 | −0.40 | 10% / 2% |
+| trump_lead control | 40 | +0.25 ± 0.06 | +0.29 ± 0.06 | +0.25 | 72% / 75% |
+
+- **The over-take control also moved toward its played-out value.** Search
+  now prefers the over-take at 55% of those nodes, down from 83%, which
+  fits a cell that is soft (§3.2).
+- **Family F, both cells at natural incidence:** search went from −0.16 to
+  −0.12 (paired change +0.04 ± 0.02) against +0.08 played out. Weighting
+  closes about a sixth of the gap, so policy iteration would still teach
+  defenders to hold back.
+- **Not covered:** 2.0's own policy as the teacher, leasters, the
+  per-node pool rule, and whether a distilled model improves.
 
 ## 9. Still running
 
-- The gate of §8.4: the search verdict on 880 battery nodes with plays
-  weighted at β 0.25 and a fixed pool of four times the worlds.
+Nothing.
 
 ## 10. The verdict rule and a stop rule (undecided)
 
@@ -544,9 +570,7 @@ Known problems with the verdict as built:
   over_take and family F the wrong way, so more iterations make them
   worse. A rule that extends training on "gaining" cannot fix these.
 
-## 11. Provisional recommendations
-
-To be revisited when §9 finishes.
+## 11. Recommendations
 
 1. **Keep over_trump, schmear and trump_lead as built.** Their labels
    hold under three continuations and under search.
@@ -561,8 +585,14 @@ To be revisited when §9 finishes.
    probability.**
 7. **Report family F as points against always schmearing,** not as a
    wrong and control pair.
-8. **Fix the teacher before more policy iteration on these two
-   families.** Run the gate in §8 first.
+8. **Weight the search's worlds by the plays before 2.0's first policy
+   iteration.** It corrects the over-take, the largest judged loss.
+9. **Find the rest of family F's cause before that iteration too.** It
+   costs more than the judged blunders together and weighting does not
+   fix it. The two untested candidates are in §7.2.
+10. **Do not attach a stop rule to the verdict labels yet.** They change
+    with the node set (§4.2). Use the battery as a report until items 6
+    and 7 are in and the labels repeat.
 
-None of these is implemented. The stop rule, the orchestrator wiring,
-and any change to the search are the operator's decisions.
+Items 1–7, the stop rule and the orchestrator wiring are the operator's
+decisions and are not implemented.
