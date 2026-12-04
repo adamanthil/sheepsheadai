@@ -8,10 +8,10 @@ found two places where the 1.0 search teacher taught the wrong thing: the
 picker over-taking its partner's led queen (traced to the search's world
 sampling, which ignores what plays say about who the partner is), and
 defenders becoming too reluctant to throw points on a trick a teammate
-behind may take (family F, cause only partly found). Weighting the
-search's worlds by the plays corrects the first and barely moves the
-second (§8.4); it is built and set in the 2.0 program config. Family F's cause
-is being traced (§9).**
+behind may take (family F, traced to the random bury the search deals the
+picker). Weighting the search's worlds by the plays corrects the first
+(§8.4) and is set in the 2.0 program config. Letting the policy choose the
+bury closes three quarters of the second (§9); it is built and off.**
 
 A match score cannot see corner-case mistakes: each is worth a few
 thousandths of a point per deal, below what a head-to-head read resolves.
@@ -381,10 +381,7 @@ gamble's expected value from +0.08 to +0.02, about 0.06 of the 0.23
 bias. Weighting plays recovers half of the belief gap, at 12 effective
 worlds, which is too few to trust.
 
-The rest is not explained. Untested candidates, both inside a sampled
-world: the seat behind is sampled from the raw policy in the search and
-plays its likeliest card in the played-out read, and the search reads a
-leaf value after one further play.
+The rest is the picker's bury (§9).
 
 ## 8. Weighting the search's worlds by the plays (built)
 
@@ -557,12 +554,55 @@ bit-identical to before. On the 200 over_take nodes the built search gives
 did. At 14 random 2.0 (g5) decisions it took 1.35 times the CPU time, and
 one process peaked at 2.3 GB.
 
-## 9. Still running
+## 9. Family F's cause: the picker's bury
 
-Family F's cause. `analysis/f_ladder.py` values the same 600 decisions and
-the same two cards under variants of the search: sampled worlds or the real
-deal, the early leaf value or playing to the end, sampled or likeliest plays
-by every seat, and with or without the search optimising later plays.
+**The search's worlds bury at random.** For a defender's search the
+determinizer deals the picker the cards it needs and leaves two unseen cards
+as the bury. The bury was never weighted. Real pickers bury fail and almost
+no trump, so the sampled picker is short of trump, and so is the chance that
+a teammate behind holds the card that takes the trick.
+
+### 9.1 Isolating it
+
+`analysis/f_ladder.py` values the same 600 decisions and the same two cards
+(θ₅ teacher, blended at natural incidence, points) under nine versions of the
+search. Only the worlds matter:
+
+| Worlds | Versions | Schmear minus other card |
+|---|---|---|
+| Played out (§3.1) | | +0.100 ± 0.033 |
+| The real deal | 4: leaf value or play to the end, tree or first decision only, sampled or likeliest plays | +0.085 to +0.112 |
+| Sampled | 5: the same variations | −0.070 to −0.049 |
+
+So the leaf value, the depth, and how the other seats play are not the cause.
+
+### 9.2 The fix
+
+`ISMCTSConfig.policy_discards` lets the policy choose the bury (and the under,
+if one was called) inside each world, from the picker's eight. Only discards
+that fit the record are allowed: the picker kept the cards it has played since
+and nothing in a suit it has shown void. The world's weight gains the policy's
+probability of those discards and loses their number, which undoes the
+proposal. The search loses few worlds, where weighting a random bury by its
+probability left about 10 effective worlds of 512.
+
+The same 600 decisions, plays at 0.25:
+
+| | Trump in the bury | Picker's trump | Teammate behind can take the trick | Schmear minus other card |
+|---|---|---|---|---|
+| Real deals / played out | 0.10 | 2.23 | 56% | +0.100 ± 0.033 |
+| Random bury | 0.83 | 1.56 | 48% | −0.063 ± 0.016 |
+| **Policy's bury** | **0.09** | **2.19** | **51%** | **+0.062 ± 0.015** |
+| Policy's bury, plays ignored | 0.07 | 2.12 | 45% | +0.024 ± 0.014 |
+| Policy's bury, plays at 1 | 0.10 | 2.24 | 54% | +0.068 ± 0.018 |
+
+- **It closes 76% of the gap** (paired change +0.124 ± 0.018). What is left,
+  0.04, is about one standard error of the played-out value.
+- **It needs the plays weighted too.** Without them it closes half.
+- **It costs about 20% more search time** (6.6 s against 5.5 s of CPU).
+- **It touches every defender search,** not just family F. The picker's own
+  searches know the bury and do not change.
+- Off by default. Default searches are bit-identical to before.
 
 ## 10. The verdict, and why there is no stop rule
 
@@ -621,9 +661,9 @@ partner's trump lead fell.
 8. **Weight the search's worlds by the plays before 2.0's first policy
    iteration.** It corrects the over-take, the largest judged loss. Set in
    the program config (§8.5); the live run needs the code and a relaunch.
-9. **Find the rest of family F's cause before that iteration too.** It
-   costs more than the judged blunders together and weighting does not
-   fix it. The two untested candidates are in §7.2.
+9. **Let the policy choose the bury in the search's worlds** before that
+   iteration too. It costs more than the judged blunders together, and this
+   corrects most of it (§9). Built, not yet set in the program config.
 10. **Keep the battery as a report** (decided, §10).
 
 Items 1–7 are not implemented.
