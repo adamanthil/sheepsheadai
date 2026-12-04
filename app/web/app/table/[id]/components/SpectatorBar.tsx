@@ -109,12 +109,14 @@ export default function SpectatorBar(props: SpectatorBarProps) {
   );
   const queuedText = (seat: number) =>
     `You take over from ${nameForSeat(seat, props.table)} next hand`;
-  const queuedNote = queuedSeat !== undefined && (
-    <span className={styles.helper}>{queuedText(queuedSeat)}</span>
-  );
+  // What is yours sits beside your one choice, on the right; the left
+  // is the table's: who it waits on, with their turn clock. Kept apart,
+  // the clock is not read as counting down to your own next hand.
+  const noteText =
+    queuedSeat !== undefined ? queuedText(queuedSeat) : (sitting?.note ?? null);
+  const note = noteText && <span className={styles.helper}>{noteText}</span>;
   const status =
     props.waitingNote ??
-    sitting?.status ??
     (props.actorName
       ? `Watching · waiting for ${props.actorName}…`
       : "Watching");
@@ -141,12 +143,13 @@ export default function SpectatorBar(props: SpectatorBarProps) {
     return (
       <MobileBar
         {...props}
-        status={
-          queuedSeat === undefined || props.table.closingAfterHand
-            ? status
-            : props.waitingNote
-              ? `You're in next hand · ${props.waitingNote.replace(/^W/, "w")}`
-              : queuedText(queuedSeat)
+        status={status}
+        // Between hands the next deal seats a newcomer: whose seat it is
+        // matters less than that one is coming.
+        note={
+          queuedSeat !== undefined && props.waitingNote !== undefined
+            ? "You're in next hand"
+            : noteText
         }
         // Seats to choose between open a sheet; your own seat, held or
         // earmarked, is one tap.
@@ -172,8 +175,8 @@ export default function SpectatorBar(props: SpectatorBarProps) {
         <TurnClock secondsLeft={props.secondsLeft} />
       </span>
       <div className={styles.deskRight}>
-        {queuedNote}
-        {seatButtons.length || queuedNote || dealButton ? (
+        {note}
+        {seatButtons.length || note || dealButton ? (
           seatButtons
         ) : (
           <span className={styles.helper}>No seats to take over this hand</span>
@@ -188,6 +191,8 @@ type Busy = ReturnType<typeof useBusy>;
 
 interface MobileBarProps extends SpectatorBarProps {
   status: string;
+  /** What is yours this hand or the next, beside the action. */
+  note: string | null;
   /** Your own seat to sit back down in now, if the AI holds one. */
   ownSeat: number | undefined;
   /** It is the seat the turn clock moved you out of. */
@@ -202,8 +207,8 @@ interface MobileBarProps extends SpectatorBarProps {
 }
 
 /** The phone's bar: one line under the table, what is happening on the
- * left and at most one thing to do on the right. Choosing among free
- * seats happens in a sheet. */
+ * left (cut short before it crowds the rest) and on the right what is
+ * yours, with at most one thing to do. Choosing among free seats happens in a sheet. */
 function MobileBar(props: MobileBarProps) {
   const [choosing, setChoosing] = useState(false);
   const { taking, dealing, dealChoice, ownSeat, freeSeats } = props;
@@ -251,9 +256,10 @@ function MobileBar(props: MobileBarProps) {
         <span className={styles.lastTrick}>{props.lastTrick}</span>
       )}
       <div className={styles.mobStatus}>
-        {props.status}
+        <span className={styles.mobStatusText}>{props.status}</span>
         <TurnClock secondsLeft={props.secondsLeft} />
       </div>
+      {props.note && <span className={styles.mobNote}>{props.note}</span>}
       {action}
       {choosing && freeSeats.length > 0 && (
         <BottomSheet label="Take a seat" onClose={() => setChoosing(false)}>
@@ -307,33 +313,32 @@ function MobileBar(props: MobileBarProps) {
 
 /** Why your own place is out of this hand, and the one choice to offer. */
 function sittingOut(own: PlaceView): {
-  status: string;
+  note: string;
   choice: { label: string; out: boolean };
 } {
   if (own.state === "joining") {
     return {
-      status: "You're in next hand",
+      note: "You're in next hand",
       choice: { label: "Just watch", out: true },
     };
   }
   if (own.dealtOutNext) {
     return {
-      status:
-        own.state === "ai_playing"
-          ? "Watching · AI plays your seat"
-          : "Watching",
+      note: own.state === "ai_playing" ? "The AI plays your seat" : "Dealt out",
       choice: { label: "Deal me back in", out: false },
     };
   }
   if (own.state === "watching" || own.state === "ai_playing") {
     return {
-      status: "Back in next hand",
+      note: "Back in next hand",
       choice: { label: "Stay out", out: true },
     };
   }
   return {
-    status:
-      own.state === "dealing" ? "You're dealing · sitting out" : "Sitting out",
+    note:
+      own.state === "dealing"
+        ? "You're dealing · sitting out"
+        : "Sitting out this hand",
     choice: { label: "Deal me out", out: true },
   };
 }

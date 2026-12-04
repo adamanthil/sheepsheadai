@@ -52,12 +52,35 @@
 }
 .mobStatus {
   flex: 1;
+  display: flex;
+  align-items: baseline;
   min-width: 0;
   font-family: var(--font-display);
   font-style: italic;
   font-size: 14px;
   line-height: 16px;
   color: var(--muted);
+}
+/* The table's line gives way first: the clock after it never does. */
+.mobStatusText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mobStatus .clock {
+  flex: none;
+}
+/* What is yours, against its button. */
+.mobNote {
+  flex: 0 1 auto;
+  margin-right: -4px;
+  font-family: var(--font-display);
+  font-style: italic;
+  font-size: 14px;
+  line-height: 16px;
+  color: var(--ink-soft);
+  text-align: right;
 }
 /* The last-trick button places itself absolutely: give it a box at the
    left end of the line, and move the status clear of it. */

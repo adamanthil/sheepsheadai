@@ -32,7 +32,7 @@ test("a guest deals out, the AI plays for them, and they come back", async ({
   await nextHand.click();
 
   // Out of the hand: the AI plays their seat, named for them on the ring.
-  await expect(guest.getByText("Watching · AI plays your seat")).toBeVisible();
+  await expect(guest.getByText("The AI plays your seat")).toBeVisible();
   await expect(page.getByText("· for Guest")).toBeVisible();
 
   await guest.getByRole("button", { name: "Deal me back in" }).click();
