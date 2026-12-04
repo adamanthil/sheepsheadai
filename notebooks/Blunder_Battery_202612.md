@@ -14,10 +14,13 @@ picker). Weighting the search's worlds by the plays corrects the first
 bury closes three quarters of the second (§9) and is set there too
 (operator, 2026-12-04). Both reach the live run when its generation 6 ends.**
 
-A match score cannot see corner-case mistakes: each is worth a few
-thousandths of a point per deal, below what a head-to-head read resolves.
+A match score cannot see corner-case mistakes: each moves the
+score by a few thousandths per deal, below what a head-to-head read resolves.
 The battery reads how often a policy makes a few named mistakes on a
 frozen set of decisions, so checkpoints compare state for state.
+
+**Score** here is the game score a seat wins or loses in a hand, never card
+points. "Score per 100 deals" adds up the seats making the decisions.
 
 Code: `sheepshead/eval/blunder_battery/`. Nothing runs it automatically. To
 compare a new checkpoint, `read` it and `report` it beside saved reads, with
@@ -109,7 +112,7 @@ At up to 4,000 nodes per cell, the deal is replayed to the node, one
 card is forced, and every seat plays its likeliest card to the end. The
 two cards are θ₆'s likeliest card of the named play and its likeliest
 other card. The value is the acting seat's score with the named play
-minus its score with the other, in game points. Three checkpoints played
+minus its score with the other. Three checkpoints played
 the hands out.
 
 | Cell | Kind | θ₆ plays on | 2.0 g5 plays on | 30M plays on |
@@ -152,7 +155,7 @@ The θ₅ teacher was run at 1,799 nodes with the 1.0 production settings
 rollout play, oracle leaves). Two caveats: the engine has changed
 slightly since 1.0, and the 1.0 target also blended a since-retired
 advantage model. Values are the best named card's Q minus the best
-other card's, in points.
+other card's, in score.
 
 | Cell | Search | Named play is search's top choice | Played out |
 |---|---|---|---|
@@ -244,7 +247,7 @@ The frozen set predicts on-policy behavior, and the 1.0 line's trends
 hold in each model's own games. It is less exact for a model unlike the
 driver (2.0 g5 differs by 8 and 14 points on two cells, 30M by 9 on the
 over-take). How often a cell comes up also varies by model (over_trump
-wrong 2.4 per 100 deals for 30M, 4.2 for θ₀), so points estimates should
+wrong 2.4 per 100 deals for 30M, 4.2 for θ₀), so score estimates should
 use the model's own incidence. `driver_incidence.txt` has every cell.
 
 ### 4.2 The 1.0 line read on three drivers' decisions
@@ -285,10 +288,10 @@ value (θ₆ plays on), summed per 100 deals, for the acting seat.
 | trump_lead wrong | −19.13 | −0.42 | −0.16 | −0.11 |
 | family F, both cells | +4.36 | +3.46 | +1.84 | +1.62 |
 
-At θ₆ the picker's over-take is the largest judged loss (0.77 points per
-100 deals, standard error 0.05), eight times the over-trump. Family F is
-larger than everything else together: θ₆ leaves 2.7 points per 100 deals
-unclaimed against always schmearing.
+At θ₆ the picker's over-take is the largest judged loss (a score of 0.77
+per 100 deals, standard error 0.05), eight times the over-trump. Family F is
+larger than everything else together: θ₆ leaves a score of 2.7 per 100
+deals unclaimed against always schmearing.
 
 ## 6. Family F: the gamble
 
@@ -296,10 +299,10 @@ A defender cannot win the trick, the picker's side is winning, and a
 seat that may be a defender is still to act. Throwing an ace or ten
 gains if a teammate behind takes the trick and loses otherwise. Whether
 one can is hidden, so the cells cannot be judged as wrong and control.
-The measure is the points a policy collects against the best fixed rule
+The measure is the score a policy collects against the best fixed rule
 per visible sub-cell.
 
-Points per 100 deals from the gamble, for the deciding seat:
+Score per 100 deals from the gamble, for the deciding seat:
 
 | Plays on | Always schmear | θ₀ | θ₃ | θ₆ | 30M | v2 release | 2.0 g4 |
 |---|---|---|---|---|---|---|---|
@@ -366,7 +369,7 @@ partner is already known (search at 150 nodes per cell, played out at
 
 The search cannot see which cell it is in, so the fair comparison is the
 incidence-weighted blend: search −0.16, played out +0.08. The bias is
-about a quarter point and does not depend on role uncertainty.
+about 0.24 in score and does not depend on role uncertainty.
 
 Part of it is card belief. The pool's probability that a defender
 behind can take the trick (300 nodes):
@@ -519,7 +522,7 @@ check that search then agrees with the played-out values on over_take and
 family F, and that the other cells' signs hold. **Result: over_take passes,
 the other cells hold, family F fails.** Run on 880 nodes with the θ₅
 teacher, β 0.25 and a fixed pool of four times the worlds. Values are the
-likeliest named card's Q minus the likeliest other card's, in points (§3.3
+likeliest named card's Q minus the likeliest other card's, in score (§3.3
 takes the best card of each, so its numbers differ). The played-out column
 is the cell's value from §3.1.
 
@@ -568,7 +571,7 @@ a teammate behind holds the card that takes the trick.
 ### 9.1 Isolating it
 
 `analysis/f_ladder.py` values the same 600 decisions and the same two cards
-(θ₅ teacher, blended at natural incidence, points) under nine versions of the
+(θ₅ teacher, blended at natural incidence, score) under nine versions of the
 search. Only the worlds matter:
 
 | Worlds | Versions | Schmear minus other card |
@@ -661,12 +664,12 @@ with the policy's:
 and does not extend or stop training.
 
 The first verdict compared probabilities. It had no tolerance, so a tenth of
-a point was "significant"; it changed with the node set (14 of 24 steps agreed,
+a percentage point was "significant"; it changed with the node set (14 of 24 steps agreed,
 §4.2); and it treated every cell alike, whatever the mistake costs.
 
-**As built (12-04): each family's change is priced in points.** It is, summed
+**As built (12-04): each family's change is priced in score.** It is, summed
 over the family's cells, how often the decision comes up × the played-out value
-of the named play × the change in its probability: points per 100 deals for the
+of the named play × the change in its probability: score per 100 deals for the
 acting seat. Better or worse needs a change past 0.05 and a 90% interval that
 excludes zero. A control that falls with its wrong cell nets out.
 
@@ -676,18 +679,18 @@ on 19, and none contradict another (`analysis/verdict_agreement.py`):
 | Verdict | Steps where all three sets agree | Sets that contradict (better against worse) |
 |---|---|---|
 | Labels as first built | 14 of 24 | not counted |
-| Points, tolerance 0.05 | 19 of 24 | 0 |
+| Score, tolerance 0.05 | 19 of 24 | 0 |
 
 The tolerance was chosen after seeing these numbers, as the smallest that never
 contradicts. Prices come from the θ₆ set with θ₆ playing on, so they are the same
 for every set and are not themselves part of the test.
 
-The report also prints **points missed**: what a checkpoint leaves on the table
+The report also prints **score missed**: what a checkpoint leaves on the table
 in each family against the best play in each decision. For family F, whose cells
 differ only in hidden cards, the best play is the better of always and never
 throwing the points.
 
-| Points missed per 100 deals | g4 | g5 | θ₀ | θ₆ | 30M |
+| Score missed per 100 deals | g4 | g5 | θ₀ | θ₆ | 30M |
 |---|---|---|---|---|---|
 | over_trump | 2.04 | 1.86 | 1.61 | 1.07 | 0.69 |
 | schmear | 0.87 | 1.04 | 0.73 | 0.07 | 0.32 |
@@ -699,7 +702,7 @@ throwing the points.
 These price every decision in a cell alike, where §5 and §6 scored each decision
 by its own outcome, so the numbers differ a little.
 
-In points the 1.0 line shows something the probabilities hid: trump_lead
+In score the 1.0 line shows something the probabilities hid: trump_lead
 gained 0.2 over θ₀→θ₄, then lost 0.11 at θ₅ and 0.12 at θ₆, as the
 partner's trump lead fell.
 
@@ -715,9 +718,9 @@ partner's trump lead fell.
    over_trump control.**
 5. **Treat trump_lead wrong and called_suit_lead as regression guards**
    for the 1.0 line. They are informative for 2.0 league generations.
-6. **Add a tolerance to the verdict and report points beside
+6. **Add a tolerance to the verdict and report score beside
    probability.** Done 12-04 (§10).
-7. **Report family F as points against always schmearing,** not as a
+7. **Report family F as score against always schmearing,** not as a
    wrong and control pair. Done 12-04 (§10).
 8. **Weight the search's worlds by the plays before 2.0's first policy
    iteration.** It corrects the over-take, the largest judged loss. Set in

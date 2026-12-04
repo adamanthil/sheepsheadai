@@ -1,5 +1,5 @@
 """Two reads of one node set compared: each cell's change in probability, and
-each family's change in points.
+each family's change in score.
 
 A cell's change is the mean, over its nodes, of the arm's deployed
 probability of the named play minus the base's. Nodes of one deal share
@@ -7,7 +7,7 @@ its cards, so the interval comes from resampling whole deals. A cell FELL
 when the interval's upper end is below zero and ROSE when its lower end
 is above zero (each a one-sided 95% test).
 
-A family's change adds its cells up at their prices (``points``), so a
+A family's change adds its cells up at their prices (``prices``), so a
 control that falls with its wrong cell counts against it, and a rare mistake
 weighs little. It is BETTER or WORSE when it is larger than TOLERANCE and its
 90% interval excludes zero, and FLAT otherwise.
@@ -23,10 +23,10 @@ import numpy as np
 from sheepshead.eval.blunder_battery.deal_bootstrap import mean_interval
 from sheepshead.eval.blunder_battery.families import FAMILIES, Kind
 from sheepshead.eval.blunder_battery.node_set import NodeSet
-from sheepshead.eval.blunder_battery.points import Prices
 from sheepshead.eval.blunder_battery.policy_read import Read
+from sheepshead.eval.blunder_battery.prices import Prices
 
-# Points per 100 deals. The smallest at which three node sets never gave
+# Score per 100 deals. The smallest at which three node sets never gave
 # opposite verdicts on one step (Blunder_Battery_202612 section 10).
 TOLERANCE = 0.05
 # A 90% interval is this many standard errors either side.
@@ -116,17 +116,17 @@ def compare(
 
 @dataclass(frozen=True)
 class FamilyChange:
-    """The family's change from one read to another, in points per 100 deals."""
+    """The family's change from one read to another, in score per 100 deals."""
 
     family: str
-    points: float
+    score: float
     error: float  # standard error; the prices count as exact
 
     @property
     def verdict(self) -> Verdict:
-        if abs(self.points) <= TOLERANCE or abs(self.points) < Z_90 * self.error:
+        if abs(self.score) <= TOLERANCE or abs(self.score) < Z_90 * self.error:
             return Verdict.FLAT
-        return Verdict.BETTER if self.points > 0 else Verdict.WORSE
+        return Verdict.BETTER if self.score > 0 else Verdict.WORSE
 
 
 def family_changes(

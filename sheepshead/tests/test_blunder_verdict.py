@@ -6,8 +6,8 @@ import pytest
 
 from sheepshead.eval.blunder_battery.families import FAMILIES, Kind
 from sheepshead.eval.blunder_battery.node_set import Deal, Node, NodeSet, Scan
-from sheepshead.eval.blunder_battery.points import cell_prices, points_missed
 from sheepshead.eval.blunder_battery.policy_read import Read
+from sheepshead.eval.blunder_battery.prices import cell_prices, score_missed
 from sheepshead.eval.blunder_battery.value_read import ValueRead
 from sheepshead.eval.blunder_battery.verdict import (
     FamilyChange,
@@ -57,22 +57,22 @@ PRICES = {("schmear", "partner_wins"): -2.0, ("schmear", "defenders_winning"): 1
 
 
 @pytest.mark.parametrize(
-    "arm, points, verdict",
+    "arm, score, verdict",
     [
         ((0.20, 0.80), +0.4, Verdict.BETTER),  # the mistake fell
-        ((0.20, 0.40), 0.0, Verdict.FLAT),  # so did the control, as much in points
+        ((0.20, 0.40), 0.0, Verdict.FLAT),  # so did the control, as much in score
         ((0.40, 0.60), -0.2, Verdict.WORSE),  # only the control fell
         ((0.60, 0.80), -0.4, Verdict.WORSE),
         ((0.38, 0.80), +0.04, Verdict.FLAT),  # real, but under the tolerance
     ],
 )
-def test_a_family_changes_by_its_cells_in_points(arm, points, verdict):
+def test_a_family_changes_by_its_cells_in_score(arm, score, verdict):
     node_set = _schmear_set(200)
     base = _read(node_set, 0.40, 0.80, seed=1)
     read = _read(node_set, *arm, seed=2)
     (change,) = family_changes(node_set, base, read, PRICES)
     assert change.family == "schmear"
-    assert change.points == pytest.approx(points, abs=1e-6)
+    assert change.score == pytest.approx(score, abs=1e-6)
     assert change.verdict is verdict
 
 
@@ -117,12 +117,12 @@ def test_cells_are_priced_by_how_often_they_come_up():
     assert prices == pytest.approx({key: 100 * v for key, v in PRICES.items()})
 
 
-def test_points_missed():
+def test_score_missed():
     schmear = next(f for f in FAMILIES if f.name == "schmear")
     rates = {key: 0.25 for key in PRICES}
     # Best: never the mistake (0), always the control (+1). Played a quarter of
     # the time, the two come to -0.5 + 0.25.
-    assert points_missed(schmear, PRICES, rates) == pytest.approx(1.25)
+    assert score_missed(schmear, PRICES, rates) == pytest.approx(1.25)
     gamble = next(f for f in FAMILIES if f.name == "speculative_schmear")
     prices = {
         (gamble.name, "beater_behind"): 3.0,
@@ -130,8 +130,8 @@ def test_points_missed():
     }
     half = {key: 0.5 for key in prices}
     # The seat cannot tell the cells apart: always (+2) is the best it can do.
-    assert points_missed(gamble, prices, half) == pytest.approx(1.0)
-    assert points_missed(gamble, {}, half) is None
+    assert score_missed(gamble, prices, half) == pytest.approx(1.0)
+    assert score_missed(gamble, {}, half) is None
 
 
 def test_a_read_of_another_node_set_is_refused():
