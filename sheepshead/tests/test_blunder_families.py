@@ -244,18 +244,29 @@ OVER_TAKE = replace(
 )
 
 
-def test_over_taking_an_early_safe_queen_is_the_wrong_cell():
-    name, named = cells(OVER_TAKE)["over_take"]
-    assert (name, named) == ("early_safe_queen", ("QC",))
-    jack_led = replace(
-        OVER_TAKE, plays=((4, "JS"), (5, "7D")), winning_card="JS", unseen=()
+def led(card: str, trick: int = 0):
+    """The over-take decision with ``card`` led and nothing unseen beating it."""
+    return replace(
+        OVER_TAKE,
+        trick=trick,
+        plays=((4, card), (5, "7D")),
+        winning_card=card,
+        unseen=(),
     )
-    assert cells(jack_led)["over_take"] == ("early_safe_low", ("QC", "JC"))
 
 
-def test_over_taking_late_is_the_control_cell():
-    late = replace(OVER_TAKE, trick=2)
-    assert cells(late)["over_take"][0] == "late_safe"
+def test_over_taking_an_early_high_queen_is_the_wrong_cell():
+    assert cells(OVER_TAKE)["over_take"] == ("early_safe_queen", ("QC",))
+    assert cells(led("QH"))["over_take"][0] == "early_safe_queen"
+    assert cells(led("QD"))["over_take"][0] == "early_safe_low"
+    assert cells(led("JS"))["over_take"] == ("early_safe_low", ("QC", "JC"))
+
+
+def test_over_taking_a_late_low_trump_is_the_control_cell():
+    assert cells(led("QD", trick=2))["over_take"][0] == "late_safe"
+    assert cells(led("JS", trick=2))["over_take"][0] == "late_safe"
+    assert cells(led("QS", trick=2))["over_take"][0] == "late_safe_queen"
+    late = led("JS", trick=2)
     hits = {f.name: h for f, h in classify(replace(late, earlier_trump_leaders=(1, 5)))}
     assert hits["over_take"].detail["earlier_trump_lead"] == "other_seat"
     hits = {f.name: h for f, h in classify(replace(late, earlier_trump_leaders=(4,)))}
