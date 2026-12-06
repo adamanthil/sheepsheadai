@@ -1201,3 +1201,54 @@ read at the WRONG nodes (§7.1 there) has not been run.
   run's branch), so both fixes and the refactored search are in place for iteration 1. The
   merge also brought the app's rule for a tied leaster (earliest trick, not a draw), about
   1 hand in 1,000.
+- **2026-12-05.** Generation 8 of `202611_recall_v2` reached the cap and stopped for
+  review instead of handing off: one memory read missed its bar. It is the strongest
+  checkpoint of the league, and the operator hands it off to policy iteration by
+  relaunching the program.
+
+  | | Gen 6 | Gen 7 | Gen 8 |
+  |---|---|---|---|
+  | Head-to-head against the previous generation (score per deal) | +0.031 ± 0.004 | +0.016 ± 0.004 | +0.032 ± 0.004 |
+  | PANEL-A | +0.235 | +0.288 | +0.284 |
+  | PANEL-B | −0.056 | −0.012 | +0.009 |
+  | Pick rate | 41.5% | 42.0% | 31.5% |
+  | Leaster rate | 2.6% | 2.1% | 9.3% |
+  | Alone rate | 13.4% | 13.9% | 19.2% |
+  | Trick-0 defender trump lead / called-suit lead / partner trump lead | 0.0 / 84.2 / 97.4% | 0.7 / 84.6 / 97.8% | 0.0 / 82.5 / 98.0% |
+
+  - *The miss.* Seen-trump false-seen on trick 5 read 0.60% against the 0.5% bar
+    (generations 5–7: 0.42, 0.35, 0.22%). All four probes rose together (0.37–0.79%,
+    against 0.12–0.32% at generation 7), so the rise is real, and trick 4 rose too
+    (0.17 → 0.39%, under the bar). Every other memory bar passes with room to spare.
+    Trick 5 is the last trick, where each seat holds one card and the play is forced,
+    so the miss cannot change a play. A likely cause, untested, is the shift to
+    leasters: hands that play out differently give late-hand memory less practice.
+    Policy iteration keeps training the memory heads; the read is worth watching at
+    its first boundary.
+  - *Bidding.* Generation 8 picks much less, plays more leasters and goes alone more,
+    and still beats generation 7 by 0.032 a deal. A 31.5% pick rate is near the
+    operator's view of about 30% as right. 1.0's generation 7 picked 36.3% with 5.4%
+    leasters.
+  - *Blunder battery* (1.0's node set, priced by 1.0's played-out score). Score missed
+    per 100 deals against the best play at each decision:
+
+    | Family | θ₀ (1.0) | θ₆ (1.0) | Gen 5 | Gen 7 | Gen 8 |
+    |---|---|---|---|---|---|
+    | Over-trump | 1.61 | 1.07 | 1.86 | 1.40 | 1.94 |
+    | Schmear | 0.73 | 0.07 | 1.04 | 0.57 | 0.40 |
+    | Speculative schmear | 1.05 | 2.19 | 1.14 | 2.02 | 1.22 |
+    | Over-take | 1.27 | 1.68 | 1.22 | 1.21 | 1.15 |
+    | Trump lead | 0.61 | 0.62 | 2.94 | 0.85 | 0.50 |
+    | Called-suit lead | 0.19 | 0.00 | 1.21 | 0.77 | 0.70 |
+    | **Total** | **5.5** | **5.6** | **9.4** | **6.8** | **5.9** |
+
+    Generation 8 misses about as much as 1.0 did, before any policy iteration.
+    Over-trump is the biggest open blunder: a defender over-trumps a winning partner
+    in 52% of those spots (generation 7 36%, θ₀ 31%, θ₆ 13%); in 1.0 search's teaching
+    fixed it during policy iteration. The picker's over-take of an early safe queen is
+    the lowest yet at 28% (θ₀ 39%); 1.0's policy iteration raised it to 68% through
+    the play-weighting flaw, so this read tests the fix. Called-suit leads sit at 77%
+    on these spots against 1.0's 94–100%, at 0.7 per 100 deals. Speculative schmear:
+    generation 8 throws more aces and tens than θ₆ yet misses less, since throwing is
+    usually right there when played out. Reads in
+    `runs/blunder_battery_202612/read100k_g7.json` and `read100k_g8.json`.
