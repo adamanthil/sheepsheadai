@@ -7,8 +7,9 @@ trajectory (``plot_program_skill``) starts at the seed. This fills the gap:
 for each stage N it reads the three-checkpoint composite (N-100k, N-50k,
 N), the same protocol as the league generations, on both panels, writing
 ``panel_boot<N>.npz`` / ``panelB_boot<N>.npz`` into the program directory
-next to the orchestrator's own reads. Existing outputs are skipped, so the
-run can be resumed; register the files in ``build_panel_reference``.
+next to the orchestrator's own reads, and refreshes the program
+directory's ``panel_reads.csv``. Existing outputs are skipped, so the run
+can be resumed.
 
     uv run python -m sheepshead.research.bootstrap_panel_reads \\
         --run runs/202609_recall_rc --stages 150000 200000 250000 \\
@@ -27,6 +28,7 @@ from sheepshead.eval.league_progress_eval import (
     PANEL_SEED,
     eval_endpoint,
 )
+from sheepshead.eval.panel_reads import write_panel_reads
 
 STEP = 50_000
 
@@ -76,6 +78,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"[{e.score.lo:+.4f}, {e.score.hi:+.4f}] in {(time.time() - t0) / 60:.0f} min",
                 flush=True,
             )
+            write_panel_reads(run / "program")
     return 0
 
 

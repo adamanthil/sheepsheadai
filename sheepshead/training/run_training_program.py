@@ -63,6 +63,7 @@ from sheepshead.eval.league_progress_eval import (
     h2h_duplicate,
     load_endpoint,
 )
+from sheepshead.eval.panel_reads import write_panel_reads
 from sheepshead.rl.entropy_controller import EntropyTargetController
 from sheepshead.training import program_stages as stages
 from sheepshead.training.policy_iteration import CERT_BARS
@@ -383,7 +384,8 @@ class Program(ProgramRun):
         self, ckpts: list[str], members: list[str], label: str, npz_name: str
     ) -> Optional[dict]:
         """Anchored-gauntlet endpoint of ``ckpts`` (a 3-checkpoint composite)
-        on the ``members`` field; cached in program/<npz_name>."""
+        on the ``members`` field; cached in program/<npz_name>, and listed
+        in program/panel_reads.csv with the run's other panel reads."""
         cfg = self.cfg.league
         missing = [p for p in members if not os.path.exists(p)]
         if len(members) < 4 or missing:
@@ -401,6 +403,7 @@ class Program(ProgramRun):
                 panel_paths=tuple(members),
                 out_npz=npz,
             )
+        write_panel_reads(Path(self.program_dir))
         return {
             "mean": e.score.mean,
             "lo": e.score.lo,
