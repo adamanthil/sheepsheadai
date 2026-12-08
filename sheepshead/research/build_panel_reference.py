@@ -13,14 +13,22 @@ The fresh run's bootstrap seed is read both ways: PANEL-A as the composite
 of its last three bootstrap checkpoints, PANEL-B as ``bootstrap/final.pt``.
 
 The table exists so write-ups can cite these numbers without recomputing
-them. Sources are the endpoint ``.npz`` files each read wrote; the
-protocol column is read off each file's checkpoint list rather than typed
-by hand. Add a ``Source`` entry when a new read lands and re-run:
+them. Two kinds of source feed it:
+
+- ``Source`` entries, one endpoint ``.npz`` each: the reads taken before
+  the panel members moved to ``models/`` (10-27), all on one seat draw.
+- ``RunTable`` entries, one ``panel_reads.csv`` each (``eval/panel_reads``):
+  a directory's reads, kept current by whatever writes them (the
+  orchestrator for a program run, the read scripts for re-reads and
+  reference reads). New reads in a registered directory need no change
+  here; register a new directory and re-run:
 
     uv run python -m sheepshead.research.build_panel_reference
 
-Missing source files are reported and skipped so the table can be rebuilt
-while reads are still running.
+Rows are distinct per (agent, panel, deal hash), so the same agent read on
+both seat draws appears twice; pair only rows that share a ``deal_hash``.
+Missing sources are reported and skipped so the table can be rebuilt while
+reads are still running.
 """
 
 from __future__ import annotations
@@ -32,19 +40,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from sheepshead.eval.league_progress_eval import load_endpoint
+from sheepshead.eval.panel_reads import TABLE_NAME, protocol, read_panel_reads
 
 RECALL_RC = Path("runs/202609_recall_rc/program")
 RETENTION = Path("runs/league_retention_pg/orchestrator")
 REFS = Path("runs/202609_recall_rc/recall_compare")
-
-COMPOSITE = "3-ckpt composite"
-SINGLE = "single ckpt x3"
-
-
-def protocol(ckpts: list[str]) -> str:
-    """Read the protocol off the endpoint itself: one path repeated three
-    times is a single-checkpoint read, three distinct paths a composite."""
-    return SINGLE if len(set(ckpts)) == 1 else COMPOSITE
 
 
 @dataclass(frozen=True)
@@ -209,6 +209,82 @@ def sources() -> list[Source]:
     return _fresh_run() + _retention_run() + _references()
 
 
+@dataclass(frozen=True)
+class RunTable:
+    """A directory's ``panel_reads.csv``. Program points (``seed``,
+    ``boot<N>``, ``gen<G>``, ``iter<K>``, ``final``) are named after
+    ``agent_prefix``; any other point is the agent name as it stands."""
+
+    directory: Path
+    agent_prefix: str
+    lineage: str
+
+
+V2_RUN = Path("runs/202611_recall_v2/program")
+
+
+def run_tables() -> list[RunTable]:
+    return [
+        RunTable(
+            Path("runs/202609_recall_rc/panel_rereads_202611"),
+            "202609_recall_rc",
+            "perceiver-recall (fresh run 202609_recall_rc)",
+        ),
+        RunTable(V2_RUN, "202611_recall_v2", "perceiver-recall-v2 (202611_recall_v2)"),
+        RunTable(Path("runs/reference_panels"), "", "reference checkpoint"),
+    ]
+
+
+def _describe(point: str) -> tuple[str | None, int | None]:
+    """A program point's agent suffix and league episodes; (None, None) for
+    a point that is not a program phase."""
+    if point == "seed":
+        return "bootstrap seed", 0
+    if point == "final":
+        return "release", None
+    for phase, fmt in (
+        ("boot", lambda n: (f"bootstrap {n // 1000}k", 0)),
+        ("gen", lambda n: (f"league gen {n}", n * 1_000_000)),
+        ("iter", lambda n: (f"iteration {n} (theta_{n})", None)),
+    ):
+        if point.startswith(phase) and point[len(phase) :].isdigit():
+            return fmt(int(point[len(phase) :]))
+    return None, None
+
+
+def table_rows(t: RunTable) -> list[dict[str, object]]:
+    rows: list[dict[str, object]] = []
+    for r in read_panel_reads(t.directory / TABLE_NAME):
+        suffix, episodes = _describe(r["point"])
+        if suffix is None or not t.agent_prefix:
+            agent, episodes = r["point"], None
+        else:
+            agent = f"{t.agent_prefix} {suffix}"
+        rows.append(
+            {
+                "agent": agent,
+                "lineage": t.lineage,
+                "league_episodes": "" if episodes is None else episodes,
+                "panel": r["panel"],
+                "protocol": r["protocol"],
+                "deals": r["deals"],
+                "seed": r["seed"],
+                "deal_hash": r["deal_hash"],
+                "mean": r["mean"],
+                "lo": r["lo"],
+                "hi": r["hi"],
+                "se": r["se"],
+                "called": r["called"],
+                "jd": r["jd"],
+                "checkpoints": ";".join(
+                    Path(c).name for c in r["checkpoints"].split(";")
+                ),
+                "source": str(t.directory / r["source"]),
+            }
+        )
+    return rows
+
+
 FIELDS = [
     "agent",
     "lineage",
@@ -229,16 +305,18 @@ FIELDS = [
 ]
 
 
-def build_rows(srcs: list[Source]) -> tuple[list[dict[str, object]], list[Path]]:
+def build_rows(
+    srcs: list[Source], tables: list[RunTable]
+) -> tuple[list[dict[str, object]], list[Path]]:
     rows: list[dict[str, object]] = []
     missing: list[Path] = []
-    seen: set[tuple[str, str]] = set()
+    seen: set[tuple[str, str, str]] = set()
     for s in srcs:
         if not s.npz.exists():
             missing.append(s.npz)
             continue
         e = load_endpoint(s.npz)
-        key = (s.agent, s.panel)
+        key = (s.agent, s.panel, e.hash[:12])
         if key in seen:
             continue  # the same read registered under two source paths
         seen.add(key)
@@ -264,6 +342,16 @@ def build_rows(srcs: list[Source]) -> tuple[list[dict[str, object]], list[Path]]
                 "source": str(s.npz),
             }
         )
+    for t in tables:
+        if not (t.directory / TABLE_NAME).exists():
+            missing.append(t.directory / TABLE_NAME)
+            continue
+        for row in table_rows(t):
+            key = (str(row["agent"]), str(row["panel"]), str(row["deal_hash"]))
+            if key in seen:
+                continue
+            seen.add(key)
+            rows.append(row)
     return rows, missing
 
 
@@ -271,7 +359,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", default="notebooks/panel_reference.csv")
     args = ap.parse_args(argv)
-    rows, missing = build_rows(sources())
+    rows, missing = build_rows(sources(), run_tables())
     out = Path(args.out)
     with out.open("w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=FIELDS)
