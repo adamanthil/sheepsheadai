@@ -1,4 +1,4 @@
-"""A directory's panel_reads.csv."""
+"""A directory's panel_reads.csv, and the cross-run table built from it."""
 
 from pathlib import Path
 
@@ -13,6 +13,7 @@ from sheepshead.eval.panel_reads import (
     read_panel_reads,
     write_panel_reads,
 )
+from sheepshead.research.build_panel_reference import RunTable, build_rows
 
 
 def _save(path: Path, mean: float, ckpts: list[str], design: str) -> None:
@@ -68,3 +69,41 @@ def test_table_is_rebuilt_from_disk(tmp_path):
     rows = read_panel_reads(write_panel_reads(tmp_path))
     assert [r["point"] for r in rows] == ["gen2"]
     assert not (tmp_path / (TABLE_NAME + ".tmp")).exists()
+
+
+def test_reference_rows_name_program_points_and_keep_both_seatings(tmp_path):
+    run = tmp_path / "run"
+    run.mkdir()
+    _save(run / "panel_gen3.npz", 0.22, _composite(3), "a")
+    _save(run / "panel_iter2.npz", 0.27, ["it2.pt"] * 3, "a")
+    _save(run / "panel_boot400000.npz", -0.04, _composite(0), "a")
+    write_panel_reads(run)
+    old = tmp_path / "old"
+    old.mkdir()
+    _save(old / "panel_gen3.npz", 0.21, _composite(3), "z")  # earlier seat draw
+    write_panel_reads(old)
+    refs = tmp_path / "refs"
+    refs.mkdir()
+    _save(refs / "panel_sheepsheadai-1.1.npz", 0.30, ["m/1.1.pt"] * 3, "a")
+    write_panel_reads(refs)
+
+    rows, missing = build_rows(
+        [],
+        [
+            RunTable(run, "r", "lineage-r"),
+            RunTable(old, "r", "lineage-r"),
+            RunTable(refs, "", "reference checkpoint"),
+            RunTable(tmp_path / "absent", "x", "x"),
+        ],
+    )
+
+    got = {(r["agent"], r["deal_hash"]): r for r in rows}
+    assert got[("r league gen 3", "a" * 12)]["league_episodes"] == 3_000_000
+    assert got[("r league gen 3", "z" * 12)]["mean"] == "0.2100"
+    assert got[("r iteration 2 (theta_2)", "a" * 12)]["league_episodes"] == ""
+    assert got[("r bootstrap 400k", "a" * 12)]["league_episodes"] == 0
+    ref = got[("sheepsheadai-1.1", "a" * 12)]
+    assert ref["lineage"] == "reference checkpoint"
+    assert ref["checkpoints"] == "1.1.pt;1.1.pt;1.1.pt"
+    assert ref["source"] == str(refs / "panel_sheepsheadai-1.1.npz")
+    assert missing == [tmp_path / "absent" / TABLE_NAME]
