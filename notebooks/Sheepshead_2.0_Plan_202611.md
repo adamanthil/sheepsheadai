@@ -1232,15 +1232,18 @@ read at the WRONG nodes (§7.1 there) has not been run.
   - *Blunder battery* (1.0's node set, priced by 1.0's played-out score). Score missed
     per 100 deals against the best play at each decision:
 
-    | Family | θ₀ (1.0) | θ₆ (1.0) | Gen 5 | Gen 7 | Gen 8 |
-    |---|---|---|---|---|---|
-    | Over-trump | 1.61 | 1.07 | 1.86 | 1.40 | 1.94 |
-    | Schmear | 0.73 | 0.07 | 1.04 | 0.57 | 0.40 |
-    | Speculative schmear | 1.05 | 2.19 | 1.14 | 2.02 | 1.22 |
-    | Over-take | 1.27 | 1.68 | 1.22 | 1.21 | 1.15 |
-    | Trump lead | 0.61 | 0.62 | 2.94 | 0.85 | 0.50 |
-    | Called-suit lead | 0.19 | 0.00 | 1.21 | 0.77 | 0.70 |
-    | **Total** | **5.5** | **5.6** | **9.4** | **6.8** | **5.9** |
+    | Family | θ₀ (1.0) | θ₁ (1.0) | θ₆ (1.0) | Gen 5 | Gen 7 | Gen 8 = θ₀ (2.0) | θ₁ (2.0) |
+    |---|---|---|---|---|---|---|---|
+    | Over-trump | 1.61 | 1.37 | 1.07 | 1.86 | 1.40 | 1.94 | 1.63 |
+    | Schmear | 0.73 | 0.40 | 0.07 | 1.04 | 0.57 | 0.40 | 0.35 |
+    | Speculative schmear | 1.05 | 1.35 | 2.19 | 1.14 | 2.02 | 1.22 | 1.18 |
+    | Over-take | 1.27 | 1.37 | 1.68 | 1.22 | 1.21 | 1.15 | 1.11 |
+    | Trump lead | 0.61 | 0.45 | 0.62 | 2.94 | 0.85 | 0.50 | 0.35 |
+    | Called-suit lead | 0.19 | 0.02 | 0.00 | 1.21 | 0.77 | 0.70 | 0.55 |
+    | **Total** | **5.5** | **5.0** | **5.6** | **9.4** | **6.8** | **5.9** | **5.2** |
+
+    The θ₁ columns were added on 2026-12-09, from `read100k_theta1.json` and
+    `read100k_v2theta1.json`.
 
     Generation 8 misses about as much as 1.0 did, before any policy iteration.
     Over-trump is the biggest open blunder: a defender over-trumps a winning partner
@@ -1252,3 +1255,12 @@ read at the WRONG nodes (§7.1 there) has not been run.
     generation 8 throws more aces and tens than θ₆ yet misses less, since throwing is
     usually right there when played out. Reads in
     `runs/blunder_battery_202612/read100k_g7.json` and `read100k_g8.json`.
+- **2026-12-09.** Iteration 1 of `202611_recall_v2` adopted θ₁ (play-only gain +0.027 ±
+  0.003, full head-to-head +0.031 ± 0.003, PANEL-A +0.318, PANEL-B +0.055). On the
+  blunder battery θ₁ misses 5.2 per 100 deals against θ₀'s 5.9 (1.0's iteration 1: 5.5 →
+  5.0). Over-trump improved most: the defender over-trumping a winning partner fell
+  52.1% → 40.4%, worth +0.31 per 100 deals (1.0's iteration 1: 30.5% → 28.0%, +0.24).
+  Trump lead (+0.15) and called-suit lead (+0.15, 77.2% → 82.1%) improved; schmear,
+  speculative schmear and over-take were flat. The picker's over-take of an early safe
+  queen stayed low, 28.1% → 26.7%, where 1.0's iteration 1 raised it 38.9% → 45.5%: the
+  first sign that the play-weighted worlds no longer teach it.
