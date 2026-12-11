@@ -91,21 +91,6 @@
   height: 44px;
   margin: -6px -8px -6px -16px;
 }
-/* The seat sheet: what sitting down means, and each seat's number under
-   its AI's name. */
-.sheetSub {
-  font-family: var(--font-display);
-  font-style: italic;
-  font-size: 14px;
-  color: var(--muted);
-}
-.sheetWho {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
 /* Turn clock (runtime/turn_timer on the server): seconds left to move. */
 .clock {
   font-family: var(--font-mono);

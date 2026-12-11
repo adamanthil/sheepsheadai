@@ -175,6 +175,8 @@ export type ViewerStanding = {
   sitOut: "allowed" | "last_in" | null;
   /** You are in the next hand unless they are back for it. */
   placeHeldFor: string | null;
-  /** Seats you may sit down in now; your own, if the AI took it over. */
+  /** Seats you may sit down in now. Before the first deal, any the AI
+   * holds; during a hand, at most one: your own, if the AI took it over,
+   * or the one you are due while waiting for a place. */
   openSeats: number[];
 };

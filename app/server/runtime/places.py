@@ -166,9 +166,10 @@ def seats_open_to(table: Table, client_id: str) -> list[int]:
 
     Before the first deal, any the AI holds. During a hand, only someone
     not playing it: in their own seat, if the AI took it over from them;
-    without a place, in a seat the AI was dealt -- the one they are due if
-    they are waiting, else one no one is due. Between hands nobody sits
-    down: the next deal seats them.
+    without a place, the seat they are due, if they are waiting for one and
+    its hand was dealt to the AI. One only watching asks to be dealt in
+    first, rather than picking among the AI's seats. Between hands nobody
+    sits down: the next deal seats them.
     """
     if table.status == "open":
         return [s for s, p in table.lineup.items() if _takeable(table, p)]
@@ -178,13 +179,11 @@ def seats_open_to(table: Table, client_id: str) -> list[int]:
     if own is not None:
         seat = table.seat_of_place(own)
         return [seat] if seat is not None and own.reclaimable else []
-    due = places_due(table)
-    free = [s for s, p in table.lineup.items() if _takeable(table, p)]
-    mine = due.get(client_id)
-    if mine is not None and (seat := table.seat_of_place(mine)) in free:
-        return [seat]
-    spoken_for = {id(p) for p in due.values()}
-    return [s for s in free if id(table.lineup[s]) not in spoken_for]
+    mine = places_due(table).get(client_id)
+    if mine is None or not _takeable(table, mine):
+        return []
+    seat = table.seat_of_place(mine)
+    return [seat] if seat is not None else []
 
 
 # --- Being away, and leaving ------------------------------------------------

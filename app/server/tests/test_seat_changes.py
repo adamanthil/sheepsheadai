@@ -74,7 +74,25 @@ async def test_seated_player_cannot_hop_seats_mid_hand(client):
     assert table.seat_of("seated") == 2
 
 
-async def test_unseated_client_can_take_over_ai_seat_mid_hand(client):
+async def test_waiting_client_can_take_over_their_due_ai_seat_mid_hand(client):
+    table, _, spectator = _table_in_play()
+    table.clients["spectator"].waiting = True
+    assert places_due(table)["spectator"] is table.lineup[1]
+
+    r = await client.post(
+        "/api/tables/t/seat",
+        json={"client_id": "spectator", "seat": 1},
+        headers={"x-test-player": str(spectator)},
+    )
+
+    assert r.status_code == 200
+    assert table.seats[1] == "spectator"
+    assert table.seat_of("spectator") == 1
+    # The seat is theirs now, its AI there to stand in for them.
+    assert table.place_of("spectator") is table.lineup[1]
+
+
+async def test_a_watcher_asks_to_be_dealt_in_before_taking_a_seat(client):
     table, _, spectator = _table_in_play()
 
     r = await client.post(
@@ -83,11 +101,23 @@ async def test_unseated_client_can_take_over_ai_seat_mid_hand(client):
         headers={"x-test-player": str(spectator)},
     )
 
-    assert r.status_code == 200
-    assert table.seats[4] == "spectator"
-    assert table.seat_of("spectator") == 4
-    # The seat is theirs now, its AI there to stand in for them.
-    assert table.place_of("spectator") is table.lineup[4]
+    assert (r.status_code, r.json()["detail"]) == (409, "seat_not_open")
+    assert table.seats[4] == "ai4"
+    assert table.seat_of("spectator") is None
+
+
+async def test_a_waiting_client_takes_only_the_seat_they_are_due(client):
+    table, _, spectator = _table_in_play()
+    table.clients["spectator"].waiting = True
+
+    r = await client.post(
+        "/api/tables/t/seat",
+        json={"client_id": "spectator", "seat": 4},
+        headers={"x-test-player": str(spectator)},
+    )
+
+    assert (r.status_code, r.json()["detail"]) == (409, "seat_not_open")
+    assert table.seat_of("spectator") is None
 
 
 async def test_unseated_client_cannot_take_human_seat_mid_hand(client):
@@ -175,11 +205,19 @@ async def _join_as_newcomer(client, monkeypatch) -> dict:
     return r.json()
 
 
-async def test_only_seats_dealt_to_the_ai_are_open_to_a_watcher():
+async def test_no_seat_is_open_to_a_watcher_mid_hand():
+    table, _, _ = _table_in_play()
+
+    assert seats_open_to(table, "spectator") == []
+
+
+async def test_only_seats_dealt_to_the_ai_are_due_to_someone_waiting():
     table, _, _ = _table_in_play()
     _with_human_dealt_ai_seat(table)
+    table.game_player_is_ai[1] = False  # seat 1 is another absent human's
+    table.clients["spectator"].waiting = True
 
-    assert seats_open_to(table, "spectator") == [1, 4, 5]
+    assert seats_open_to(table, "spectator") == [4]
 
 
 async def test_mid_hand_joiner_watches_queued_for_an_ai_dealt_seat(client, monkeypatch):

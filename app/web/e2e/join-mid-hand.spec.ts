@@ -39,9 +39,10 @@ test("a mid-hand joiner watches, then sits down at the next deal", async ({
   await expect(guest.getByText("You", { exact: true }).first()).toBeVisible();
 });
 
-// On a phone the watcher's bar is one line with one action; the seats to
-// take are a sheet away.
-test("a watcher on a phone takes a seat from a sheet", async ({
+// On a phone the watcher's bar is one line with one action. A watcher has
+// no seats to pick from: dealt in, they may sit down early in the one they
+// are due.
+test("a watcher on a phone deals in, then sits down now", async ({
   browser,
   page,
 }) => {
@@ -51,30 +52,24 @@ test("a watcher on a phone takes a seat from a sheet", async ({
   await guest.waitForURL(/\/table\//);
 
   await expect(guest.getByText("You’re in next hand")).toBeVisible();
-  await expect(guest.getByRole("button", { name: "Sit now" })).toBeVisible();
+  const sitNow = guest.getByRole("button", { name: "Sit now" });
+  await expect(sitNow).toBeVisible();
   await expect(guest.getByPlaceholder("Type a message...")).toHaveCount(0);
 
   // The others see them coming.
   await expect(page.getByText("Joining", { exact: true })).toBeVisible();
 
-  // Giving up the wait is in the table menu; then any AI seat may be taken,
-  // or the next hand waited for after all.
+  // Giving up the wait is in the table menu; watching, the one action is
+  // to be dealt back in.
   await guest.getByRole("button", { name: "Table menu" }).click();
   await guest.getByRole("button", { name: /^Just watch/ }).click();
   await expect(guest.getByText(/^Watching/)).toBeVisible();
-  await guest.getByRole("button", { name: "Take a seat" }).click();
-  const sheet = guest.getByRole("dialog", { name: "Take a seat" });
-  const sit = sheet.getByRole("button", { name: /^Sit in seat \d/ });
-  await expect(sit).toHaveCount(4);
-  await sheet.getByRole("button", { name: "Deal me in" }).click();
+  await expect(sitNow).toHaveCount(0);
+  await guest.getByRole("button", { name: "Deal me in" }).click();
   await expect(guest.getByText("You’re in next hand")).toBeVisible();
-  await guest.getByRole("button", { name: "Table menu" }).click();
-  await guest.getByRole("button", { name: /^Just watch/ }).click();
-  await guest.getByRole("button", { name: "Take a seat" }).click();
-  await sit.first().click();
+  await sitNow.click();
 
   await expect(guest.getByText(/^Watching/)).toHaveCount(0);
-  await expect(sheet).toHaveCount(0);
 });
 
 // The chat opens between hands, and someone writing there who is not in

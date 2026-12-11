@@ -1,13 +1,10 @@
-import React, { useState } from "react";
-import { SeatAvatar, ds } from "../../../../lib/ds";
+import type React from "react";
+import { ds } from "../../../../lib/ds";
 import { useBusy } from "../../../../lib/hooks/useBusy";
-import type { TableView, ViewerStanding } from "../../../../lib/types";
+import type { ViewerStanding } from "../../../../lib/types";
 import { offTheTable, type DealChoice } from "../../../../lib/standing";
 import { formatClock } from "../lib/tableSelectors";
-import { nameForSeat } from "../utils/seatMath";
 import styles from "./SpectatorBar.module.css";
-import BottomSheet from "../../../components/BottomSheet";
-import sheet from "../../../components/BottomSheet.module.css";
 
 /** Time left on the acting player's turn clock, red for the last 5s. */
 function TurnClock({ secondsLeft }: { secondsLeft: number | null }) {
@@ -23,7 +20,6 @@ function TurnClock({ secondsLeft }: { secondsLeft: number | null }) {
 }
 
 interface SpectatorBarProps {
-  table: TableView;
   you: ViewerStanding;
   actorName: string;
   isMobile: boolean;
@@ -44,16 +40,19 @@ interface SpectatorBarProps {
 
 /** Stands in for the hand while you watch. On the left is the table's
  * business: who it waits on, with their turn clock. On the right is yours:
- * where you stand, and what you can do about it -- take a seat the AI has,
- * take back your own, or sit out of the hands to come or back into them.
+ * where you stand, and what you can do about it -- sit down early in the
+ * seat you are due, take back your own, or sit out of the hands to come or
+ * back into them. A watcher asks to be dealt in first; the server then
+ * offers the one seat they are due, if its hand can be taken over now.
  * Kept apart, the clock is not read as counting down to your next hand. */
 export default function SpectatorBar(props: SpectatorBarProps) {
-  const { table, you, betweenHands } = props;
+  const { you, betweenHands } = props;
   // Held on success: the bar goes away when the seat's state arrives.
   const taking = useBusy();
   const dealing = useBusy();
-  const [pressed, setPressed] = useState<number | null>(null);
   const { note, choice } = offTheTable(you, betweenHands);
+  // The server offers at most one seat: yours, or the one you are due.
+  const yourSeat = you.openSeats[0] ?? null;
   const parts: BarParts = {
     status: betweenHands
       ? (props.waitingNote ?? "")
@@ -61,17 +60,14 @@ export default function SpectatorBar(props: SpectatorBarProps) {
         ? `Watching · waiting for ${props.actorName}…`
         : "Watching",
     // A seat of your own to go back to says enough.
-    note: you.now === "away" && you.openSeats.length ? null : note,
-    choice: you.now === "away" && you.openSeats.length ? null : choice,
-    yourSeat:
-      you.now !== "watching" && you.openSeats.length === 1
-        ? you.openSeats[0]
-        : null,
+    note: you.now === "away" && yourSeat !== null ? null : note,
+    choice: you.now === "away" && yourSeat !== null ? null : choice,
+    yourSeat,
     isHome: you.now === "away",
-    busySeat: taking.busy ? pressed : null,
-    take: (seat) => {
-      setPressed(seat);
-      void taking.run(() => props.onTakeSeat(seat), { hold: true });
+    busyTaking: taking.busy,
+    take: () => {
+      if (yourSeat !== null)
+        void taking.run(() => props.onTakeSeat(yourSeat), { hold: true });
     },
     busyChoice: dealing.busy,
     choose: (out) => void dealing.run(() => props.onDealOut(out)),
@@ -86,15 +82,11 @@ export default function SpectatorBar(props: SpectatorBarProps) {
       </span>
       <div className={styles.deskRight}>
         {parts.note && <span className={styles.helper}>{parts.note}</span>}
-        {you.openSeats.map((seat) => (
-          <SeatButton key={seat} seat={seat} parts={parts}>
-            {parts.isHome
-              ? `Take back seat ${seat}`
-              : parts.yourSeat === seat
-                ? "Take seat now"
-                : `Take seat ${seat} · ${nameForSeat(seat, table)}`}
+        {yourSeat !== null && (
+          <SeatButton parts={parts}>
+            {parts.isHome ? `Take back seat ${yourSeat}` : "Take seat now"}
           </SeatButton>
-        ))}
+        )}
         {parts.choice && <ChoiceButton choice={parts.choice} parts={parts} />}
       </div>
     </div>
@@ -111,36 +103,32 @@ interface BarParts {
   yourSeat: number | null;
   /** It is the seat you were moved out of. */
   isHome: boolean;
-  busySeat: number | null;
-  take: (seat: number) => void;
+  busyTaking: boolean;
+  /** Sit down in ``yourSeat``. */
+  take: () => void;
   busyChoice: boolean;
   choose: (out: boolean) => void;
 }
 
 function SeatButton({
-  seat,
   parts,
   small,
-  label,
   children,
 }: {
-  seat: number;
   parts: BarParts;
   small?: boolean;
-  label?: string;
   children: React.ReactNode;
 }) {
-  const busy = parts.busySeat === seat;
+  const busy = parts.busyTaking;
   // Sitting down early, when the next hand is yours anyway, is the quiet
   // option.
-  const quiet = parts.yourSeat === seat && !parts.isHome;
+  const quiet = !parts.isHome;
   return (
     <button
       className={`${ds.btn} ${small ? ds.btnSm : ""} ${quiet ? ds.btnGhost : ds.btnAccent} ${busy ? ds.btnBusy : ""}`}
-      onClick={() => parts.take(seat)}
-      disabled={parts.busySeat !== null}
+      onClick={parts.take}
+      disabled={busy}
       aria-busy={busy}
-      aria-label={label}
     >
       {children}
     </button>
@@ -169,27 +157,16 @@ function ChoiceButton({
 }
 
 /** The phone's bar: one line under the table, with at most one thing to
- * do. Choosing among free seats happens in a sheet; Just watch, for someone
- * who could also sit down now, is in the table menu. */
+ * do. Just watch, for someone who could also sit down now, is in the table
+ * menu. */
 function MobileBar(props: SpectatorBarProps & BarParts) {
-  const { table, you, choice, yourSeat } = props;
-  const [choosing, setChoosing] = useState(false);
+  const { choice, yourSeat } = props;
   let action: React.ReactNode = null;
   if (yourSeat !== null) {
     action = (
-      <SeatButton seat={yourSeat} parts={props} small>
+      <SeatButton parts={props} small>
         {props.isHome ? "Take back seat" : "Sit now"}
       </SeatButton>
-    );
-  } else if (you.openSeats.length) {
-    action = (
-      <button
-        className={`${ds.btn} ${ds.btnSm} ${ds.btnAccent}`}
-        onClick={() => setChoosing(true)}
-        aria-haspopup="dialog"
-      >
-        Take a seat
-      </button>
     );
   } else if (choice) {
     action = <ChoiceButton choice={choice} parts={props} small />;
@@ -205,58 +182,6 @@ function MobileBar(props: SpectatorBarProps & BarParts) {
       </div>
       {props.note && <span className={styles.mobNote}>{props.note}</span>}
       {action}
-      {choosing && you.openSeats.length > 0 && (
-        <BottomSheet label="Take a seat" onClose={() => setChoosing(false)}>
-          <div className={sheet.head}>
-            <span className={sheet.title}>Take a seat</span>
-            <span className={styles.sheetSub}>
-              You take over the AI&rsquo;s hand where it stands.
-            </span>
-          </div>
-          {you.openSeats.map((seat) => {
-            const name = nameForSeat(seat, table);
-            return (
-              <div key={seat} className={sheet.row}>
-                <SeatAvatar name={name} isAI size={30} />
-                <span className={`${sheet.grow} ${styles.sheetWho}`}>
-                  <span className={ds.nameClamp}>{name}</span>
-                  <span className={ds.overline}>Seat {seat}</span>
-                </span>
-                <SeatButton
-                  seat={seat}
-                  parts={props}
-                  label={`Sit in seat ${seat}, ${name}`}
-                >
-                  Sit
-                </SeatButton>
-              </div>
-            );
-          })}
-          {choice && !choice.out && (
-            <div className={sheet.row}>
-              <span className={sheet.grow}>Or wait for the next hand</span>
-              <ChoiceButton
-                choice={choice}
-                parts={{
-                  ...props,
-                  choose: (out) => {
-                    setChoosing(false);
-                    props.choose(out);
-                  },
-                }}
-              />
-            </div>
-          )}
-          <div className={sheet.rule} />
-          <button
-            type="button"
-            className={`${sheet.row} ${sheet.cancel}`}
-            onClick={() => setChoosing(false)}
-          >
-            <span className={sheet.grow}>Back to the table</span>
-          </button>
-        </BottomSheet>
-      )}
     </div>
   );
 }

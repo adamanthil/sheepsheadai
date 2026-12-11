@@ -320,7 +320,6 @@ export default function TableScreen({
     ),
     spectatorBar: watching && (
       <SpectatorBar
-        table={table}
         you={you}
         actorName={nameForSeat(actorSeat, table)}
         isMobile={isMobile}
