@@ -5,6 +5,10 @@ export const STORAGE_KEYS = {
   sessionToken: "sheepshead_session_token",
   chatMutes: (tableId: string) => `sheepshead_chat_mutes_${tableId}`,
   chatDraft: (tableId: string) => `sheepshead_chat_draft_${tableId}`,
+  /** The your-turn chime as last set at any table: "on" or "off". */
+  turnChime: "sheepshead_turn_chime",
+  /** One table's setting, which is the one that counts there. */
+  turnChimeAt: (tableId: string) => `sheepshead_turn_chime_${tableId}`,
 } as const;
 
 /** The part of Storage the app uses, plus the keys it holds. */
@@ -61,7 +65,7 @@ function browserStore(kind: "localStorage" | "sessionStorage"): Store {
   };
 }
 
-/** Kept across visits: identity, seats, chat mutes. */
+/** Kept across visits: identity, seats, chat mutes, the turn chime. */
 export const localStore = browserStore("localStorage");
 /** Kept per tab: chat drafts. */
 export const sessionStore = browserStore("sessionStorage");
