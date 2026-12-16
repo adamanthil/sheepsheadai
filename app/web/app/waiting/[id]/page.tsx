@@ -139,12 +139,16 @@ export default function WaitingRoom() {
   // status may come from the first fetch, a table update or a state
   // message, so a player who lands here late is sent on at once. Replaced,
   // not pushed: Back shouldn't return to a waiting room that is over.
-  const status = lastState?.table?.status ?? table?.status;
+  // The host's own deal counts at once, by the same path: navigating from
+  // startGame as well would race this, for two navigations to one page.
+  const [dealt, setDealt] = useState(false);
+  const status = dealt
+    ? "playing"
+    : (lastState?.table?.status ?? table?.status);
+  const route = params?.id ? tableRoute(params.id, status) : null;
   useEffect(() => {
-    if (!params?.id) return;
-    const route = tableRoute(params.id, status);
-    if (route !== `/waiting/${params.id}`) router.replace(route);
-  }, [status, params?.id, router]);
+    if (route && route !== `/waiting/${params?.id}`) router.replace(route);
+  }, [route, params?.id, router]);
 
   // The table page's code is fetched now, so Deal cards waits only on the
   // server, not also on the next page.
@@ -264,7 +268,7 @@ export default function WaitingRoom() {
       async () => {
         if (!(await postTable("start", {}, "Couldn’t deal the cards")))
           return false;
-        router.push(`/table/${params?.id}`);
+        setDealt(true);
         return true;
       },
       { hold: true },
