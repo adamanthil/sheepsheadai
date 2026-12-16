@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useCountdown } from "../../../../lib/hooks/useCountdown";
+import { useTurnChime } from "../../../../lib/hooks/useTurnChime";
 import { useChatUnread } from "../../../../lib/hooks/useChatUnread";
 import { useIsMobile, useMediaQuery } from "../../../../lib/ds";
 import { livePlaces, ownPlace } from "../../../../lib/places";
@@ -20,6 +21,7 @@ import {
   computeContext,
   computeHandNumber,
   computeHasLastTrick,
+  computeIsYourTurn,
   computeKind,
   dealInfo,
   dealNoticeText,
@@ -117,6 +119,10 @@ export default function TableScreen({
     takeAction: socket.takeAction,
     trickOnShow,
   });
+  const chime = useTurnChime(
+    !!socket.serverState && computeIsYourTurn(socket.serverState),
+    !isMobile,
+  );
 
   // --- Chat ---
 
@@ -243,6 +249,7 @@ export default function TableScreen({
         dealOut={dealOut}
         onShowScores={() => setShowScores(true)}
         onShowQuickReference={() => setShowQuickReference(true)}
+        chime={chime}
         onShowChat={() => setShowMobileLog(true)}
         chatUnread={chatUnread}
         onShowMenu={() => setShowMenu(true)}

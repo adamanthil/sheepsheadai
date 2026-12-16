@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Wordmark, MiniCardMark, ds } from "../../../../lib/ds";
 import { useBusy } from "../../../../lib/hooks/useBusy";
+import type { TurnChime } from "../../../../lib/hooks/useTurnChime";
 import styles from "./TableHeader.module.css";
 
 /** Leaving the table: mid-hand, Leave first asks when. */
@@ -46,6 +47,8 @@ interface TableHeaderProps {
   dealOut: DealOutControls | null;
   onShowScores: () => void;
   onShowQuickReference: () => void;
+  /** The your-turn chime. Desktop only. */
+  chime: TurnChime;
   /** Mobile: chat and the menu live behind header buttons. */
   onShowChat: () => void;
   chatUnread: boolean;
@@ -75,6 +78,34 @@ function HelpButton({ onClick }: { onClick: () => void }) {
       <span className={styles.help}>
         <HelpGlyph />
       </span>
+    </button>
+  );
+}
+
+/** A bell, struck through and dimmed while the chime is off. */
+function ChimeGlyph({ on }: { on: boolean }) {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <path
+        d="M5.5 13h9l-1.2-2V7.5a3.3 3.3 0 0 0-6.6 0V11zM8.6 15a1.5 1.5 0 0 0 2.8 0"
+        opacity={on ? 1 : 0.45}
+      />
+      {!on && <path d="M3.75 3.75l12.5 12.5" />}
+    </svg>
+  );
+}
+
+function ChimeButton({ chime }: { chime: TurnChime }) {
+  return (
+    <button
+      type="button"
+      className={styles.iconBtn}
+      onClick={chime.toggle}
+      aria-pressed={chime.on}
+      aria-label="Chime on your turn"
+      title={chime.on ? "Chime on your turn: on" : "Chime on your turn: off"}
+    >
+      <ChimeGlyph on={chime.on} />
     </button>
   );
 }
@@ -145,6 +176,7 @@ function DesktopHeader({
   dealOut,
   onShowScores,
   onShowQuickReference,
+  chime,
 }: TableHeaderProps) {
   return (
     <header className={styles.desk}>
@@ -167,6 +199,7 @@ function DesktopHeader({
           <span className={styles.statNum}>{handNumber}</span>
         </div>
         <div className={styles.links}>
+          <ChimeButton chime={chime} />
           <HelpButton onClick={onShowQuickReference} />
           <button type="button" className={styles.link} onClick={onShowScores}>
             Scores
