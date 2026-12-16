@@ -1232,18 +1232,20 @@ read at the WRONG nodes (§7.1 there) has not been run.
   - *Blunder battery* (1.0's node set, priced by 1.0's played-out score). Score missed
     per 100 deals against the best play at each decision:
 
-    | Family | θ₀ (1.0) | θ₁ (1.0) | θ₆ (1.0) | Gen 5 | Gen 7 | Gen 8 = θ₀ (2.0) | θ₁ (2.0) |
-    |---|---|---|---|---|---|---|---|
-    | Over-trump | 1.61 | 1.37 | 1.07 | 1.86 | 1.40 | 1.94 | 1.63 |
-    | Schmear | 0.73 | 0.40 | 0.07 | 1.04 | 0.57 | 0.40 | 0.35 |
-    | Speculative schmear | 1.05 | 1.35 | 2.19 | 1.14 | 2.02 | 1.22 | 1.18 |
-    | Over-take | 1.27 | 1.37 | 1.68 | 1.22 | 1.21 | 1.15 | 1.11 |
-    | Trump lead | 0.61 | 0.45 | 0.62 | 2.94 | 0.85 | 0.50 | 0.35 |
-    | Called-suit lead | 0.19 | 0.02 | 0.00 | 1.21 | 0.77 | 0.70 | 0.55 |
-    | **Total** | **5.5** | **5.0** | **5.6** | **9.4** | **6.8** | **5.9** | **5.2** |
+    | Family | θ₀ (1.0) | θ₁ (1.0) | θ₂ (1.0) | θ₃ (1.0) | θ₆ (1.0) | Gen 5 | Gen 7 | Gen 8 = θ₀ (2.0) | θ₁ (2.0) | θ₂ (2.0) | θ₃ (2.0) |
+    |---|---|---|---|---|---|---|---|---|---|---|---|
+    | Over-trump | 1.61 | 1.37 | 1.20 | 1.13 | 1.07 | 1.86 | 1.40 | 1.94 | 1.63 | 1.52 | 1.37 |
+    | Schmear | 0.73 | 0.40 | 0.20 | 0.15 | 0.07 | 1.04 | 0.57 | 0.40 | 0.35 | 0.35 | 0.32 |
+    | Speculative schmear | 1.05 | 1.35 | 1.68 | 1.99 | 2.19 | 1.14 | 2.02 | 1.22 | 1.18 | 1.00 | 0.88 |
+    | Over-take | 1.27 | 1.37 | 1.45 | 1.58 | 1.68 | 1.22 | 1.21 | 1.15 | 1.11 | 1.11 | 1.10 |
+    | Trump lead | 0.61 | 0.45 | 0.43 | 0.40 | 0.62 | 2.94 | 0.85 | 0.50 | 0.35 | 0.23 | 0.15 |
+    | Called-suit lead | 0.19 | 0.02 | 0.00 | 0.00 | 0.00 | 1.21 | 0.77 | 0.70 | 0.55 | 0.34 | 0.21 |
+    | **Total** | **5.46** | **4.96** | **4.96** | **5.25** | **5.63** | **9.41** | **6.82** | **5.91** | **5.17** | **4.55** | **4.03** |
 
     The θ₁ columns were added on 2026-12-09, from `read100k_theta1.json` and
-    `read100k_v2theta1.json`.
+    `read100k_v2theta1.json`; the θ₂ and θ₃ columns on 2026-12-16, from
+    `read100k_theta2.json`, `read100k_theta3.json`, `read100k_v2theta2.json` and
+    `read100k_v2theta3.json`. Totals are the sums of the rows above them.
 
     Generation 8 misses about as much as 1.0 did, before any policy iteration.
     Over-trump is the biggest open blunder: a defender over-trumps a winning partner
@@ -1264,3 +1266,22 @@ read at the WRONG nodes (§7.1 there) has not been run.
   speculative schmear and over-take were flat. The picker's over-take of an early safe
   queen stayed low, 28.1% → 26.7%, where 1.0's iteration 1 raised it 38.9% → 45.5%: the
   first sign that the play-weighted worlds no longer teach it.
+- **2026-12-12.** Iteration 2 adopted θ₂ (play-only gain +0.016 ± 0.003, full
+  head-to-head +0.015 ± 0.003, PANEL-A +0.325, PANEL-B +0.056; 1.0's iteration 2:
+  +0.010, +0.012, +0.289, +0.050). The bidding phase added +0.002 ± 0.003 and was
+  adopted. Blunder battery 5.17 → 4.55, where 1.0's iteration 2 stayed at 4.96: better
+  on over-trump, speculative schmear, trump lead and called-suit lead, worse on none.
+  The over-take of an early safe queen held at 28.8% (1.0's θ₂: 54.2%).
+- **2026-12-16.** Iteration 3 adopted θ₃ (play-only gain +0.0125 ± 0.0027, full
+  head-to-head +0.013 ± 0.003, PANEL-A +0.346, PANEL-B +0.065; 1.0's iteration 3:
+  +0.006, +0.006, +0.290, +0.056). Both panel reads are above every 1.0 iteration. The
+  bidding phase added +0.002 ± 0.002 and was adopted; the leaster tripwire cleared
+  (+0.015 ± 0.012). Blunder battery 4.55 → 4.03, where 1.0's iteration 3 went 4.96 →
+  5.25. The defender over-trumping a winning partner fell 37.9% → 32.2% (1.0's θ₃
+  19.8%); called-suit leads rose to 93.2% (1.0: 100%). Speculative schmear keeps
+  improving by throwing more (0.88 against 1.0's 1.99 at θ₃). The early-safe-queen
+  over-take stayed at 27.8% (1.0's θ₃: 62.0%), but the over-take control fell 94.7% →
+  91.7% and the over-take when an unseen trump can beat the led card rose 46.1% →
+  55.2%, so the family's
+  score is flat at 1.10. The play logit spread rose for the first time, 3.11 → 3.21
+  (1.0 rose 0.3–0.5 an iteration).
