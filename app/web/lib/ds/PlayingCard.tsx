@@ -3,7 +3,8 @@ import { parseCard, suitSymbol, isRedSuit } from "./cardUtils";
 import styles from "./PlayingCard.module.css";
 
 export interface PlayingCardProps {
-  /** Card code: "QC", "10H", "AD", "__" (face down), "UNDER" (buried-under placeholder). */
+  /** Card code: "QC", "10H", "AD", "__" (face down), "UNDER" (the picker's
+   * face-down under, drawn as a back labelled "under"). */
   code: string;
   /**
    * Card width in px; height is derived as w * 1.45. Omit to size the card
@@ -19,7 +20,8 @@ export interface PlayingCardProps {
    * such as the quick reference on a phone.
    */
   largeIndex?: boolean;
-  /** Face-down cards only: a word printed on the back, e.g. "under". */
+  /** Face-down cards only: a word printed on the back. "UNDER" defaults to
+   * "under". */
   label?: string;
   ariaHidden?: boolean;
   className?: string;
@@ -36,22 +38,11 @@ export default function PlayingCard({
   className,
 }: PlayingCardProps) {
   const { rank, suit, faceDown, special } = parseCard(code);
+  const backLabel = label ?? (special === "UNDER" ? "under" : undefined);
   const cssVars =
     w != null
       ? ({ ["--pc-w" as string]: `${w}px` } as React.CSSProperties)
       : undefined;
-
-  if (special === "UNDER") {
-    return (
-      <div
-        className={`${styles.pc} ${styles.inset} ${className ?? ""}`}
-        style={cssVars}
-        aria-hidden={ariaHidden}
-      >
-        <span className={styles.insetLabel}>under</span>
-      </div>
-    );
-  }
 
   if (faceDown) {
     return (
@@ -60,7 +51,7 @@ export default function PlayingCard({
         style={cssVars}
         aria-hidden={ariaHidden}
       >
-        {label && <span className={styles.backLabel}>{label}</span>}
+        {backLabel && <span className={styles.backLabel}>{backLabel}</span>}
       </div>
     );
   }

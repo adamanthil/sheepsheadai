@@ -26,7 +26,7 @@ export function parseCard(code: string): ParsedCard {
   if (!code || code === "__")
     return { rank: "", suit: null, faceDown: true, special: null };
   if (code === "UNDER")
-    return { rank: "", suit: null, faceDown: false, special: "UNDER" };
+    return { rank: "", suit: null, faceDown: true, special: "UNDER" };
   if (code.startsWith("10"))
     return {
       rank: "10",

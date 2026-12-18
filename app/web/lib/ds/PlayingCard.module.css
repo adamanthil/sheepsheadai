@@ -134,22 +134,6 @@
   color: var(--card-paper);
 }
 
-/* "under" placeholder — an inset card with an italic label. */
-.inset {
-  background: var(--bg-sunk);
-  border: 1px dashed var(--rule-strong);
-  box-shadow: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-family: var(--font-display);
-  font-style: italic;
-  color: var(--muted);
-}
-.insetLabel {
-  font-size: calc(var(--pcw) * 0.18);
-}
-
 /* Narrow cards: the px floors above stack two corner blocks and the center
    pip taller than the card below ~62px wide, pushing the bottom corner out
    through the clipped edge. Container widths are the content box, 2px under
