@@ -66,6 +66,10 @@ export interface UseTableSocketReturn {
    * move laid over it from the moment it is sent until the server shows it
    * (or refuses it). */
   lastState: TableStateMsg | null;
+  /** The server's last state, with nothing drawn ahead of it: whose turn
+   * it says it is does not move when this player's own move is predicted,
+   * so it stays theirs through their consecutive decisions. */
+  serverState: TableStateMsg | null;
   /** Local-clock ms when the acting human's turn runs out, or null. */
   turnDeadline: number | null;
   /** Full length in seconds of the running turn clock, or null. */
@@ -576,6 +580,7 @@ export function useTableSocket(
     connectionState,
     departure,
     lastState: shownState,
+    serverState: lastState,
     // The clock stops with the move made.
     turnDeadline: predicting ? null : turnDeadline,
     turnSeconds,

@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { ds } from "../../../../lib/ds";
 import { useBusy } from "../../../../lib/hooks/useBusy";
+import type { TurnChime } from "../../../../lib/hooks/useTurnChime";
 import type {
   CloseControls,
   DealOutControls,
@@ -17,6 +18,8 @@ interface TableMenuProps {
   rulesBadge: string | null;
   stakeBadge: string | null;
   onShowScores: () => void;
+  /** The your-turn chime at this table. */
+  chime: TurnChime;
   leave: LeaveControls;
   /** Host only. */
   close: CloseControls | null;
@@ -44,6 +47,8 @@ const ICONS = {
   watch:
     "M2.5 10s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5zM10 8a2 2 0 1 0 0 4 2 2 0 0 0 0-4z",
   size: "M4 6h12M4 10h12M4 14h12M7 4v4M13 8v4M9 12v4",
+  chime:
+    "M5.5 14.5h9l-1.2-2V9a3.3 3.3 0 0 0-6.6 0v3.5zM8.6 16.5a1.5 1.5 0 0 0 2.8 0",
 };
 
 /** Mobile table menu: a bottom sheet holding what the action bar and the
@@ -54,6 +59,7 @@ export default function TableMenu({
   rulesBadge,
   stakeBadge,
   onShowScores,
+  chime,
   leave,
   close,
   dealOut,
@@ -248,6 +254,18 @@ export default function TableMenu({
       >
         <SheetIcon d={ICONS.scores} />
         <span className={styles.grow}>Scores</span>
+      </button>
+      <button
+        type="button"
+        className={styles.row}
+        onClick={chime.toggle}
+        aria-pressed={chime.on}
+      >
+        <SheetIcon d={ICONS.chime} />
+        <span className={styles.grow}>Chime on your turn</span>
+        <span className={styles.note} aria-hidden="true">
+          {chime.on ? "on" : "off"}
+        </span>
       </button>
       {dealOutRow}
       {justWatch && (
