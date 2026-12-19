@@ -1232,20 +1232,22 @@ read at the WRONG nodes (§7.1 there) has not been run.
   - *Blunder battery* (1.0's node set, priced by 1.0's played-out score). Score missed
     per 100 deals against the best play at each decision:
 
-    | Family | θ₀ (1.0) | θ₁ (1.0) | θ₂ (1.0) | θ₃ (1.0) | θ₆ (1.0) | Gen 5 | Gen 7 | Gen 8 = θ₀ (2.0) | θ₁ (2.0) | θ₂ (2.0) | θ₃ (2.0) |
-    |---|---|---|---|---|---|---|---|---|---|---|---|
-    | Over-trump | 1.61 | 1.37 | 1.20 | 1.13 | 1.07 | 1.86 | 1.40 | 1.94 | 1.63 | 1.52 | 1.37 |
-    | Schmear | 0.73 | 0.40 | 0.20 | 0.15 | 0.07 | 1.04 | 0.57 | 0.40 | 0.35 | 0.35 | 0.32 |
-    | Speculative schmear | 1.05 | 1.35 | 1.68 | 1.99 | 2.19 | 1.14 | 2.02 | 1.22 | 1.18 | 1.00 | 0.88 |
-    | Over-take | 1.27 | 1.37 | 1.45 | 1.58 | 1.68 | 1.22 | 1.21 | 1.15 | 1.11 | 1.11 | 1.10 |
-    | Trump lead | 0.61 | 0.45 | 0.43 | 0.40 | 0.62 | 2.94 | 0.85 | 0.50 | 0.35 | 0.23 | 0.15 |
-    | Called-suit lead | 0.19 | 0.02 | 0.00 | 0.00 | 0.00 | 1.21 | 0.77 | 0.70 | 0.55 | 0.34 | 0.21 |
-    | **Total** | **5.46** | **4.96** | **4.96** | **5.25** | **5.63** | **9.41** | **6.82** | **5.91** | **5.17** | **4.55** | **4.03** |
+    | Family | θ₀ (1.0) | θ₁ (1.0) | θ₂ (1.0) | θ₃ (1.0) | θ₄ (1.0) | θ₆ (1.0) | Gen 5 | Gen 7 | Gen 8 = θ₀ (2.0) | θ₁ (2.0) | θ₂ (2.0) | θ₃ (2.0) | θ₄ (2.0) |
+    | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+    | Over-trump | 1.61 | 1.37 | 1.20 | 1.13 | 1.09 | 1.07 | 1.86 | 1.40 | 1.94 | 1.63 | 1.52 | 1.37 | 1.32 |
+    | Schmear | 0.73 | 0.40 | 0.20 | 0.15 | 0.12 | 0.07 | 1.04 | 0.57 | 0.40 | 0.35 | 0.35 | 0.32 | 0.30 |
+    | Speculative schmear | 1.05 | 1.35 | 1.68 | 1.99 | 2.02 | 2.19 | 1.14 | 2.02 | 1.22 | 1.18 | 1.00 | 0.88 | 0.78 |
+    | Over-take | 1.27 | 1.37 | 1.45 | 1.58 | 1.61 | 1.68 | 1.22 | 1.21 | 1.15 | 1.11 | 1.11 | 1.10 | 1.12 |
+    | Trump lead | 0.61 | 0.45 | 0.43 | 0.40 | 0.40 | 0.62 | 2.94 | 0.85 | 0.50 | 0.35 | 0.23 | 0.15 | 0.13 |
+    | Called-suit lead | 0.19 | 0.02 | 0.00 | 0.00 | 0.00 | 0.00 | 1.21 | 0.77 | 0.70 | 0.55 | 0.34 | 0.21 | 0.16 |
+    | **Total** | **5.46** | **4.96** | **4.96** | **5.25** | **5.24** | **5.63** | **9.41** | **6.82** | **5.91** | **5.17** | **4.55** | **4.03** | **3.81** |
 
     The θ₁ columns were added on 2026-12-09, from `read100k_theta1.json` and
     `read100k_v2theta1.json`; the θ₂ and θ₃ columns on 2026-12-16, from
     `read100k_theta2.json`, `read100k_theta3.json`, `read100k_v2theta2.json` and
-    `read100k_v2theta3.json`. Totals are the sums of the rows above them.
+    `read100k_v2theta3.json`; the θ₄ columns on 2026-12-19, from
+    `read100k_theta4.json` and `read100k_v2theta4.json`. Totals are the sums of the
+    rows above them.
 
     Generation 8 misses about as much as 1.0 did, before any policy iteration.
     Over-trump is the biggest open blunder: a defender over-trumps a winning partner
@@ -1282,6 +1284,33 @@ read at the WRONG nodes (§7.1 there) has not been run.
   improving by throwing more (0.88 against 1.0's 1.99 at θ₃). The early-safe-queen
   over-take stayed at 27.8% (1.0's θ₃: 62.0%), but the over-take control fell 94.7% →
   91.7% and the over-take when an unseen trump can beat the led card rose 46.1% →
-  55.2%, so the family's
-  score is flat at 1.10. The play logit spread rose for the first time, 3.11 → 3.21
-  (1.0 rose 0.3–0.5 an iteration).
+  55.2%, so the family's score is flat at 1.10. The play logit spread rose for the
+  first time, 3.11 → 3.21 (1.0 rose 0.3–0.5 an iteration).
+- **2026-12-19.** Iteration 4 adopted θ₄ with the first gain under the stop rule's bar:
+  play-only +0.0027 ± 0.0026 (1.0 SE), full head-to-head +0.004 ± 0.003, PANEL-A
+  +0.353, PANEL-B +0.064 (1.0's iteration 4: +0.0046 at 2.1 SE, +0.004, +0.301,
+  +0.052). The bidding phase added −0.000 ± 0.002 and was adopted; the leaster
+  tripwire cleared (+0.008 ± 0.012). Iteration 5 runs; a second short gain stops the
+  program after it.
+
+  Paired per deal against the reference releases (the reads share deals; the
+  composite is the mean of PANEL-A and PANEL-B; θ₀ is generation 8's three-checkpoint
+  read, the others single checkpoints):
+
+  | 2.0 | Composite | − 1.1: PANEL-A | PANEL-B | Composite | − 1.0 (θ₆): composite |
+  |---|---|---|---|---|---|
+  | θ₀ | 0.146 | −0.032 ± 0.013 | −0.053 ± 0.014 | −0.042 ± 0.011 | −0.038 ± 0.010 |
+  | θ₁ | 0.186 | +0.002 ± 0.012 | −0.007 ± 0.013 | −0.003 ± 0.010 | +0.002 ± 0.010 |
+  | θ₂ | 0.190 | +0.009 ± 0.012 | −0.006 ± 0.013 | +0.002 ± 0.010 | +0.006 ± 0.009 |
+  | θ₃ | 0.206 | +0.030 ± 0.012 | +0.004 ± 0.012 | +0.017 ± 0.009 | +0.021 ± 0.009 |
+  | θ₄ | 0.208 | +0.037 ± 0.012 | +0.003 ± 0.012 | +0.020 ± 0.009 | +0.024 ± 0.009 |
+
+  1.1 reads 0.189 and 1.0 0.185. θ₄ is the first 2.0 checkpoint 2 SE above 1.1 on
+  the composite (2.1 SE), carried by PANEL-A; on PANEL-B 2.0 is level with 1.1. θ₄
+  against θ₃ is +0.003 ± 0.005, as flat as the cert's gain. The iteration rows are in
+  [`panel_reference.csv`](panel_reference.csv).
+
+  Blunder battery 4.03 → 3.81, where 1.0's iteration 4 stayed at 5.24. Speculative
+  schmear (+0.11) and called-suit lead (+0.05, 94.9%) improved, the rest flat. The
+  defender over-trumping a winning partner held at 33.0% (1.0's θ₄ 18.8%), and the
+  early-safe-queen over-take at 29.3% (1.0's θ₄ 63.5%).
