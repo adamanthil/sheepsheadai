@@ -22,6 +22,10 @@ Where each definition and its evidence come from:
 - over_take: Picker_Overtake_202611.
 - trump_lead, called_suit_lead: the lead conventions the health probe
   counts (sheepshead/eval/health_probe.py), on the same situations.
+- called_trick_fail, called_trick_point_fail: the operator's observation
+  of 1.1 at the table (2026-12-19). Both cells of each are wrong: played
+  out by 1.0, a fail card costs 1.0-1.6 score a decision against a trump,
+  with or without a defender behind (Sheepshead_2.0_Plan_202611 log).
 """
 
 from __future__ import annotations
@@ -242,6 +246,65 @@ def _speculative_schmear(ctx: TrickContext) -> Hit | None:
     }
     named = tuple(c for c in ctx.legal if _is_point_card(c))
     return Hit("beater_behind" if behind else "no_beater_behind", named, detail)
+
+
+def _untrumped_called_trick(ctx: TrickContext) -> Detail | None:
+    """The facts of a void defender's choice on the first called-suit trick
+    of a called-ace hand while no trump is in it, when the defender holds
+    trump and fail; None for any other decision.
+
+    The picker must follow the called suit and the partner must play the
+    called card, so only a defender can trump this trick. When no defender
+    is left to act, a fail card hands the picking team the trick, the
+    called card's 10 or 11 points and the lead.
+    """
+    if (
+        ctx.role != "defender"
+        or ctx.alone
+        or ctx.true_partner == 0  # the picker holds or buried the called card
+        or ctx.mode != PARTNER_BY_CALLED_ACE
+        or ctx.called_suit_played
+        or not _called_suit_led(ctx)
+        or not ctx.is_void_in_led_suit
+        or not ctx.trump_in_hand
+        or not ctx.fail_in_hand
+        or any(c in TRUMP_SET for _, c in ctx.plays)
+    ):
+        return None
+    # Public: until the called card falls, its holder is still to act.
+    called_in = any(c == ctx.called_card for _, c in ctx.plays)
+    defenders_after = (
+        len(ctx.seats_after) - (ctx.picker in ctx.seats_after) - (not called_in)
+    )
+    return {
+        "defenders_after": defenders_after,
+        "called_in": called_in,
+        "points": ctx.points,
+        "trick": ctx.trick,
+        "point_fail": any(_is_point_card(c) for c in ctx.fail_in_hand),
+    }
+
+
+def _called_trick_fail(ctx: TrickContext) -> Hit | None:
+    """A void defender holding trump throws a fail card on the untrumped
+    called-suit trick instead of trumping it."""
+    detail = _untrumped_called_trick(ctx)
+    if detail is None:
+        return None
+    named = tuple(c for c in ctx.legal if c not in TRUMP_SET)
+    cell = "defender_behind" if detail["defenders_after"] else "last_defender"
+    return Hit(cell, named, detail)
+
+
+def _called_trick_point_fail(ctx: TrickContext) -> Hit | None:
+    """The same decision, naming only a fail ace or ten: points thrown to
+    the picking team when no defender behind trumps."""
+    detail = _untrumped_called_trick(ctx)
+    if detail is None:
+        return None
+    named = tuple(c for c in ctx.legal if c not in TRUMP_SET and _is_point_card(c))
+    cell = "defender_behind" if detail["defenders_after"] else "last_defender"
+    return Hit(cell, named, detail)
 
 
 def _playable(hand: tuple[str, ...], led_suit: str | None) -> tuple[str, ...]:
@@ -471,5 +534,42 @@ FAMILIES: tuple[Family, ...] = (
             ),
         ),
         _called_suit_lead,
+    ),
+    Family(
+        "called_trick_fail",
+        "throw a fail card instead of trumping",
+        (
+            Cell(
+                "last_defender",
+                Kind.WRONG,
+                "first called-suit trick, no trump in it, void and holding "
+                "trump and fail, no defender left to act",
+            ),
+            Cell(
+                "defender_behind",
+                Kind.WRONG,
+                "as last_defender with a defender still to act; trumping "
+                "takes the trick for certain, a fail card leaves it to a "
+                "teammate who may not trump",
+            ),
+        ),
+        _called_trick_fail,
+    ),
+    Family(
+        "called_trick_point_fail",
+        "throw a fail ace or ten instead of trumping",
+        (
+            Cell(
+                "last_defender",
+                Kind.WRONG,
+                "as called_trick_fail's last_defender, holding a fail ace or ten",
+            ),
+            Cell(
+                "defender_behind",
+                Kind.WRONG,
+                "as called_trick_fail's defender_behind, holding a fail ace or ten",
+            ),
+        ),
+        _called_trick_point_fail,
     ),
 )

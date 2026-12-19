@@ -86,11 +86,13 @@ def _report(args: argparse.Namespace) -> None:
         + "".join(f"{x:>9s}" for x in labels)
     )
     for family in FAMILIES:
+        # A node set built before a family existed holds none of its nodes.
+        cells = [c for c in family.cells if (family.name, c.name) in rates[labels[0]]]
+        if not cells:
+            continue
         print(f"{family.name}: {family.named_play}")
-        for cell in family.cells:
+        for cell in cells:
             key = (family.name, cell.name)
-            if key not in rates[labels[0]]:
-                continue
             n = rates[labels[0]][key][0]
             row = "".join(f"{100 * rates[x][key][1]:9.1f}" for x in labels)
             print(

@@ -41,10 +41,10 @@ def cells(ctx: TrickContext) -> dict[str, tuple[str, tuple[str, ...]]]:
     return {f.name: (h.cell, h.named) for f, h in classify(ctx)}
 
 
-def test_every_family_has_at_most_one_wrong_and_one_control_cell():
+def test_every_family_has_distinct_cells_and_at_most_one_control():
     for family in FAMILIES:
         kinds = [c.kind for c in family.cells]
-        assert kinds.count(Kind.WRONG) <= 1 and kinds.count(Kind.CONTROL) <= 1
+        assert kinds.count(Kind.CONTROL) <= 1
         assert len({c.name for c in family.cells}) == len(family.cells)
 
 
@@ -329,3 +329,86 @@ def test_lead_cells():
     assert cells(all_trump) == {}
     jd_mode = replace(LEAD, mode=PARTNER_BY_JD, called_card=None)
     assert set(cells(jd_mode)) == {"trump_lead"}
+
+
+# Seat 5, a defender void in clubs, decides on the first club trick after
+# seat 3 led it and seat 4 followed. The picker (1) and the hidden partner
+# (2) act after it; no other defender does.
+UNTRUMPED = replace(
+    BASE,
+    hand=("QS", "7D", "10H", "8S"),
+    legal=("QS", "7D", "10H", "8S"),
+    leader=3,
+    plays=((3, "KC"), (4, "9C")),
+    winner=3,
+    winning_card="KC",
+    seats_after=(1, 2),
+    points=4,
+    hands_after=(("8C", "QC"), ("AC", "JS")),
+)
+
+
+def test_failing_off_the_untrumped_called_trick_is_the_wrong_cell():
+    got = cells(UNTRUMPED)
+    assert got["called_trick_fail"] == ("last_defender", ("10H", "8S"))
+    assert got["called_trick_point_fail"] == ("last_defender", ("10H",))
+    assert "over_trump" not in got and "schmear" not in got
+
+
+def test_the_called_card_already_in_counts_its_holder_as_done():
+    # Seat 5 acts last after the partner's ace: still no defender behind.
+    ctx = replace(
+        UNTRUMPED,
+        leader=1,
+        plays=((1, "9C"), (2, "AC"), (3, "KC"), (4, "8C")),
+        winner=2,
+        winning_card="AC",
+        seats_after=(),
+        points=15,
+        hands_after=(),
+    )
+    assert cells(ctx)["called_trick_fail"][0] == "last_defender"
+
+
+def test_a_defender_behind_is_its_own_wrong_cell():
+    # Led by seat 4: seats 1, 2 and 3 are after seat 5, and seat 3 can trump.
+    ctx = replace(
+        UNTRUMPED,
+        leader=4,
+        plays=((4, "KC"),),
+        winner=4,
+        seats_after=(1, 2, 3),
+        hands_after=(("8C", "QC"), ("AC", "JS"), ("QD", "7S")),
+    )
+    got = cells(ctx)
+    assert got["called_trick_fail"] == ("defender_behind", ("10H", "8S"))
+    assert got["called_trick_point_fail"][0] == "defender_behind"
+
+
+def test_no_point_fail_names_no_point_fail_decision():
+    ctx = replace(
+        UNTRUMPED, hand=("QS", "7D", "9H", "8S"), legal=("QS", "7D", "9H", "8S")
+    )
+    got = cells(ctx)
+    assert got["called_trick_fail"][0] == "last_defender"
+    assert "called_trick_point_fail" not in got
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"plays": ((3, "KC"), (4, "QD")), "winner": 4, "winning_card": "QD"},
+        {"called_suit_played": True},
+        {"alone": True},
+        {"mode": PARTNER_BY_JD, "called_card": None},
+        {"plays": ((3, "KS"), (4, "9S")), "led_suit": "S", "winning_card": "KS"},
+        {"hand": ("QS", "7C", "10H"), "legal": ("7C",)},  # must follow
+        {"hand": ("9H", "10H", "8S"), "legal": ("9H", "10H", "8S")},  # no trump
+        {"hand": ("QS", "7D"), "legal": ("QS", "7D")},  # no fail
+        {"role": "partner"},
+        {"true_partner": 0},  # the picker buried the called card
+    ],
+)
+def test_no_untrumped_called_trick_decision(change):
+    got = cells(replace(UNTRUMPED, **change))
+    assert "called_trick_fail" not in got and "called_trick_point_fail" not in got
