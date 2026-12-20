@@ -1332,3 +1332,14 @@ read at the WRONG nodes (§7.1 there) has not been run.
   distillation, depending on further reads. Engine bug found on the way:
   `get_callable_cards` lets a picker holding all three fail aces call a ten it holds
   (§12.9); fix after this analysis, in the app and in training.
+- **2026-12-20.** The blend ablation on 2.0's own iteration 1 corpus
+  (`Blunder_Battery_202612.md` §12.10). 1.0's advantage model and blend were restored
+  as a target option of the 2.0 pipeline (branch `bssd-restore`, unmerged) and
+  distilled against the run's own label-only target and a seed 1 rerun of it. The
+  blend is inside the seed spread on every read. Called trick at epoch 10: 1.56 per
+  100 called-ace deals against 1.58 and 1.73. Battery 5.10 against 5.17 and 5.22.
+  Head-to-head against θ₁: −0.0045 ± 0.0020 a deal, the seed 1 rerun −0.0049 ±
+  0.0022. Stopping before the pointer phase recovers about 0.4 per 100 called-ace
+  deals but costs about 0.004 a deal in strength, and no arm gets back to θ₀'s 0.96.
+  Neither change supports restarting policy iteration. The run stays paused while a
+  study of the search's labels at these and neighbouring positions is designed.

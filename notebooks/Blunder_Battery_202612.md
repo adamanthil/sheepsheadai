@@ -16,8 +16,9 @@ bury closes three quarters of the second (§9) and is set there too
 
 **Update (2026-12-19): §12 adds defenders failing off the untrumped called
 trick. 2.0's first policy iteration taught it by generalisation from other
-void follows, not from these positions' labels. Restoring 1.0's blend
-would undo about a fifth of it.**
+void follows, not from these positions' labels. Read on 1.0's corpora,
+restoring 1.0's blend would undo about a fifth of it; distilled again from
+2.0's own corpus, the blend does nothing measurable (§12.10).**
 
 A match score cannot see corner-case mistakes: each moves the
 score by a few thousandths per deal, below what a head-to-head read resolves.
@@ -1007,7 +1008,8 @@ R seeds at iteration 1, 0.00 at iteration 4.
    iteration on the blend needs a direct read first: 2.0's iteration 1
    distilled again on its own corpus with the blend (the advantage model is
    at tag `pipeline-1.0`), and the same with the epoch 6 candidate (no pointer
-   phase), read on the battery and this node set.
+   phase), read on the battery and this node set. **Done in §12.10: on 2.0's
+   own corpus the blend does nothing measurable.**
 
 Searches, corpus scans and the reads of this section:
 `runs/blunder_battery_202612/` (`search_called_trick.py`,
@@ -1025,3 +1027,86 @@ callable list, in the app and in training (operator, 2026-12-19, after this
 analysis). A picker holding all three fail aces and all three fail tens would
 then have to call a king or go alone. Calling a king would need a new output
 in the network, which is not worth it for a hand that rare.
+
+### 12.10 The blend on 2.0's own corpus (2026-12-20)
+
+§12.8 asked for a direct read: 2.0's iteration 1 distilled again from its
+own corpus with 1.0's blend, with and without the pointer phase. The
+advantage model, cross-fit and blend were restored as an option of the 2.0
+pipeline (`policy_iteration.py fit`, then `target --advantage pooled`;
+branch `bssd-restore`, `f9294d86`, unmerged). Its default path is
+bit-identical to main's. Three arms, each read at epoch 6 (end of the
+whole-network phase) and epoch 10 (after the pointer phase, the candidate):
+
+- **L0:** the run's own iteration 1, label-only target (η 0.014).
+- **L1:** the same command with distillation seed 1, to measure seed spread.
+- **B0:** the blend. The fit was healthy: best epoch 29, held-out fit error
+  4.1e-4 against a label-noise floor of 4.6e-5, median γ 0.74. η is 0.0104,
+  which matches L0's median target KL (0.031).
+
+The blend barely changed the corpus's push (§12.5). On the called trick it
+moved −28.3 of mass against label-only's −28.9; on other void follows it
+moved +152.6 against +158.9.
+
+**Called-trick reads** (score missed per 100 called-ace deals; θ₀ 0.96 /
+0.22):
+
+| Arm | Fail, epoch 6 | Fail, epoch 10 | Point fail, epoch 6 | Point fail, epoch 10 |
+|---|---|---|---|---|
+| L0 | 1.18 | 1.58 | 0.36 | 0.57 |
+| L1 | 1.40 | 1.73 | 0.46 | 0.65 |
+| B0 | 1.16 | 1.56 | 0.35 | 0.59 |
+
+**Standard battery** (score missed per 100 deals; the node set and pricing of
+§4):
+
+| Family | L0 e6 | L0 e10 | L1 e6 | L1 e10 | B0 e6 | B0 e10 |
+|---|---|---|---|---|---|---|
+| over_trump | 1.67 | 1.63 | 1.69 | 1.72 | 1.63 | 1.65 |
+| schmear | 0.35 | 0.35 | 0.41 | 0.41 | 0.35 | 0.37 |
+| speculative_schmear | 1.37 | 1.18 | 1.10 | 1.06 | 1.40 | 1.14 |
+| over_take | 1.12 | 1.11 | 1.05 | 1.10 | 1.12 | 1.09 |
+| trump_lead | 0.30 | 0.35 | 0.31 | 0.36 | 0.28 | 0.35 |
+| called_suit_lead | 0.57 | 0.55 | 0.56 | 0.57 | 0.53 | 0.50 |
+| **Sum** | 5.38 | 5.17 | 5.12 | 5.22 | 5.31 | 5.10 |
+
+**Strength:** direct head-to-head against L0's epoch 10 (θ₁), in score per
+deal, 16,000 duplicate deals a mode:
+
+| Arm | Epoch 6 | Epoch 10 |
+|---|---|---|
+| L0 | −0.0036 ± 0.0018 | 0 |
+| L1 | −0.0083 ± 0.0022 | −0.0049 ± 0.0022 |
+| B0 | −0.0087 ± 0.0023 | −0.0045 ± 0.0020 |
+
+Convention probes (500 games) agree in every arm: trick-0 defender trump
+leads 0%, partner trump leads 97–99%, trick-0 called-suit leads 86–92%.
+
+- **The blend is inside the seed spread on every read.** At epoch 10, B0
+  ties L1 in strength and on the called trick, and its battery sum is lower
+  than L0's by less than L0 and L1 differ. At 1.0's iteration 4 the blend
+  cleaned this mistake (§12.7); on 2.0's iteration 1 it does not. The target
+  estimator is not 2.0's bottleneck here.
+- **The pointer phase is a trade.** In every arm it costs about 0.4 per 100
+  called-ace deals on the called trick and gains about 0.004 a deal (0.4 per
+  100 deals) in strength. Most of the battery's share of that gain is
+  speculative schmear (L0 1.37 → 1.18, B0 1.40 → 1.14). Even at epoch 6, no
+  arm gets back to θ₀.
+- **Seed spread is a fifth of an iteration.** The run's own θ₁ beats its seed
+  1 rerun by 0.005 a deal (2.2 SE), about 15% of iteration 1's +0.031 gain.
+  θ₁ was a favourable draw. Single-seed arms need reading against that.
+- **Held-out target KL** is lower for B0 than for the label-only arms
+  (0.110 at epoch 6) and it too slips in the pointer phase (0.111 at epoch 10).
+  The targets differ, so the levels do not compare across arms.
+
+Reading: neither the blend nor dropping the pointer phase gives the
+called-trick back, so restarting policy iteration on either is not
+supported. Since the corpus's targets push void defenders toward failing off
+the same way under both estimators, the next question is what the search
+labels. Some of the pushes it makes are wrong: at slip positions, a fifth to
+a quarter of its labels prefer a fail that play-outs reject (§12.4). Whether
+the pushes on neighbouring tricks are right has not been measured.
+
+Files: `runs/bssd_ablation_202612/` (`README`, `report_standard.txt`,
+`read100k_*.json`, `read_calledtrick_*.json`, `h2h_*_vs_L0e10.json`; the
+fitted model and distillations under `B0/` and `L1/`).
