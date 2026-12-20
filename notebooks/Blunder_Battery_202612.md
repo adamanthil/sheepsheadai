@@ -18,7 +18,10 @@ bury closes three quarters of the second (§9) and is set there too
 trick. 2.0's first policy iteration taught it by generalisation from other
 void follows, not from these positions' labels. Read on 1.0's corpora,
 restoring 1.0's blend would undo about a fifth of it; distilled again from
-2.0's own corpus, the blend does nothing measurable (§12.10).**
+2.0's own corpus, the blend does nothing measurable (§12.10). The search's labels are right
+(§12.12); the student cannot tell these rows from their neighbours, and
+weighting them ×4 fixes the called trick only by bending the neighbours
+(§12.13). A probe of the trunk is next (§12.14).**
 
 A match score cannot see corner-case mistakes: each moves the
 score by a few thousandths per deal, below what a head-to-head read resolves.
@@ -1325,3 +1328,102 @@ Fail-off, %:
 Files: `runs/label_audit_202612/` (`label_audit.py`, `fit_check.py`,
 `rows_v2iter1.jsonl`, `sample_v2iter1.jsonl`, `playout_v2iter1.jsonl`,
 `report_v2iter1.txt`, `fit_v2iter1.txt`).
+
+### 12.13 Stage 2.2: weighting the called trick ×4 (2026-12-20)
+
+Iteration 1's distillation run again from θ₀ on its own corpus with one
+change: the 1,334 called-trick rows' target weight set to 4.0
+(`weight_corpus.py`; mean target weight 1.027), seed 0 as L0. Read on the
+called-trick node set, the standard battery, the fit check and head to head
+against L0e10 (`run_W4.sh`).
+
+Called-trick battery, score missed per 100 called-ace deals:
+
+| | θ₀ | L0e6 | L0e10 | W4e6 | W4e10 | 1.1 |
+|---|---|---|---|---|---|---|
+| Fail off | 0.96 | 1.18 | 1.58 | 0.60 | 1.08 | 1.06 |
+| Fail ace or ten off | 0.22 | 0.36 | 0.57 | 0.20 | 0.41 | |
+
+Fit check, training rows, fail-off %:
+
+| Rows | Target | θ₁ (L0e10) | W4e6 | W4e10 |
+|---|---|---|---|---|
+| Called trick, defender behind | 3.51 | 8.84 | 3.60 | 6.06 |
+| (held out) | 6.20 | 9.71 | 5.27 | 7.65 |
+| Called trick, last defender | 0.98 | 3.97 | 1.71 | 2.44 |
+| Teammate holds, untrumped | 12.65 | 12.55 | 7.46 | 10.49 |
+| Picker's side holds, untrumped | 22.96 | 22.45 | 15.12 | 20.32 |
+
+Head to head against L0e10, duplicate, 32,000 deals, score per 100 deals:
+
+| | All | Called | J♦ partner |
+|---|---|---|---|
+| W4e6 | −0.81 ± 0.21 | −1.40 ± 0.32 | −0.21 ± 0.27 |
+| W4e10 | −0.54 ± 0.15 | −0.85 ± 0.23 | −0.23 ± 0.19 |
+
+- **The weight closes the called trick's regression** on the battery: W4e10
+  misses 1.08 per 100 deals, against 1.58 for L0e10, about θ₀ and 1.1. It
+  carries to held-out rows, so it is not memorised.
+- **The pointer phase still costs the same:** 0.47 between epochs 6 and 10,
+  against 0.40 for L0. The weight lowers the curve; it does not stop the
+  slip.
+- **The neighbours pay for it.** θ₁ fit the two untrumped neighbours to
+  within a point; W4 pulls both about 2 points off their targets toward
+  trumping (5–8 at epoch 6). The student moves the untrumped void follows
+  together, and the weight only chooses which side of that wins. A general
+  rule such as weighting rows by how far the target moves from the prior
+  would weight the neighbours more (+4.5 points against −2.8), the wrong way.
+- **The standard battery is flat** (5.21 missed per 100 deals against
+  5.17).
+- **No strength gain shows.** W4e10 is −0.54 ± 0.15 against L0e10, where
+  L1 (seed 1) reads −0.49 and B0 −0.45: every arm sits about here against
+  that anchor, within the distillation's seed spread of about 0.5. The
+  battery's 0.50 gain on the called trick does not appear above that.
+
+Reading: the labels are learnable and the student can be pushed onto them,
+but not without bending the rows it cannot tell them from. The weight is
+not adopted: it names one case (operator, 2026-12-20), buys no measurable
+strength and costs the neighbours. What the student lacks is the
+distinction, which points at the representation.
+
+Files: `runs/label_audit_202612/` (`weight_corpus.py`, `run_W4.sh`,
+`run_W4.log`, `W4/`, `report_calledtrick_W4.txt`, `fit_W4.txt`,
+`report_standard_W4.txt`, `h2h_W4e{6,10}_vs_L0e10.json`).
+
+### 12.14 Plan: does the trunk know the called card is still to come (2026-12-20)
+
+The production route for a missing distinction is a deterministic auxiliary
+head the trunk learns to predict, never an input feature (operator,
+2026-12-20), and an aux head is built only for an attribute a probe shows
+the trunk lacks (CE_Teacher §20.8). The critic already predicts which trumps
+have been seen (`seen_trump_mask`); widening it to the whole deck would
+cover the called card without naming the case.
+
+The probe: logistic regression on the shared 256-d `features` the pointer
+reads, at every play decision of the targeted corpus's episodes, five folds
+split by game. The pointer's trump-against-fail logit is linear in those
+features, so linear decodability is the question; a small MLP probe beside
+it separates "absent" from "present but not linear". Labels, all public:
+
+1. **Called card seen**: played on an earlier trick or this one (called-ace
+   mode, not alone, the decider not the partner).
+2. **Called card to come**: the called suit led, untrumped, and the called
+   card not yet on the trick or earlier ones. This is the rule the decision
+   turns on, wider than the void-follow rows.
+3. **Called trick against its neighbours**: the audited void-follow rows,
+   called trick against the two untrumped neighbour classes.
+4. **Controls**: one seen-trump bit (the existing aux head; should decode)
+   and shuffled labels (should not).
+
+Checkpoints: θ₀, θ₁, W4e10 and 1.1.
+
+Gate:
+
+- **Labels 1–3 decode well (AUC above about 0.95) under θ₁:** the trunk has
+  the distinction and the pointer's readout or its training fails to use it.
+  An aux head would not help; the next question is the readout.
+- **They decode poorly where the seen-trump control decodes well:** the
+  trunk lacks it, and the whole-deck seen mask is the arm, distilled from θ₀
+  on iteration 1's corpus and read as W4 was.
+- **1.1 decodes them and 2.0 does not:** the same, and it says where 1.1's
+  better called trick comes from.
