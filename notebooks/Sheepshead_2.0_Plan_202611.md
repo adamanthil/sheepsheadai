@@ -1314,3 +1314,21 @@ read at the WRONG nodes (§7.1 there) has not been run.
   schmear (+0.11) and called-suit lead (+0.05, 94.9%) improved, the rest flat. The
   defender over-trumping a winning partner held at 33.0% (1.0's θ₄ 18.8%), and the
   early-safe-queen over-take at 29.3% (1.0's θ₄ 63.5%).
+- **2026-12-19, later.** The operator saw 1.1 defenders throw fail on the untrumped
+  called trick instead of trumping it. The battery's new called-trick families
+  (`Blunder_Battery_202612.md` §12) show 2.0 worse there than 1.1. Fail-off is
+  3.1% / 4.2% at θ₄ against 2.1% / 2.6% for 1.1, last defender / defender behind, and
+  point fail-off two to three times 1.1's rate. That leaves 1.65 per 100 called-ace
+  deals against 1.06. 2.0's league checkpoint was at 1.1's level; iteration 1's
+  distillation raised it and iterations 2–4 held it. The search and the corpus's own
+  targets prefer trumping at these positions. The student learned the mistake by
+  generalising from other void follows, where the targets push toward failing off
+  five times harder. Read on the pooling ablation's arms, 1.0's blend resists this
+  and the label-only target does not (`Pooling_Ablation_202611.md` §8.7), but the
+  blend accounts for about a fifth of 2.0's change. The operator would not release
+  2.0 with this regression. **The run is paused** at the iteration 5 corpus
+  (400/8000 games kept, shard boundary, 21:38); a relaunch by run name resumes it.
+  The operator may shelve it and restart policy iteration from iteration 1's
+  distillation, depending on further reads. Engine bug found on the way:
+  `get_callable_cards` lets a picker holding all three fail aces call a ten it holds
+  (§12.9); fix after this analysis, in the app and in training.

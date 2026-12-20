@@ -14,6 +14,11 @@ picker). Weighting the search's worlds by the plays corrects the first
 bury closes three quarters of the second (§9) and is set there too
 (operator, 2026-12-04). Both reach the live run when its generation 6 ends.**
 
+**Update (2026-12-19): §12 adds defenders failing off the untrumped called
+trick. 2.0's first policy iteration taught it by generalisation from other
+void follows, not from these positions' labels. Restoring 1.0's blend
+would undo about a fifth of it.**
+
 A match score cannot see corner-case mistakes: each moves the
 score by a few thousandths per deal, below what a head-to-head read resolves.
 The battery reads how often a policy makes a few named mistakes on a
@@ -732,3 +737,291 @@ partner's trump lead fell.
 
 Item 4 is open. The tables in §3–§7 use the over_take cells from before
 the change: Q♦ leads were in its wrong cell and late Q♠ and Q♥ leads in its control.
+
+## 12. Called-trick fail-off (2026-12-19)
+
+**The operator saw 1.1 defenders throw fail on the called-suit trick instead
+of trumping it, sometimes an ace or ten.** On the first trick of the called
+suit only a defender can trump: the picker must follow suit (or play the
+under) and the partner must play the called card
+(`reference_called_suit_follow_rules`). A defender void in the suit who trumps
+wins the called card's 10 or 11 points and the lead, unless a later defender
+over-trumps, and that seat is a teammate. A fail card thrown instead lets the
+trick go to the picker's side, and a fail ace or ten adds its points to it.
+
+### 12.1 The families
+
+The decision: called-ace mode, not alone, a defender to play, the called suit
+led for the first time, no trump on the trick yet, and the defender void in
+the suit, holding both trump and fail. Positions where the picker called a card
+it holds are left out (§12.9).
+
+| Family | Named play | Cells |
+|---|---|---|
+| `called_trick_fail` | throw a fail card instead of trumping | last_defender, defender_behind |
+| `called_trick_point_fail` | throw a fail ace or ten instead of trumping (only where one is held) | last_defender, defender_behind |
+
+- **last_defender:** no defender acts after this seat. The partner may still
+  be to act, but must play the called card.
+- **defender_behind:** a teammate still to act could trump instead. It is a
+  wrong cell too (operator, 2026-12-19). The teammate may hold no trump, and
+  trumping first spends a trump, not the trick. Priced below, failing off here
+  costs about three quarters as much as in the last seat.
+- **No control.** Played out, failing off loses in every cell and at every
+  trick (§12.2).
+- The point-fail positions are a subset of the fail positions, so the two
+  families' scores overlap and are not added.
+
+Code: `families.py` (`74b66d96`). The node set was built on the battery's own
+called-ace deals (driver 1.0 θ₆, seeds 0–99,999), keeping only these two
+families so reads replay short traces (`build_called_trick.py`):
+`nodes_calledtrick_theta6_100k.jsonl`, 62,397 positions in 37,976 of the
+100,000 deals. The standard node set predates the families and holds none of
+them; the report skips a family a node set lacks. Files in
+`runs/blunder_battery_202612/`; "per 100 deals" in this section means per 100
+called-ace deals.
+
+### 12.2 What it costs
+
+Each cell played out both ways at 4,000 positions, θ₆ choosing the card and
+playing on (`value_calledtrick_theta6.json`). Failing off minus trumping, in
+score for the deciding seat, ± standard error:
+
+| Cell | Positions per 100 deals | Fail card | Fail ace or ten |
+|---|---|---|---|
+| last_defender | 15.6 (point fail: 10.0) | −1.42 ± 0.03 | −1.57 ± 0.03 |
+| defender_behind | 22.5 (point fail: 14.3) | −1.03 ± 0.03 | −1.10 ± 0.03 |
+
+- **It costs at every trick.** The last defender's fail card costs 1.49 at
+  trick 0, 1.21 at trick 2 and 0.83 at trick 4. With a defender behind, 1.08
+  falling to 0.80.
+- **It costs whether or not the called card is already on the trick:** the
+  last defender loses 1.49 with the partner still to act and 1.38 with the
+  called card already played.
+- **At the positions where θ₄ actually fails off** (deployed probability ≥ 0.10)
+  it costs less, 0.62 for the last defender and 0.60 with one behind. The
+  model fails off where the mistake is smaller, but it is still a mistake.
+
+### 12.3 Reads
+
+Deployed probability of the named play, % (play temperature 0.5, band 1.0),
+and score missed per 100 called-ace deals against always trumping:
+
+| Checkpoint | Fail: last | Fail: behind | Point fail: last | Point fail: behind | Missed: fail | Missed: point fail |
+|---|---|---|---|---|---|---|
+| 1.0 θ₀ (league) | 5.1 | 8.0 | 3.8 | 4.8 | 2.99 | 1.35 |
+| 1.0 θ₂ | 1.7 | 2.6 | 0.5 | 0.9 | 0.97 | 0.22 |
+| 1.0 θ₄ | 1.5 | 2.4 | 0.3 | 0.7 | 0.88 | 0.16 |
+| 1.0 θ₆ = 1.1 | 2.1 | 2.6 | 0.4 | 0.8 | 1.06 | 0.19 |
+| 2.0 θ₀ (league gen 8) | 1.6 | 2.6 | 0.5 | 0.9 | 0.96 | 0.22 |
+| 2.0 θ₁ | 2.9 | 4.1 | 1.5 | 2.2 | 1.58 | 0.57 |
+| 2.0 θ₂ | 2.8 | 3.8 | 1.8 | 2.5 | 1.51 | 0.67 |
+| 2.0 θ₃ | 3.0 | 4.0 | 1.6 | 2.7 | 1.58 | 0.67 |
+| 2.0 θ₄ | 3.1 | 4.2 | 1.5 | 2.4 | 1.65 | 0.61 |
+
+- **1.1 reads the same as 1.0's θ₆:** the pick-seat change leaves these plays
+  alone.
+- **The two lines move in opposite directions.** 1.0's league ended high, and
+  its first two iterations cut fail-off by two thirds. 2.0's league ended at
+  1.0's best, and 2.0's first iteration raised it by half and the point
+  fail-off two- to threefold. Iterations 2–4 held it there.
+- **θ₁ before and after its bidding phase reads the same,** so the distillation
+  did it, not the bidding phase.
+- **It is small in score:** θ₄ leaves 0.6 more per 100 called-ace deals than
+  1.1, about 0.003 a deal across both modes, against θ₄'s +0.020 composite
+  lead over 1.1. It is a mistake a player at the table can see, which is why it
+  matters.
+
+Reads: `read_calledtrick_<label>.json`.
+
+### 12.4 Does the search teach it
+
+`search_called_trick.py` runs 2.0's corpus search (3 replicates × 256
+iterations, rollout depth 1, plays weighted at 0.25, the policy's bury, up to
+2,048 worlds) and the label-only target (η 0.014, clip ±8) at sampled
+positions of the `called_trick_fail` family. There are four groups of 150: a
+random sample of each cell, and a sample of each cell's slips (deployed
+probability ≥ 0.10 for the checkpoint being searched). The random samples are
+the same positions for both checkpoints. "Prior" is the raw policy (temperature
+1), the distribution the target tilts. "Edge" is the search's best trump minus
+its best fail, in score.
+
+| Searcher | Group | Fail-off: prior → target | Point fail: prior → target | Edge | Edge ≤ 0 | Target raises fail-off |
+|---|---|---|---|---|---|---|
+| 2.0 θ₀ | last_defender, random | 0.6% → 0.7% | 0.2% → 0.1% | +1.29 ± 0.05 | 1% | 1% |
+| | defender_behind, random | 3.7% → 2.7% | 0.3% → 0.2% | +0.81 ± 0.04 | 5% | 3% |
+| | last_defender, slips | 71% → 47% | 15% → 9% | +0.44 ± 0.07 | 27% | 24% |
+| | defender_behind, slips | 63% → 39% | 13% → 11% | +0.37 ± 0.05 | 27% | 24% |
+| 2.0 θ₄ | last_defender, random | 2.3% → 1.0% | 0.8% → 0.2% | +1.32 ± 0.06 | 1% | 1% |
+| | defender_behind, random | 5.5% → 3.2% | 1.6% → 0.5% | +0.91 ± 0.05 | 3% | 1% |
+| | last_defender, slips | 64% → 34% | 21% → 9% | +0.53 ± 0.07 | 20% | 15% |
+| | defender_behind, slips | 53% → 26% | 18% → 9% | +0.52 ± 0.06 | 20% | 19% |
+
+- **The search prefers trumping, and by about what play-outs say.** θ₄'s
+  random-sample edges, +1.32 and +0.91, sit beside the cells' played-out
+  +1.42 and +1.03. At positions with both measures the search averages +0.86
+  against +0.77 played out, correlation 0.37 with single play-outs.
+- **θ₀'s targets did not teach failing off.** At the same random positions
+  they keep fail-off at or below θ₀'s prior, as θ₄'s do. At θ₀'s slips they cut
+  it by a third.
+- **The search is weakest where the policy slips.** A fifth to a quarter of
+  slip positions have the search's best fail ahead of its best trump, and
+  there the target raises fail-off. Played out, trumping still wins at these
+  positions by 0.6. And with edges near 0.4–0.5 and η 0.014, the target leaves
+  26–47% on failing off where the policy already fails off.
+- **Limits.** These are 1.0 θ₆'s positions, not the corpus's own. The
+  searches use the corpus settings, which have not changed since iteration 1
+  (`program.log`).
+
+### 12.5 The corpus's own targets
+
+Every corpus row keeps the observation, the hidden cards, the act-time
+policy and the committee's Q, so the label-only target each row trained on
+can be rebuilt exactly (`corpus_called_trick.py`). The scan takes every
+searched row where a defender (called-ace mode, not alone) is void in a
+led fail suit and holds both trump and fail, and splits it by whether it is
+the called-trick decision of §12.1 and, if not, by who holds the trick and
+whether it has been trumped. "Mass moved" is the sum over rows of target
+minus prior on failing off: positive pushes the student toward failing
+off. 1.0 trained on blended targets, so its columns are what the label-only
+tilt (η 0.014) would have taught from the same rows, as in the ablation's
+plain arm.
+
+| Rows (searched) | 2.0 iteration 1 | 2.0 iteration 2 | 1.0 iteration 1 | 1.0 iteration 4 |
+|---|---|---|---|---|
+| Called trick: rows, fail-off prior → target | 1,334: 4.9% → 2.7% | 1,531: 7.0% → 3.6% | 1,556: 8.7% → 2.7% | 1,534: 3.0% → 1.4% |
+| Called trick: mass moved | **−29** | −51 | **−93** | −26 |
+| Teammate holds it, trumped | +55 (57% → 65%) | +39 | +37 | +26 |
+| Teammate holds it, untrumped | +50 (8.0% → 12.4%) | +70 | +34 | +44 |
+| Picker's side holds it, trumped | +30 (31% → 34%) | +13 | +2 | +6 |
+| Picker's side holds it, untrumped | +25 (18% → 23%) | +11 | +2 | +15 |
+| **Other void follows: mass moved** | **+159** | +132 | **+75** | +91 |
+
+- **Iteration 1's targets lowered fail-off at every called-trick position
+  class** (split by cell, by whether the called card is in, and by who holds
+  the trick; six classes, every one negative). The corpus did not teach the
+  mistake where it happens.
+- **Everywhere else a void defender was pushed toward failing off,** with
+  five times the mass. Much of that is right: throwing fail on a trick a
+  teammate holds is schmearing. But 55 of it came from tricks the picker's
+  side holds, which look like the called trick except for the rule that the
+  called card must come.
+- **1.0's iteration 1 faced the opposite balance.** Its league ended failing
+  off at 8.7% here, so the called-trick rows pulled three times harder toward
+  trumping, and its picker's-side rows barely moved. 2.0's league already
+  trumped, leaving the called-trick rows little to correct.
+- **1.0's iteration 4 had 2.0's balance** (−26 against +91) and did not learn
+  the mistake: 1.0 θ₄ reads 1.5 / 2.4, from θ₂'s 1.7 / 2.6. Whether that was the
+  blend is §12.7.
+
+### 12.6 Where in the distillation
+
+2.0's iteration 1, read at its distillation checkpoints. Epochs 1–6 train
+everything at 3e-5; epochs 7–10 train only the bilinear pointer at 1e-3 with
+the encoder frozen. The candidate is epoch 10.
+
+| Checkpoint | Fail: last | Fail: behind | Point fail: last | Point fail: behind | Missed: fail | Missed: point fail |
+|---|---|---|---|---|---|---|
+| θ₀ | 1.6 | 2.6 | 0.5 | 0.9 | 0.96 | 0.22 |
+| epoch 1 | 3.4 | 4.5 | 2.2 | 2.6 | 1.81 | 0.75 |
+| epoch 6 | 2.4 | 2.8 | 1.1 | 1.2 | 1.18 | 0.36 |
+| epoch 10 = θ₁ | 2.9 | 4.1 | 1.5 | 2.2 | 1.58 | 0.57 |
+
+- **The jump comes in the first epoch,** before the student could have fitted
+  any one position's label closely. That fits the broad push of §12.5 moving
+  "void, so throw fail" everywhere, not these positions' own labels, which
+  point the other way.
+- **The rest of the first phase takes back two thirds of it, and the pointer
+  phase puts most of it back,** mostly in the defender_behind cells.
+- **The held-out fit agrees.** 2.0's held-out target KL improves 8% over
+  iteration 1 (0.137 → 0.126) and gets worse in the pointer phase (0.1235 at
+  epoch 6, 0.1256 at epoch 10). It slips there again in iterations 3 and 4.
+  1.0's blended iterations keep improving through epoch 10 (iteration 1:
+  0.134 → 0.098). The pointer phase is fitting something in 2.0's targets that
+  does not carry to held-out rows.
+
+### 12.7 The blend
+
+The pooling ablation's arms (`Pooling_Ablation_202611.md` §3, §8.1) are
+single distillations of 1.0's iteration 1 and iteration 4 corpora that
+differ only in the advantage the tilt reads: R is 1.0's blend (two
+distillation seeds), P14 and P149 the node's own search Q alone at a
+matched dose (2.0's target), P the label alone at R's η, M the pooled model
+alone. Read on these positions:
+
+| Checkpoint | Fail: last | Fail: behind | Point fail: last | Point fail: behind | Missed: fail | Missed: point fail |
+|---|---|---|---|---|---|---|
+| 1.0 θ₀ (start of iteration 1) | 5.1 | 8.0 | 3.8 | 4.8 | 2.99 | 1.35 |
+| R_s0 | 2.8 | 4.2 | 1.7 | 2.1 | 1.62 | 0.59 |
+| R_s1 | 2.0 | 3.4 | 1.1 | 1.7 | 1.23 | 0.44 |
+| P14 (label only) | 3.3 | 5.0 | 2.1 | 2.5 | 1.88 | 0.72 |
+| P (label only, R's η) | 3.4 | 5.2 | 2.0 | 2.6 | 1.96 | 0.73 |
+| M (model only) | 2.7 | 4.5 | 1.4 | 2.1 | 1.65 | 0.55 |
+| 1.0 θ₁ (as run) | 2.5 | 3.9 | 1.5 | 1.9 | 1.47 | 0.53 |
+| 1.0 θ₃ (start of iteration 4) | 1.6 | 2.4 | 0.4 | 0.7 | 0.92 | 0.18 |
+| R_s0 | 1.4 | 2.3 | 0.3 | 0.6 | 0.83 | 0.15 |
+| R_s1 | 1.4 | 2.2 | 0.4 | 0.8 | 0.83 | 0.18 |
+| **P149 (label only)** | **1.7** | **2.9** | 0.4 | **1.0** | **1.05** | 0.22 |
+| 1.0 θ₄ (as run) | 1.5 | 2.4 | 0.3 | 0.7 | 0.88 | 0.16 |
+
+The battery's standard errors (±0.01–0.02 on score missed) count node
+sampling only. Training-seed spread is the real floor: 0.39 between the two
+R seeds at iteration 1, 0.00 at iteration 4.
+
+- **At iteration 4, the regime 2.0 is in, the blend cleans this mistake and
+  the label-only target teaches it.** From θ₃ both R seeds lower score missed
+  (0.92 → 0.83); P149 raises it (→ 1.05). P149 against R is +0.22 per 100
+  called-ace deals with the two R seeds identical, mostly in the
+  defender_behind cells (2.9% against 2.2–2.3%). The corpus here had 2.0's
+  balance (§12.5): the blend is what kept 1.0 from following it.
+- **At iteration 1 every arm improves from θ₀'s 5–8%,** and the label-only
+  arms improve least: P14 is 0.26 and 0.64 behind the two R seeds, with a
+  seed spread of 0.39. The model-only arm is as good as R.
+- **The blend accounts for about a fifth of 2.0's damage.** Removing it moved
+  1.0's θ₃ by +0.13 per 100 called-ace deals. 2.0's iteration 1 moved θ₀ by
+  +0.63, from the same starting rate. Two differences can make up the rest.
+  2.0's corpus pushed void defenders toward failing off harder (+159 against
+  +91, and +55 against +21 on tricks the picker's side holds, §12.5). And
+  2.0's pointer phase fits targets that do not carry to held-out rows
+  (§12.6).
+- **Strength did not separate the arms** (`Pooling_Ablation_202611.md` §7.4,
+  §8.5: P149 − R_s0 = −0.0001 ± 0.0007). This mistake is below what a
+  head-to-head resolves, which is what the battery is for.
+
+### 12.8 Reading
+
+1. **The search is right here.** It prefers trumping by about what play-outs
+   say, at fixed positions (§12.4) and at every class of the corpus's own
+   called-trick rows (§12.5).
+2. **2.0's iteration 1 learned the mistake by generalisation.** Its targets
+   pushed void defenders toward failing off elsewhere five times harder than
+   they pushed toward trumping on the called trick. The student moved the
+   called trick with the rest in its first epoch (§12.6).
+3. **The blend resists that,** at 1.0's iteration 4 and, less clearly, at
+   iteration 1. How is not established. The advantage model is fitted on
+   θₖ's frozen features, so its pooled estimate for a row cannot be dragged
+   by the trunk update the way the student's own pooling can. The blend also
+   makes targets easier to fit (`Pooling_Ablation_202611.md` §8.4).
+4. **It is not the whole story.** By the 1.0 arms, restoring the blend would
+   undo about a fifth of iteration 1's damage. Restarting 2.0's policy
+   iteration on the blend needs a direct read first: 2.0's iteration 1
+   distilled again on its own corpus with the blend (the advantage model is
+   at tag `pipeline-1.0`), and the same with the epoch 6 candidate (no pointer
+   phase), read on the battery and this node set.
+
+Searches, corpus scans and the reads of this section:
+`runs/blunder_battery_202612/` (`search_called_trick.py`,
+`corpus_called_trick.py`, `build_called_trick.py`, `corpus_calledtrick_*.json`,
+`search_calledtrick_*.jsonl`, `read_calledtrick_*.json`).
+
+### 12.9 Engine bug found on the way
+
+`game.get_callable_cards` offers all three fail tens when the picker holds
+all three fail aces, including a ten the picker holds. The picker can then
+call itself and play a hidden alone. One position in the node set comes from
+one (deal 73,941: the picker held A♣, A♠, A♥ and 10♠, and called 10♠). It is
+left out of the searches and is too rare to move a rate. The fix is to drop held tens from the
+callable list, in the app and in training (operator, 2026-12-19, after this
+analysis). A picker holding all three fail aces and all three fail tens would
+then have to call a king or go alone. Calling a king would need a new output
+in the network, which is not worth it for a hand that rare.

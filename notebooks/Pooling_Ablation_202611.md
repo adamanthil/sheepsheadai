@@ -507,3 +507,22 @@ Still open: a chain of label-only iterations has not been run (θ₃ was
 built by three blended steps), and neither has a smaller corpus or a
 cheaper search, where the student would have less to average over.
 
+### 8.7 Addendum (2026-12-19): a mistake the strength read cannot see
+
+2.0 (`202611_recall_v2`) is the first chain of label-only iterations. Its
+first iteration taught defenders to throw fail on the untrumped called
+trick instead of trumping it, a mistake worth 1–1.6 score per decision
+(`Blunder_Battery_202612.md` §12). Read on those positions, this
+ablation's arms separate where their strength did not:
+
+| Score missed per 100 called-ace deals | Start | R_s0 | R_s1 | Label only |
+|---|---|---|---|---|
+| Iteration 1 (start 1.0 θ₀) | 2.99 | 1.62 | 1.23 | 1.88 (P14) |
+| Iteration 4 (start 1.0 θ₃) | 0.92 | 0.83 | 0.83 | **1.05** (P149) |
+
+At iteration 4 the blend lowers the mistake and the label-only target
+raises it, with the two blended seeds identical. So the blend's benefit is
+real, but at this end it sits below the head-to-head's resolution (§8.5).
+It is not the whole cause of 2.0's case: P149 moved θ₃ by +0.13, and 2.0's
+iteration 1 moved its θ₀ by +0.63 from the same starting rate.
+
