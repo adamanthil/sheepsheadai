@@ -1110,3 +1110,97 @@ the pushes on neighbouring tricks are right has not been measured.
 Files: `runs/bssd_ablation_202612/` (`README`, `report_standard.txt`,
 `read100k_*.json`, `read_calledtrick_*.json`, `h2h_*_vs_L0e10.json`; the
 fitted model and distillations under `B0/` and `L1/`).
+
+### 12.11 Plan: why the search labels these decisions wrong (2026-12-20)
+
+§12.10 rules out the target estimator, so the question moves to the labels.
+Two sets of labels are in doubt:
+
+- **On the called trick:** at slip positions the search prefers the fail a
+  fifth to a quarter of the time, where play-outs prefer trumping by about
+  0.6, and its edges near 0.4–0.5 leave 26–47% of the target on failing off
+  (§12.4).
+- **On neighbouring void follows:** iteration 1's targets push void
+  defenders toward failing off on tricks the picker's side holds (+55 of
+  mass, against +4 in 1.0's iteration 1, §12.5). Whether that push is right
+  has not been measured.
+
+What is known going in:
+
+- **Budget is not it.** At the wrongly labelled slips the best trump
+  averages 52–63 visits against the best fail's 118; these trumps are not
+  starved.
+- **These positions are thin in trump:** 1.4 trumps on average where the
+  label is wrong, against 2.4 where it is right. Trumping usually spends the
+  defender's last trump.
+- **The corpus's leaf** is one further move for the deciding seat, then the
+  oracle critic in the sampled world. The oracle sees every hand.
+- **A corpus game replays exactly** from the manifest seed and the recorded
+  actions, so any row can be played out from its real deal.
+- **Cost:** about 16 CPU-seconds a search at corpus settings, 35 minutes
+  per 1,000 searches on 8 workers.
+
+Candidate causes, ranked by how well they fit:
+
+1. **The oracle leaf overvalues a kept trump.** To a player who sees every
+   hand, a last trump saved for later is worth more than to a real player.
+   That favours failing off exactly where trumping spends the last trump.
+2. **Self-modelled play after the trick.** The policy plays every later
+   move in the tree and the rollout; if it plays badly after trumping,
+   trumping looks worse than it is.
+3. **The worlds.** The 0.25 play weighting or the policy's bury may misjudge
+   who can still over-trump, or which seat is the partner.
+4. **Committee noise.** A wrong sign may be within the replicates'
+   disagreement, which the saved records do not keep.
+
+**Stage 1: audit the labels on the corpus's own rows.** No new search: the
+labels and targets are rebuilt from iteration 1's corpus (θ₀ searched).
+
+- **Classes.** The called trick, by cell. Every other void follow, by who
+  holds the trick, whether it is trumped, and, when trumped, whether the
+  defender's best trump can win it. The last split is new: failing off is
+  often right when the defender cannot win.
+- **Sample.** 400 random searched rows a class, plus up to 200 more where
+  the search's best fail beats its best trump.
+- **The check.** The row's best trump and best fail by the search's Q, each
+  played out from the real deal, every seat then playing its argmax. Twice:
+  2.0 θ₀ playing on, and 1.1, so the check is not one policy's opinion. One
+  argmax play-out a card is the battery's instrument (§3); a row is one draw
+  of the hidden cards, so the reading is by class and by bin, never by row.
+- **Outputs, per class.** The search edge (best trump minus best fail)
+  against the played-out edge, by edge bin. The mass the target moves
+  toward failing off. The push's worth: the moved mass times the played-out
+  fail-minus-trump difference, per 100 rows, positive when the push gains
+  score.
+- **Gate.** If the pushes on neighbouring classes hold up when played out,
+  the labels are mostly right and the student's generalisation is the fault;
+  Stage 2 then fixes only the called-trick share. If they are wrong, Stage 2
+  takes those rows too.
+
+**Stage 2: decompose the wrong labels, one factor at a time.** About 300
+wrongly labelled rows and 300 correctly labelled controls (to catch a change
+that breaks good labels), searched again with the same seeds, saving each
+replicate's Q:
+
+| Arm | Change from the corpus search | Tests |
+|---|---|---|
+| A | none | reproduces the labels |
+| B | leaf from the limited critic | 1 |
+| C | rollout to the end of the hand, no critic | 1, 2 |
+| D | search only the real deal | separates 3 from 1 and 2 |
+| E | play weight 0 and 1; random bury | 3 |
+| F | 1.1 for the other seats | 2 |
+| G | 1,024 iterations (4,096 on 100 rows) | confirms budget is not it |
+| H | 1.0's iteration 1 search settings | did 2.0's search changes cause the neighbouring push |
+
+Readout per arm: the share of wrong signs corrected, how far the edge moves
+toward the played-out edge, and harm on the controls. About 6–8 hours.
+
+**Stage 3, only if an arm fixes the labels.** Search about 2,000 corpus rows
+of every class with the fix and rescan the class mass (§12.5), with its cost
+and its effect on the other battery families. A restart of policy iteration
+on the fixed search is the operator's decision after that.
+
+**Also:** the targets recomputed with the played-out edge in place of the
+search's Q, to show how much of the leftover fail-off mass is the tilt's
+dose rather than the search.
