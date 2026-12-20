@@ -21,7 +21,9 @@ restoring 1.0's blend would undo about a fifth of it; distilled again from
 2.0's own corpus, the blend does nothing measurable (§12.10). The search's labels are right
 (§12.12); the student cannot tell these rows from their neighbours, and
 weighting them ×4 fixes the called trick only by bending the neighbours
-(§12.13). A probe of the trunk is next (§12.14).**
+(§12.13). A probe of the trunk finds it confuses the called trick with
+those neighbours, and the errors sit where it does (§12.15); a
+trick-contents aux head is proposed (§12.16).**
 
 A match score cannot see corner-case mistakes: each moves the
 score by a few thousandths per deal, below what a head-to-head read resolves.
@@ -1427,3 +1429,116 @@ Gate:
   on iteration 1's corpus and read as W4 was.
 - **1.1 decodes them and 2.0 does not:** the same, and it says where 1.1's
   better called trick comes from.
+
+### 12.15 Stage 2.3: the trunk confuses the called trick with its neighbours (2026-12-20)
+
+`probe.py` read θ₀, θ₁, W4e10 and 1.1 at the 23,424 defender play
+decisions of the 3,904 episodes holding a classed void follow: the 256-d
+summary features the play pointer reads, and the pointer's hand tokens
+pooled over the hand, its trumps and its fail. Logistic regression on
+standardised inputs (and a one-layer MLP beside it), five folds split by
+game, AUC:
+
+| Label | Rows | Trick only | θ₀ | θ₁ | W4e10 | 1.1 |
+|---|---|---|---|---|---|---|
+| Called card seen | 23,424 | 0.84 | 1.000 | 1.000 | 1.000 | 1.000 |
+| Called card's trick (called-suit leads) | 3,971 | 0.81 | 0.995 | 0.995 | 0.995 | 0.997 |
+| Led suit is the called suit (fail leads) | 10,267 | 0.55 | 0.85 | 0.85 | 0.85 | 0.85 |
+| **Called trick against its neighbours** | 2,966 | 0.66 | 0.92 | 0.93 | 0.93 | **0.96** |
+| Control: queen of clubs seen | 23,424 | 0.85 | 1.000 | 1.000 | 1.000 | 1.000 |
+| Control: shuffled labels | 3,971 | 0.50 | 0.50 | 0.50 | 0.50 | 0.49 |
+
+Features and tokens together; "trick only" is the trick number alone. On
+the summary features alone the called suit decodes at 0.998 or better in
+every model and each led suit at only 0.74–0.83, 1.1 included
+(`probe_suits.py`). Seen at the class's row count still decodes at 1.000,
+so the class's lower AUC is not its smaller sample.
+
+- **The trunk knows the called card's state, but for free:** the partner's
+  seat becomes an input the moment the called card falls. A seen-card head
+  would teach what is already there.
+- **What it holds weakly is whether the led suit is the called suit,** and
+  the led suit is the weak half. That is not the whole story: 1.1's led suit
+  is as weak and it still separates the decision better.
+- **The distillation does not change the representation.** θ₀, θ₁ and W4
+  read the same; W4's weight moved only the readout.
+
+Per row, the checkpoint's own fail-off probability by quartile of the
+probe's cross-validated score that the row is a called trick
+(`probe_errors.py`), θ₁:
+
+| Rows | Quartile | 1 (looks like a neighbour) | 2 | 3 | 4 (clearly the called trick) |
+|---|---|---|---|---|---|
+| Called trick | θ₁ fail-off | 8.9% | 7.6% | 7.0% | 4.6% |
+| | target | 1.9% | 2.7% | 3.7% | 2.7% |
+| Untrumped neighbours | θ₁ fail-off | 18.9% | 18.3% | 14.2% | 9.8% |
+| | target | 16.6% | 17.2% | 15.2% | 13.5% |
+
+- **The errors sit where the representation confuses the rows,** against
+  the targets: flat targets on the called trick, and θ₁ 7 points over them
+  where the row looks like a neighbour, 2 where it does not. The neighbours
+  mirror it: those that look like a called trick fail off 4 points under
+  their target. θ₀, W4 and 1.1 show the same slope (Spearman −0.18 to −0.36
+  in every cell, p below 1e-10).
+- So §12.13's spillover is located: it runs along the trunk's confusion
+  between the called trick and the other untrumped void follows.
+
+Gate (§12.14): the third case. The distinction decodes below 0.95 under
+θ₁, the controls decode, and 1.1 holds it better. An aux head is
+justified, but not the seen-card mask §12.14 had in mind; the gap is the
+current trick, not the called card's history.
+
+Files: `runs/label_audit_202612/` (`probe.py`, `probe_suits.py`,
+`probe_errors.py`, `run_probe.sh`, `run_probe2.sh`, `probe_report.txt`,
+`probe2_report.txt`, `probe_suits_report.txt`, `probe_errors_report.txt`,
+`probe2_*.npz`).
+
+### 12.16 Proposal: a trick-contents aux head (2026-12-20)
+
+**The head.** On the critic's shared aux adapter, the seam every aux head
+uses, so its gradient shapes the same `features` the play pointer reads:
+five categorical slots over the card embedding's 34 ids (empty, the 32
+cards, the face-down under):
+
+- slot 0, the card led to this trick;
+- slots 1–4, the card each other seat (relative seats 2–5) has played to
+  it.
+
+Each slot's logits are a query from a small adapter (as `trump_aux`) dotted
+with keys from the shared card embedding, as `seen_trump_mask` scores its
+trumps: `logit[s, c] = W_q,s(h) · W_k E[c]`. Loss: cross-entropy averaged
+over the five slots, on play-phase action rows only.
+
+- **General.** It names no situation: it is the current trick on every
+  play decision of every mode. The led-card slot makes the leader's role
+  explicit, which is what the probe finds missing.
+- **Deterministic and already in the observation** (`trick_card_ids`,
+  `leader_rel`). The label is computed from the state when the minibatch is
+  built, so existing corpora need no rewrite, and the distillation and the
+  league compute it the same way.
+- **Unused at play,** like every aux head.
+
+**The arm (T1).** Iteration 1's distillation again from θ₀ on its own
+corpus, seed 0, no weighting, with the head:
+
+1. Fit the new head alone on θ₀ with the trunk frozen, so a random head's
+   first gradients do not jolt the trunk. It should reach near-perfect
+   accuracy, since the answer is in the input.
+2. Distil as L0. The whole-network phase trains the aux heads on every row;
+   the pointer phase is head-only and does not touch it.
+3. Read as W4: the probe and its quartile table, the fit check, both
+   batteries, head to head against L0e10.
+
+Success: the class probe rises toward 1.1's 0.96, the quartile slope
+flattens, the neighbours stop moving with the called trick, and the called
+trick improves without the weight.
+
+**Costs and risks.**
+
+- An architecture change: a registered variant or flag, loading older
+  checkpoints with the head missing, the golden gate, and a
+  `Changes-Network-Outputs:` trailer.
+- The led-card slot is the best-motivated target, not a proven one: 1.1
+  separates the decision better with an equally weak led suit.
+- Six epochs at 3e-5 may not reshape the trunk. If the probe moves but play
+  does not, the head belongs in the league phase, which means a restart.
