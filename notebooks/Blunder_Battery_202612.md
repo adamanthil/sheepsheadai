@@ -1204,3 +1204,124 @@ on the fixed search is the operator's decision after that.
 **Also:** the targets recomputed with the played-out edge in place of the
 search's Q, to show how much of the leftover fail-off mass is the tilt's
 dose rather than the search.
+
+### 12.12 Stage 1: the labels are right (2026-12-20)
+
+`label_audit.py` replays every game of iteration 1's corpus from the
+manifest seed and the recorded actions (exact for every game checked, final
+scores included) and classes each searched void-follow row (§12.11). The
+population reproduces §12.5's masses exactly. Each sampled row's best trump
+and best fail by the search's Q were played out from the real deal, every
+seat on its argmax, under 2.0 θ₀ and under 1.1: 3,057 rows, 400 at random
+per class (all rows where a class has fewer) plus up to 200 where the
+search prefers the fail.
+
+The population, every searched row (edge = best trump minus best fail, in
+score; "within noise" = |edge| below its committee standard error):
+
+| Class | Rows | Edge | Edge ≤ 0 | Within noise | Trumps held | Fail-off, prior → target |
+|---|---|---|---|---|---|---|
+| Called trick, last defender | 502 | +1.33 | 2% | 4% | 2.40 | 2.7% → 1.0% |
+| Called trick, defender behind | 832 | +0.83 | 6% | 11% | 2.32 | 6.3% → 3.8% |
+| Picker's side holds, untrumped | 506 | +0.06 | 47% | 52% | 2.10 | 17.7% → 22.7% |
+| Picker's side holds, trumped, can over-trump | 881 | +0.53 | 27% | 26% | 2.23 | 19.4% → 20.3% |
+| Picker's side holds, trumped, cannot | 382 | −0.21 | 69% | 65% | 1.56 | 59.2% → 64.8% |
+| Teammate holds, untrumped | 1,120 | +0.04 | 42% | 54% | 2.05 | 8.0% → 12.4% |
+| Teammate holds, trumped, can win | 418 | −0.35 | 71% | 39% | 2.23 | 41.5% → 55.0% |
+| Teammate holds, trumped, cannot | 257 | −0.27 | 71% | 58% | 1.67 | 82.4% → 81.5% |
+
+Played out (random sample). "Push's worth" is the mass the target moves
+toward failing off times what failing off gains played out, per 100 rows:
+positive means the push gains score.
+
+| Class | Search edge | Played out, θ₀ | Played out, 1.1 | Push's worth, θ₀ / 1.1 |
+|---|---|---|---|---|
+| Called trick, last defender | +1.32 | +1.49 ± 0.08 | +1.50 ± 0.08 | +2.8 / +2.6 |
+| Called trick, defender behind | +0.86 | +0.91 ± 0.09 | +0.94 ± 0.09 | +2.6 / +2.7 |
+| Picker's side holds, untrumped | +0.06 | +0.12 ± 0.08 | +0.15 ± 0.08 | +3.7 / +4.1 |
+| Picker's side holds, trumped, can over-trump | +0.51 | +0.63 ± 0.09 | +0.66 ± 0.09 | +6.5 / +5.1 |
+| Picker's side holds, trumped, cannot | −0.21 | −0.20 ± 0.05 | −0.18 ± 0.05 | +2.3 / +2.9 |
+| Teammate holds, untrumped | 0.00 | +0.03 ± 0.08 | +0.03 ± 0.08 | +5.3 / +5.8 |
+| Teammate holds, trumped, can win | −0.35 | −0.43 ± 0.08 | −0.41 ± 0.08 | +18.3 / +11.8 |
+| Teammate holds, trumped, cannot | −0.27 | −0.39 ± 0.08 | −0.34 ± 0.08 | +4.3 / +3.0 |
+
+- **The search is calibrated in every class and every edge bin,** under
+  both continuations. Where it prefers the fail on the called trick (57
+  rows), failing off plays out better too: search −0.16, played out −0.11
+  (θ₀) and −0.36 (1.1) in the (−0.5, 0] bin. On the other void follows
+  every bin plays out within about 0.2 of the search.
+- **The neighbour that looked suspicious is a real coin flip.** On untrumped
+  tricks the picker's side holds, trumping is worth +0.12 played out; the
+  search's near-even label is right.
+- **Committee noise does not bias the labels.** Many rows sit within their
+  own noise, but on average the signs come out right.
+- **Every class's push gains score.** The largest, not over-trumping a
+  teammate who can win (+18 per 100 rows), is the over-trump family 2.0
+  improved on the battery.
+- **This qualifies §12.4.** Its 0.6 played-out margin at the search's
+  wrong-sign slips was read on the battery's own positions with θ₆'s
+  likeliest trump and fail, not on the corpus's rows with the search's best
+  cards. On the corpus's own rows the wrong-looking signs hold up.
+- **Nearly all these decisions were searched:** 1,334 of 1,343 called-trick
+  decisions and 3,564 of 3,596 others, so the student is not missing labels
+  here.
+
+Gate (§12.11): the pushes on the neighbouring classes hold up. The labels
+are right, and iteration 1's student learned the called-trick mistake from
+right labels. There is no wrong label for the planned Stage 2 to take
+apart, so it is replaced.
+
+**Stage 2, revised: the student.** The called trick's 1,334 rows are
+outnumbered almost three to one by neighbouring rows whose right answer is
+often to fail off. The one thing that separates them is the rule that the
+called card must come to the trick (or is already on it). Cheapest first:
+
+1. **Fit check.** On the called-trick rows and their neighbours, train and
+   held-out (the distillation's own game split), the raw fail-off
+   probability of θ₀, epoch 1, epoch 6 and θ₁ against the targets. It shows
+   whether the student fails to fit these rows or fits them and does not
+   carry the fit to held-out rows. Minutes.
+2. **Class-weight distillation.** The called-trick rows' cross-entropy
+   weighted ×4. The pipeline already carries a per-row target weight
+   (`search_weight`), so the arm needs a rewritten copy of the targeted
+   corpus and no code. Read on the called trick, the battery and strength.
+   This is a diagnostic: it names one case, which the pipeline is meant not
+   to do (operator, 2026-12-20). If it works, the question becomes which
+   general rule would give the same weight without naming the case.
+3. **Only if 2 fails:** an input or auxiliary feature for "the called card
+   is still to come on this trick", a larger change.
+
+**Stage 2.1 result: the student does not fit its own training rows on the
+called trick.** `fit_check.py` reads each checkpoint's raw fail-off
+probability (temperature 1) at the targeted corpus's rows on the
+distillation's own game split. θ₀ reproduces the stored priors exactly.
+Fail-off, %:
+
+| Rows | Split | Prior (θ₀) | Target | Epoch 1 | Epoch 6 | θ₁ |
+|---|---|---|---|---|---|---|
+| Called trick, defender behind | train (748) | 6.29 | **3.51** | 9.50 | 6.27 | **8.84** |
+| | held out (84) | 6.12 | 6.20 | 9.27 | 7.43 | 9.71 |
+| Called trick, last defender | train (446) | 2.81 | **0.98** | 5.30 | 3.29 | **3.97** |
+| | held out (56) | 1.43 | 1.23 | 2.75 | 2.26 | 2.70 |
+| Teammate holds, untrumped | train (986) | 8.19 | 12.65 | 10.43 | 9.21 | 12.55 |
+| Picker's side holds, untrumped | train (442) | 18.06 | 22.96 | 20.04 | 16.78 | 22.45 |
+| Picker's side holds, trumped, can over-trump | train (791) | 18.95 | 20.19 | 22.08 | 17.92 | 20.32 |
+| Teammate holds, trumped, can win | train (376) | 41.41 | 55.28 | 52.99 | 48.28 | 54.21 |
+
+- **θ₁ fits the neighbouring classes' training targets to within a point
+  and moves the called trick's away from theirs,** after ten passes over
+  them. Its training called-trick rows end at 8.84% and 3.97% fail-off
+  against targets of 3.51% and 0.98%, further from the target than θ₀
+  started.
+- **The first epoch moves every void follow toward failing off,** the
+  called trick with them. The rest of the whole-network phase takes the
+  called trick back to about θ₀ (and the neighbours partly back); the
+  pointer phase moves both out again together.
+- **So the student is not overfitting and failing to carry the fit to new
+  rows.** It does not tell these rows from their neighbours at all, at this
+  learning rate and with these features. Stage 2.2 asks whether more weight
+  on them is enough to make it.
+
+Files: `runs/label_audit_202612/` (`label_audit.py`, `fit_check.py`,
+`rows_v2iter1.jsonl`, `sample_v2iter1.jsonl`, `playout_v2iter1.jsonl`,
+`report_v2iter1.txt`, `fit_v2iter1.txt`).
