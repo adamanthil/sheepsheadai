@@ -2421,6 +2421,40 @@ across iterations 1–3.
   at L0e6, and in the real distillation the trunk trains on the replay
   data too.
 
+**Δ can be gamed: the screens again, with held-out regret**
+(`replay_fit2.txt`). A falling Δ says the fail-off mass moved toward its
+targets. It does not say the play got better: the same row can be played
+worse in other ways, such as which trump is played. So each read also
+reports the expected score missed under the search's Q, Σ π(a)(Q_max −
+Q(a)), over every held-out row and over the called-trick and neighbour
+rows (×1000; the start is L0e6). The configs are as above, plus
+`replay-regret` (static) and `replay-regret-dyn`. All are e10 averages:
+
+| Config | Δ | Δp | KL | Regret, all rows | Called-trick rows | Neighbour rows |
+|---|---|---|---|---|---|---|
+| start (L0e6) | 7.86 | 6.68 | 0.1302 | 8.869 | 7.563 | 13.869 |
+| `base` | 6.13 | 5.78 | 0.1427 | 8.655 | 7.323 | 13.494 |
+| `replay` | 4.20 | 2.14 | 0.1271 | **8.192** | 7.601 | **13.010** |
+| `regret-dyn` | 4.75 | 3.90 | 0.1552 | 9.117 | 8.725 | 13.947 |
+| `replay-regret` | **1.83** | **0.29** | 0.1760 | 9.456 | **11.961** | 13.461 |
+| `replay-regret-dyn` | 2.39 | 1.69 | 0.1460 | 8.705 | 9.767 | 13.385 |
+
+- **Regret weighting buys a low Δ by playing worse.** `replay-regret` is
+  the only config near Δ 0 held out (1.0–1.8 over e8–e10). But its score
+  missed on the called-trick rows themselves rises 58% (7.56 → 11.96), and
+  overall by 7%. The dynamic form costs less but points the same way.
+  Weighting rows by regret concentrates the gradient on a few
+  high-weight rows, and the rest of each row's play drifts. By the
+  condition set for it, dynamic regret is not promising, and the real
+  arms drop it.
+- **Replay is the only lever that improves held-out play**: −7.6% overall,
+  with neighbour rows 13.87 → 13.01. But **the called-trick rows' score
+  missed stays flat** (7.56 → 7.60). With the trunk frozen at L0e6,
+  nothing tested makes the called trick itself cheaper in score.
+- **From here, every arm is judged by held-out regret first** (overall and
+  on the called-trick rows), with Δ as the diagnostic.
+  `heldout_delta.py` now reports each group's held-out regret too.
+
 **Dynamic regret weighting in the distill.** `--regret-weight` (branch
 `distill-schedule`, `5999002b`, off by default) weights each targeted
 row's CE by the student's current regret, normalised to mean 1 per step.
@@ -2440,8 +2474,10 @@ The distill channels now carry each row's dense search Q.
   recipe, so they compare with L0.
   - RP0 on the replay corpus (`RP/targeted_replay`: iterations 1–3's
     shards linked, 120 shards);
-  - RD0 on iteration 1 with `--regret-weight`;
-  - RPD0 on the replay corpus with `--regret-weight`.
+  - RP2 on the replay corpus, with the head phase training the whole play
+    path at 2e-4 (`--head-params play --head-lr 2e-4`), as the screens do.
+
+  RD0 and RPD0 (`--regret-weight`) were dropped on the regret read.
 
   The static-regret corpora (`RG/`, `RPG/`, written by `weight_regret.py`)
   are built but not run. Their called-trick rows weigh 0.82 and 0.90, and
