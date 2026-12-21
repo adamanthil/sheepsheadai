@@ -2373,7 +2373,60 @@ Held-out, with row-level standard errors:
   Its swing carries to unseen states: it is a common-mode effect whose
   gain differs by class, not memorisation.
 
-#### 12.20.2 Screens and real arms (running)
+#### 12.20.2 The replica screens: replay generalises
+
+`replay_fit.py`, from L0e6, trains the whole play path on frozen trunk
+features with the real run's mechanics. "Held-out" is iteration 4's rows
+with retilted targets (§12.20.1), which no config trains on. At the start
+those read Δ 7.86, KL 0.1302. Each config is read every epoch, and on the
+uniform average of its last four epoch-end weights ("avg"), since single
+epochs swing (§12.19.7).
+
+Held-out Δ, avg:
+
+| Config | e1 | e2 | e3 | e4 | e6 | e8 | e10 |
+|---|---|---|---|---|---|---|---|
+| `base` (iteration 1) | 9.60 | 9.00 | 7.85 | 7.69 | 6.55 | 6.31 | 6.13 |
+| `replay` (iterations 1–3) | 4.84 | 5.53 | 5.95 | 5.52 | 5.41 | 4.72 | **4.20** |
+| `regret` (static prior regret) | 9.02 | 9.50 | 7.81 | 6.92 | 5.73 | 5.00 | 4.03 |
+| `regret-dyn` (student regret) | — | 8.34 | 7.17 | 6.98 | 5.73 | 4.61 | 4.75 |
+
+At e10:
+
+| Config | Steps | Training-row Δ | Held-out Δ, single epoch | Held-out Δp, avg | Held-out KL, avg | Training KL |
+|---|---|---|---|---|---|---|
+| `base` | 11,520 | 1.96 | 6.18 | 5.78 | 0.1427 | 0.0920 |
+| `replay` | 34,560 | 4.41 | 3.99 | 2.14 | **0.1271** | 0.1056 |
+| `regret` | 11,520 | 4.60 | 7.49 | 5.39 | 0.1852 | 0.1621 |
+| `regret-dyn` | 11,520 | 3.78 | 7.59 | 3.90 | 0.1552 | 0.1298 |
+
+The training rows hold 1,194 called-trick rows on iteration 1, and 3,849
+across iterations 1–3.
+
+**Reading.**
+- **On iteration 1 alone the play path memorises.** Its training-row Δ
+  falls to about 2, but held out it stays at 6.1, and held-out KL worsens
+  (0.1302 → 0.1427).
+- **Replay closes that gap.** Its training-row and held-out Δ agree (4.4
+  against 4.0–4.2), and held-out KL *improves* (0.1302 → 0.1271): 3× the
+  distinct examples turn memorising into learning. At equal steps the
+  advantage holds: `replay` e3 against `base` e9 (10,368 steps each) reads
+  5.95 against 6.26, and it keeps improving where `base` stalls.
+- **Regret weighting alone buys separation by giving up fidelity.**
+  Static regret costs held-out KL +42%, dynamic regret +19%. Both swing
+  wildly between epochs (dynamic, single epochs: −0.76 to 8.22). Static
+  regret also mis-aims: it weights the called trick below average (0.82),
+  because θ₀ already plays it mostly right.
+- **Nothing reaches Δ ≈ 0 yet.** But these screens hold the trunk frozen
+  at L0e6, and in the real distillation the trunk trains on the replay
+  data too.
+
+**Dynamic regret weighting in the distill.** `--regret-weight` (branch
+`distill-schedule`, `5999002b`, off by default) weights each targeted
+row's CE by the student's current regret, normalised to mean 1 per step.
+The distill channels now carry each row's dense search Q.
+
+#### 12.20.3 Real arms (queued)
 
 - **Replica screens** (`replay_fit.py`), from L0e6, with the whole play
   path and the real run's mechanics, every epoch read on iteration 4's
@@ -2387,8 +2440,13 @@ Held-out, with row-level standard errors:
   recipe, so they compare with L0.
   - RP0 on the replay corpus (`RP/targeted_replay`: iterations 1–3's
     shards linked, 120 shards);
-  - RG0 on iteration 1 regret-weighted;
-  - RPG0 on the replay corpus regret-weighted.
+  - RD0 on iteration 1 with `--regret-weight`;
+  - RPD0 on the replay corpus with `--regret-weight`.
+
+  The static-regret corpora (`RG/`, `RPG/`, written by `weight_regret.py`)
+  are built but not run. Their called-trick rows weigh 0.82 and 0.90, and
+  their weights are heavy-tailed: maximum about 100, effective sample
+  size 18–19%.
 
   Each is read by its head-phase average and e10: the fit check at every
   epoch, the held-out Δ, the called-trick battery and head to head.
