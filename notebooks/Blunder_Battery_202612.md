@@ -1973,13 +1973,17 @@ Held-out target KL by epoch (retention KL in brackets):
 | Called trick | 0.96 | 1.07 | 1.21 | 1.38 | 1.58 |
 | Point fail | 0.22 | 0.28 | 0.36 | 0.46 | 0.57 |
 | Standard battery total | 5.91 | 5.69 | 5.51 | 5.34 | 5.17 |
-| H2h vs L0e10 | −3.12 ± 0.24 | −2.22 ± 0.21 | *pending* | *pending* | 0 |
+| H2h vs L0e10 | −3.12 ± 0.24 | −2.22 ± 0.21 | −1.33 ± 0.17 | −0.51 ± 0.13 | 0 |
+| Called-ace / J♦ | −3.93 / −2.30 | −2.69 / −1.75 | −1.64 / −1.02 | −0.63 / −0.39 | |
+| Deviating | 24.2% | 18.9% | 13.6% | 7.5% | |
 
-Every standard class moves in proportion. Over-trump, for example, goes
-1.94 / 1.86 / 1.78 / 1.71 / 1.63. No mix beats both endpoints, and playing
-strength falls off quickly toward θ₀. There is no free path: the
-distillation's gains and the called-trick regression are one movement in
-weight space.
+- Every standard class moves in proportion. Over-trump, for example, goes
+  1.94 / 1.86 / 1.78 / 1.71 / 1.63.
+- Playing strength is close to linear in α as well.
+- No mix beats both endpoints. mix75 just reaches the head-to-head bar
+  (−0.51 against −0.49), but at 1.38 on the called trick.
+- There is no free path: the distillation's gains and the called-trick
+  regression are one movement in weight space.
 
 #### 12.19.5 Reconciling the replica with the real run
 
