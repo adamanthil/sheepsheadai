@@ -2278,3 +2278,126 @@ Files: `runs/label_audit_202612/` (`S0/`, `S1/`, `P1/`, `P2/`, `F1/`, `H0/`,
 `readout_fit.py`, `readout_fit*.txt`, `step_compare.py`,
 `step_compare.txt`, `trajectory_compare.py`, `interpolate.py`, and
 `report_*`, `fit_*`, `h2h_*` for each arm).
+
+### 12.20 The fundamental problem, and a path to fitting both (2026-12-21)
+
+**Where §12.19 leaves it.**
+- The student can represent the split. The trunk's features carry it
+  (probe AUC 0.93 linear, 0.99 under the trick head), and the play path
+  can fit both cases on training rows (the replica's adapter, Δ ≈ 2).
+- Capacity, representation, retention on the shared adapter, the
+  schedule, CE weighting by stakes and interpolation are none of them
+  binding. The replica is the real code path.
+- Every way of fitting both cases has given up held-out fidelity. The
+  replica's adapter reaches Δ ≈ 2 only by epoch 10, with held-out target
+  KL up 16%, and up 30% by epoch 20. That is memorising the training rows,
+  not learning the rule.
+
+**The reading.** Each corpus holds about 1,200 called-trick training rows.
+The loss sees each as a nudge of about 3 points of probability, although
+the score at stake is large. From that, what generalises is the shared
+"fail off when void" direction, and the exception can only be memorised.
+This is a problem of examples and signal, not of architecture. The head
+phase's oscillation, retention and the schedule are real but orthogonal.
+
+**The path**, each step judged by a held-out Δ before any tuning of the
+dose:
+1. **A held-out yardstick** (`heldout_delta.py`): Δ read on iteration 4's
+   corpus, whose games no iteration-1 student trained on.
+2. **More distinct examples, by a general rule: replay.** Distill on
+   iterations 1–3's targeted corpora together. This is about 3× the rows
+   of every rare decision, with no new search and no named situation (the
+   ExIt / AlphaZero replay buffer).
+3. **A loss that weighs score on both sides of the boundary: regret
+   weighting.** Each row is weighted by its prior's expected score missed,
+   Σ_a prior(a)(Q_max − Q(a)), normalised to mean 1 (`weight_regret.py`;
+   the static form of Just Train Twice, Liu et al. 2021). Unlike stakes, a
+   row the prior already plays right weighs nothing, and errors weigh by
+   their cost on both sides of the boundary.
+4. **Only if 2–3 fail on the held-out Δ: the target itself is the limit.**
+   CE toward a tilted target discards the size of the Q gap. The fix then
+   is a play Q head (per-card regression on the search's Q, with the
+   policy reading the predicted values). That is architectural, and the
+   restart point; it can be grafted at zero init to test.
+
+The oscillation fix (averaging or decay) is folded in afterwards, and
+only then is the dose tuned.
+
+#### 12.20.1 The held-out yardstick
+
+`heldout_delta.py` reads every classified void-follow row of iteration
+4's targeted corpus: 4,045 episodes; defender behind 956 rows, last
+defender 580, teammate untrumped 1,129, picker side 511.
+
+Two targets per row:
+- **own**: the corpus's own, the tilt of θ₃'s prior;
+- **retilt**: the same search Q tilted from L0e6's policy, with the
+  recipe's η 0.014 and clip ±8. That is what the iteration-1 recipe would
+  ask on these new states.
+
+The own targets inherit θ₃'s higher fail-off. The retilt is the fair
+yardstick, and it is the one quoted from here on.
+
+| Targets, fail-off % | Defender behind | Last defender | Teammate | Picker side |
+|---|---|---|---|---|
+| own (θ₃'s prior) | 2.78 | 2.67 | 17.91 | 24.90 |
+| retilt (L0e6's policy) | 2.19 | 2.43 | 14.20 | 21.87 |
+
+Held-out, with row-level standard errors:
+
+| Checkpoint | Defender behind | Teammate | Picker side | Δ own | Δ retilt | Δl retilt | Δp retilt |
+|---|---|---|---|---|---|---|---|
+| θ₀ | 3.76 | 7.59 | 18.99 | 11.31 ± 0.85 | 8.19 ± 0.71 | 7.16 | 4.45 |
+| L0e6 | 4.34 | 8.49 | 17.33 | 10.98 ± 0.80 | 7.86 ± 0.66 | 7.64 | 6.68 |
+| L0e10 = θ₁ | 6.17 | 11.72 | 23.25 | 9.59 ± 0.80 | 6.47 ± 0.69 | 5.09 | 2.60 |
+| H0avg | 5.08 | 9.70 | 20.19 | 10.51 | 7.39 ± 0.66 | 6.45 | 4.57 |
+| P1avg | 5.25 | 10.95 | 19.84 | 9.43 | 6.31 ± 0.70 | 5.40 | 5.09 |
+| P2e10 | 6.00 | 11.86 | 22.45 | 9.27 | 6.15 ± 0.70 | 4.43 | 3.22 |
+| P2avg | 4.45 | 9.27 | 18.35 | 10.31 | 7.19 ± 0.66 | 6.56 | 5.77 |
+| R1e4 | 5.33 | 14.17 | 20.17 | 6.29 | 3.17 ± 0.74 | 2.45 | 4.84 |
+| R1avg | 4.16 | 10.27 | 17.36 | 9.02 | 5.89 ± 0.66 | 5.73 | 6.47 |
+| R0avg | 3.94 | 8.89 | 15.62 | 10.19 | 7.07 ± 0.66 | 6.95 | 7.99 |
+| W4e10 | 4.34 | 9.80 | 20.70 | 9.68 | 6.56 ± 0.66 | 5.94 | 3.31 |
+| S0e10 | 6.44 | 11.26 | 22.66 | 10.30 | 7.18 ± 0.70 | 6.66 | 3.45 |
+| T1e10 | 6.03 | 11.25 | 22.99 | 9.91 | 6.78 ± 0.70 | 5.82 | 2.71 |
+| F1e10 | 5.39 | 9.10 | 19.73 | 11.42 | 8.30 ± 0.70 | 6.65 | 5.33 |
+
+**Reading.**
+- On unseen states every checkpoint sits at Δ 5.9–8.3, about a point
+  above its training-row Δ, in the same order. Nothing tested comes near
+  0.
+- The distillation's gain in separation (θ₀ 8.19 → θ₁ 6.47) does
+  generalise. So does the averaged whole-play-path head phase (R1avg 5.89,
+  P1avg 6.31). Weighting and the trick head add nothing held out.
+- R1e4's 3.17 is the lucky snapshot of §12.19.7 (its average reads 5.89).
+  Its swing carries to unseen states: it is a common-mode effect whose
+  gain differs by class, not memorisation.
+
+#### 12.20.2 Screens and real arms (running)
+
+- **Replica screens** (`replay_fit.py`), from L0e6, with the whole play
+  path and the real run's mechanics, every epoch read on iteration 4's
+  rows, plus the average of the last four epochs:
+  - `base` (iteration 1);
+  - `replay` (iterations 1–3);
+  - `regret` (iteration 1, static prior regret);
+  - `regret-dyn` (the current student's regret, renormalised each step);
+  - `replay-regret`.
+- **Real arms** (`run_RP.sh`, after the grafts): from θ₀ with the pinned
+  recipe, so they compare with L0.
+  - RP0 on the replay corpus (`RP/targeted_replay`: iterations 1–3's
+    shards linked, 120 shards);
+  - RG0 on iteration 1 regret-weighted;
+  - RPG0 on the replay corpus regret-weighted.
+
+  Each is read by its head-phase average and e10: the fit check at every
+  epoch, the held-out Δ, the called-trick battery and head to head.
+- **Caveat for replay at iteration 1.** Iterations 2–3's corpora were
+  generated and labelled under θ₁ and θ₂. Their targets tilt those priors,
+  and their bidding retention anchors to those policies. In the 2.0 run,
+  replay at iteration k would use corpora k−2 … k, so the lab arm is
+  representative in kind.
+
+Files: `runs/label_audit_202612/` (`heldout_delta.py`,
+`heldout_iter4*.txt`, `replay_fit.py`, `weight_regret.py`, `run_RP.sh`,
+`RP/`, `RG/`, `RPG/`).
