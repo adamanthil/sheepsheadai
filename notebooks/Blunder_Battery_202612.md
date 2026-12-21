@@ -25,7 +25,9 @@ weighting them ×4 fixes the called trick only by bending the neighbours
 those neighbours, and the errors sit where it does (§12.15). A
 trick-contents aux head (§12.16) makes the trunk separate them, but the
 policy plays no better (§12.17): the loss does not know the decision is
-expensive. Weighting every row by its stakes is the next test.**
+expensive. §12.18 lays out the two mechanisms left (a weak signal in the
+whole-network phase, a restricted readout in the pointer phase), the tests
+that tell them apart, and the fix for each.**
 
 A match score cannot see corner-case mistakes: each moves the
 score by a few thousandths per deal, below what a head-to-head read resolves.
@@ -1646,9 +1648,153 @@ check, head to head against L0e10):
   neighbours.
 
 Success is the called trick at W4's level or better without the
-neighbours moving, and the head-to-head at or above L0e10.
+neighbours moving, and the head-to-head at or above L0e10. (Corrected in
+§12.18: the bar is θ₀, and the head-to-head is judged against the seed
+spread.)
 
 Files: `runs/label_audit_202612/` (`T1/`, `run_T1.sh`,
 `report_calledtrick_T1.txt`, `fit_T1.txt`, `probe2_T1.txt`,
 `probe_errors_T1.txt`, `report_standard_T1.txt`, `h2h_T1e*_vs_L0e10.json`,
 `weight_stakes.py`).
+
+### 12.18 What causes the interference, and the decision tree (2026-12-20)
+
+**Ruled out.**
+
+| Candidate cause | Evidence against | Where |
+|---|---|---|
+| Wrong labels | Play-outs agree with the search's labels | §12.12 |
+| The target estimator | The blend changes nothing measurable | §12.10 |
+| Overfitting | The training rows are not fit either | §12.12 |
+| A missing representation | Decodable at 0.99 under T1, play unchanged | §12.17 |
+| Network size | 1.1, about the same size, separates the rows better | §12.15 |
+
+**Two mechanisms, one per phase of the distillation.**
+
+1. **The whole-network phase: the signal is too weak.**
+   - The called-trick rows are 0.9% of the targeted rows, and the loss weighs
+     probability, not score.
+   - The first epoch moves every void follow toward failing off; the rest of
+     the phase pulls the called trick only part of the way back.
+   - T1e6 (1.25) is no better than L0e6 (1.18): with the nonlinear pointer
+     trainable and the features separable, the phase still does not use the
+     distinction.
+   - W4 shows more pull moves the rows, but at epoch 6 it bends the
+     neighbours 5–8 points.
+   - At this step budget the network moves the cheap shared feature ("void,
+     untrumped") before the costly separating one: simplicity bias (Shah et
+     al. 2020).
+2. **The pointer phase: the readout is restricted.**
+   - The phase trains the bilinear `U`, `V` on frozen features, a linear read
+     of them. The linear separability is 0.93–0.94, while T1 reaches 0.99
+     through an MLP.
+   - Every arm loses 0.38–0.48 per 100 called-ace deals on the called trick
+     there:
+
+     | Arm | Epoch 6 | Epoch 10 |
+     |---|---|---|
+     | L0 | 1.18 | 1.58 |
+     | W4 | 0.60 | 1.08 |
+     | T1 | 1.25 | 1.63 |
+
+   - The phase gains about 0.4 score per 100 deals overall by fitting the
+     large classes, and the called trick pays for it. This is the picture in
+     DFR (Kirichenko et al. 2022): a last layer retrained on imbalanced data
+     learns the majority's rule.
+
+**Forgetting** frames the same thing from θ₀'s side: θ₀ missed 0.96, and
+nothing in the distillation protects behaviour its targets barely mention.
+
+**The S arms' bar, corrected.** W4's called-trick number shows the decision
+can be learned; it is not a target. L0e10 is a favourable draw: L1, its
+seed-1 rerun, reads −0.49 against it, and every arm so far sits there. S
+passes when all three hold:
+
+- the called trick returns toward θ₀'s 0.96 (fail-off at 1.1 or less);
+- the untrumped neighbours stay within 1.5 points of their targets on the
+  fit check's training rows;
+- the head-to-head against L0e10 is no worse than L1's −0.49.
+
+**Test A: the readout fit** (`readout_fit.py`).
+- The play logits are rebuilt from the frozen adapted features and hand
+  tokens of L0e6 and T1e6. The rebuild must match the checkpoint within
+  1e-3.
+- Five readouts are fitted to every targeted training row's target, at the
+  distillation's rows per step and learning rate, and read at 4 epochs (the
+  pointer phase's length) and 20:
+
+  | Readout | Trains | Row weights |
+  |---|---|---|
+  | `UV` | the bilinear `U`, `V` only (the pointer phase itself) | uniform |
+  | `UV-stake` | `U`, `V` | stakes |
+  | `ptr` | the whole pointer | uniform |
+  | `mlp` | the pointer plus a residual MLP over [features, token] | uniform |
+  | `mlp-stake` | the pointer plus the MLP | stakes |
+
+- Faithfulness: `UV` from L0e6 at 4 epochs should land near L0e10's fit
+  (8.84% and 3.97% on the called trick's training rows).
+- A readout **fits both** when, at 20 epochs on training rows:
+  - the called trick is within 1 point of its targets (defender behind 4.5%
+    or less, last defender 2.0% or less);
+  - both untrumped neighbours are within 1.5 points of theirs.
+- It reports the held-out rows, the overall KL and the expected regret too,
+  so a readout cannot pass by giving up the other rows.
+
+**Test B: weight interpolation (WiSE-FT, Wortsman et al. 2022)**
+(`interpolate.py`, `run_B.sh`).
+- The mixes are (1 − α)·θ₀ + α·θ₁, at α = 0.25, 0.5 and 0.75.
+- Each is read on both batteries and head to head against L0e10; θ₀ is read
+  head to head too, as the endpoint.
+- A **free path** is a mix whose called trick misses 1.1 or less and whose
+  head-to-head is no worse than −0.49.
+
+**The decision tree.**
+
+```
+S0/S1 -- judged on the battery and the fit check; h2h as a guard
+|
++- Called trick recovers, neighbours hold -> score-aware weighting (cause 1):
+|     adopt stakes weighting in the recipe; A still says whether the
+|     pointer phase costs more than it must.
++- Recovers, neighbours bend (W4 again) -> the coupling is structural:
+|     +- S1 bends less than S0 -> the representation helps once the signal
+|     |     is there: head plus weighting; the restart case strengthens.
+|     +- No difference -> A decides.
++- No change -> stakes misallocate (they also reward rows played right):
+      regret weighting, then A.
+
+A
++- Only the MLP fits both   -> cause 2: the pointer phase's read is the limit.
++- UV fits both when weighted -> cause 1 in the pointer phase too: weight it.
++- Nothing fits both        -> the features do not carry the target split:
+                               back to the trunk (aux route, longer trunk phase).
+
+B
++- A free path exists       -> anchored distillation is the cheap general fix.
++- Strength and called trick trade linearly -> rely on A's branch.
+```
+
+**Fixes by cause**, cheapest and most general first:
+
+- **Cause 1, weak or misallocated signal** (recipe only, no restart):
+  - stakes weighting, if S passes;
+  - regret weighting: each row by the student's expected score missed,
+    Σ π(a)(Q_max − Q(a)), as in Just Train Twice (Liu et al. 2021) and
+    focal loss. It targets rows the student plays wrong, where stakes also
+    reward rows it plays right;
+  - either weighting in the pointer phase too.
+- **Cause 2, a restricted readout** (recipe first, architecture if needed):
+  - rebalance the pointer phase;
+  - let it train the additive pointer too;
+  - anchor it to the epoch-6 policy;
+  - or drop it and recover its 0.4 another way;
+  - failing those, a small nonlinear state adapter in front of `U`. That is
+    a new architecture, and the natural point to restart from scratch.
+- **Forgetting** (recipe only):
+  - KL-to-θ₀ retention on the unsearched play rows (2.0 retains bidding
+    only);
+  - interpolation toward θ₀ as a recipe step, if B finds a free path.
+
+A recipe fix needs no restart, though whether resuming 2.0 under it undoes
+what θ₄ carries is a separate read. An architectural fix makes the restart
+on the new architecture the clean path.
