@@ -2455,6 +2455,34 @@ rows (×1000; the start is L0e6). The configs are as above, plus
   on the called-trick rows), with Δ as the diagnostic.
   `heldout_delta.py` now reports each group's held-out regret too.
 
+**Held-out regret of the existing checkpoints** (`heldout_iter4_regret.txt`;
+score missed ×1000 on iteration 4's rows; group sizes 956 / 580 / 1,129 /
+511):
+
+| Checkpoint | Defender behind | Last defender | Teammate untrumped | Picker side untrumped | Δ retilt |
+|---|---|---|---|---|---|
+| θ₀ | 8.42 | 5.76 | 15.28 | 11.94 | 8.19 |
+| L0e6 | 8.37 | 6.24 | 14.78 | 11.86 | 7.86 |
+| L0e10 = θ₁ | 9.57 | 6.92 | 14.37 | 11.55 | 6.47 |
+| P1avg | 9.33 | 6.90 | 14.65 | 12.36 | 6.31 |
+| P2e10 | 9.55 | 6.78 | 14.27 | 11.84 | 6.15 |
+| P2avg | 8.62 | 6.15 | 14.54 | 12.06 | 7.19 |
+| R1avg | 8.66 | 6.40 | 14.65 | 12.36 | 5.89 |
+| W4e10 | **7.86** | **6.04** | 14.80 | 11.90 | 6.56 |
+| S0e10 | 9.32 | 7.48 | 14.35 | 11.59 | 7.18 |
+| T1e10 | 9.84 | 7.37 | 14.31 | 11.55 | 6.78 |
+
+- θ₁ pays on the called trick held out (defender behind 8.37 → 9.57) what
+  it gains on the neighbours (teammate 14.78 → 14.37). That is the
+  interference in score units, on unseen states.
+- W4e10, the ×4 called-trick weight, is the only checkpoint below θ₀ on
+  the called trick held out. Its neighbour cost is smaller than its gain:
+  about +0.4 per neighbour row against −1.7 per called-trick row. Counted
+  over these rows, that is a net gain in score. Its weight names the
+  situation, so it is not a production recipe (operator rule: no
+  case-named weights), but it shows that more signal on these rows,
+  rather than more capacity, moves held-out play.
+
 **Dynamic regret weighting in the distill.** `--regret-weight` (branch
 `distill-schedule`, `5999002b`, off by default) weights each targeted
 row's CE by the student's current regret, normalised to mean 1 per step.
