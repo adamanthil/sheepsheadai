@@ -2256,6 +2256,11 @@ head epoch). Head to head is against L0e10, in score per 100 deals.
   4 head epochs the zero-init term barely moves.
 - **No graft meets the bar.** Every head to head passes (−0.49), but the
   called trick stays at 1.22 or above (bar 1.1).
+- **Every epoch and the averages agree** (`fit_G_all.txt`, `fit_AVG.txt`;
+  Δ on the fit check's training rows). G1 by head epoch reads 4.89, 5.56,
+  5.94, 3.11 (R0's sequence exactly), and A1 4.36, 5.61, 5.89, 3.22. G2
+  and A2 are identical: 5.46, 5.82, 6.31, 4.01. The head-epoch averages:
+  G1avg 4.71 (= R0avg), A1avg 4.66, G2avg = A2avg 5.41.
 - R1e4's −1.96 against G1's −0.12 is one snapshot each from an
   oscillating head phase (§12.19.7), so it does not show that retention
   costs strength.
