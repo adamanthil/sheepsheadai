@@ -2060,7 +2060,9 @@ targets, whatever the common mode does. The teammate neighbour is the
 pairing because it swings with the called trick at about the same gain;
 the picker side swings about 1.8× as far, so its gap (Δp) is noisier.
 - Over H0's four epochs Δ reads 6.02, 5.20, 6.76, 5.41, and the replica's
-  5.73, 5.85, 5.59, 5.39. The snapshot noise on Δ is about ±0.7.
+  5.73, 5.85, 5.59, 5.39. Under the bilinear head phase, the snapshot
+  noise on Δ is about ±0.7. When the whole play path trains it is far
+  larger (§12.19.7).
 - In these terms, the bar needs Δ of about 4.5 or less, with the common
   mode at the neighbours' targets.
 
@@ -2111,9 +2113,30 @@ the picker side swings about 1.8× as far, so its gap (Δp) is noisier.
   phase's weights (SWA, Izmailov et al. 2018) would remove it. It is
   noted here, not run.
 
-4. **The retention KL** (R0: P1's head phase from L0e6 with
-   `--lambda-ret 0`; R1: the same with retention on, as the paired
-   control): *queued*. Read by Δ.
+4. **The retention KL** (`run_R.sh`). Both rerun P1's head phase from
+   L0e6: 4 epochs, whole play path, 1e-3, fresh optimizer, seed 0. R0 runs
+   with `--lambda-ret 0`; R1 with retention on, as the paired control. The
+   fit check reads every epoch (`fit_R.txt`, `fit_R_all.txt`).
+
+   | Epoch | R0 Δ | R0 Δp | R1 Δ | R1 Δp |
+   |---|---|---|---|---|
+   | 1 | 4.89 | 9.32 | 3.97 | 7.27 |
+   | 2 | 5.56 | 7.19 | 5.24 | 6.28 |
+   | 3 | 5.94 | 12.96 | 5.63 | 11.99 |
+   | 4 | 3.11 | 8.16 | 0.68 | 5.70 |
+   | Mean | 4.88 | 9.41 | 3.88 | 7.81 |
+
+   Held-out target KL / retention KL by epoch:
+   - R0: 0.1612 / 0.0674, 0.1488 / 0.1197, 0.1430 / 0.1138, 0.1374 / 0.1430;
+   - R1: 0.1612 / 0.0052, 0.1609 / 0.0057, 0.1465 / 0.0030, 0.1460 / 0.0041.
+
+   - **Retention is not the cause.** Without it the bidding outputs drift
+     fifty-fold (retention KL 0.14) and held-out target KL improves
+     (0.1374 against 0.1460), but separation does not: R0 separates no
+     better than R1, and at e4 worse.
+   - The shared adapter's two masters are therefore not what holds the
+     called trick back. The split graft (G) is expected to read like R0
+     for play, while keeping bidding where R1 keeps it.
 
 #### 12.19.6 The play branch
 
@@ -2204,8 +2227,54 @@ then the bar.
 - If neither passes, the interference lives in the trunk's features, and
   the next lever is the trunk phase itself.
 
+#### 12.19.7 The head phase oscillates; reading it by averages
+
+With the whole play path training at 1e-3, each class's rate swings far
+more than under the bilinear read, and with different gains per class.
+So even Δ jumps from epoch to epoch.
+
+| Run | Δ by head epoch | Mean |
+|---|---|---|
+| P1 (e7–e10, in-run) | 7.51, 5.88, 1.52, 5.16 | 5.02 |
+| R1 (e1–e4, fresh optimizer) | 3.97, 5.24, 5.63, 0.68 | 3.88 |
+| R0 (no retention) | 4.89, 5.56, 5.94, 3.11 | 4.88 |
+| P2 (e7–e10, 2e-4) | 6.00, 6.28, 4.98, 4.81 | 5.52 |
+| H0 (bilinear) | 6.02, 5.20, 6.76, 5.41 | 5.85 |
+
+- R1 and P1 are the same procedure from the same start, yet their last
+  epochs read 0.68 and 5.16. **The shipped candidate, the last epoch, is a
+  draw from this spread.** The same spread plausibly feeds the
+  head-to-head seed spread (L0e10 against its seed-1 rerun, −0.49).
+- The head phase runs at a constant 1e-3 with no decay, so its iterates
+  bounce around a basin instead of settling.
+
+**Averaging the head phase's epoch checkpoints** (`average_ckpts.py`) is
+an epoch-grained stand-in for SWA (Izmailov et al. 2018). Uniform weight
+means of each run's four head-epoch checkpoints, on the fit check's
+training rows (`fit_AVG.txt`):
+
+| Average | Defender behind | Last defender | Teammate | Picker side | Δ | Δp |
+|---|---|---|---|---|---|---|
+| P1avg | 7.18 | 3.47 | 11.48 | 19.82 | 4.84 | 6.81 |
+| P2avg | 6.36 | 2.98 | 9.97 | 18.38 | 5.53 | 7.43 |
+| R1avg | 5.44 | 3.36 | 10.85 | 17.22 | **3.73** | 7.67 |
+| R0avg | 5.49 | 2.97 | 9.92 | 15.74 | 4.71 | 9.20 |
+| H0avg | 7.20 | 3.60 | 10.47 | 19.48 | 5.87 | 7.17 |
+
+- **An average reads near its run's mean, as it should.** It steadies
+  the candidate but does not by itself separate.
+- **Training the whole play path separates about 1–2 points better than
+  the bilinear read** (3.7–4.8 against 5.9). Even averaged, the
+  procedure's run-to-run spread is about 1 (R1avg 3.73, P1avg 4.84).
+- **R1avg sits under the 4.5 the bar needs**, with the defender behind
+  at 5.44%. But its neighbours stay short: teammate 1.8 below target,
+  picker side 5.7 below.
+- The averages and the grafts' averages are queued for the called-trick
+  battery and head to head (`run_AVG.sh`). Every graft is judged by its
+  average and by every epoch, not by its last epoch.
+
 Files: `runs/label_audit_202612/` (`S0/`, `S1/`, `P1/`, `P2/`, `F1/`, `H0/`,
-`B/`, `run_S.sh`, `run_arms.sh`, `run_B.sh`, `run_R.sh`, `run_G.sh`,
+`B/`, `R0/`, `R1/`, `AVG/`, `run_S.sh`, `run_arms.sh`, `run_B.sh`, `run_R.sh`, `run_G.sh`, `run_AVG.sh`, `average_ckpts.py`,
 `readout_fit.py`, `readout_fit*.txt`, `step_compare.py`,
 `step_compare.txt`, `trajectory_compare.py`, `interpolate.py`, and
 `report_*`, `fit_*`, `h2h_*` for each arm).
