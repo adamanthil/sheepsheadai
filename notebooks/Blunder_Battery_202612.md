@@ -2166,6 +2166,35 @@ retention on.
 Each is read like the P arms. The attention term is also fitted in the
 replica (`readout_fit.py`, configs `attn` and `attn-real`).
 
+**The attention term in the replica** (`readout_fit_attn.txt`), from
+L0e6, read at every early epoch. Δ is §12.19.5's separation gap on
+training rows. "Held KL" is the held-out target KL, which starts at
+0.1235.
+
+| Config | Δ e1 | e2 | e3 | e4 | e10 | e20 | Held KL e4 / e10 / e20 |
+|---|---|---|---|---|---|---|---|
+| `adapter-real` | 7.72 | 6.50 | 4.88 | 5.32 | 1.97 | 2.21 | 0.1380 / 0.1436 / 0.1594 |
+| `attn-real` | 7.71 | 6.48 | 4.82 | 5.18 | 2.22 | 0.80 | 0.1377 / 0.1433 / 0.1612 |
+| `attn` (no clip, random rows) | 4.86 | 4.83 | 2.36 | 5.07 | 3.43 | 2.88 | 0.1399 / 0.1508 / 0.1594 |
+
+- **The attention term adds nothing measurable** over the play-owned
+  adapter through epoch 10. The two trajectories track each other to a
+  few tenths, and their held-out KL is the same. Only at epoch 20 does
+  `attn-real` separate further on training rows, as held-out KL climbs.
+- **At the real run's 4 head epochs, the replica sits where P1 does**
+  (Δ 5.3 against P1e10's 5.16). With §12.19.5, the replica and the real
+  code agree at every point checked. The replica's "the adapter fits
+  both" was a 10–20-epoch result.
+- **Separation costs held-out fidelity.** The adapter reaches Δ ≈ 2 by
+  epoch 10, but held-out target KL has risen 16% by then (0.1235 →
+  0.1436), and 30% by epoch 20. The held-out class rows are too few (84
+  and 134) to say whether the separation itself holds out.
+- **For the grafts:** A is unlikely to differ from G at 4 head epochs. G
+  against R1 still answers whether ownership matters under the real loss
+  with retention. The open lever is the dose: separating takes about 10
+  head epochs on the play path, and the question becomes whether it
+  survives on held-out play.
+
 **What decides.** First Δ (§12.19.5), read at every epoch against R1's,
 then the bar.
 - If G passes the bar, separate ownership is the fix. It goes into the
