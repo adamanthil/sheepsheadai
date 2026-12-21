@@ -22,8 +22,10 @@ restoring 1.0's blend would undo about a fifth of it; distilled again from
 (§12.12); the student cannot tell these rows from their neighbours, and
 weighting them ×4 fixes the called trick only by bending the neighbours
 (§12.13). A probe of the trunk finds it confuses the called trick with
-those neighbours, and the errors sit where it does (§12.15); a
-trick-contents aux head is proposed (§12.16).**
+those neighbours, and the errors sit where it does (§12.15). A
+trick-contents aux head (§12.16) makes the trunk separate them, but the
+policy plays no better (§12.17): the loss does not know the decision is
+expensive. Weighting every row by its stakes is the next test.**
 
 A match score cannot see corner-case mistakes: each moves the
 score by a few thousandths per deal, below what a head-to-head read resolves.
@@ -1542,3 +1544,111 @@ trick improves without the weight.
   separates the decision better with an equally weak led suit.
 - Six epochs at 3e-5 may not reshape the trunk. If the probe moves but play
   does not, the head belongs in the league phase, which means a restart.
+
+### 12.17 Stage 2.4: the head installs the distinction, the policy ignores it (2026-12-20)
+
+**Built** on branch `trick-aux-head` (unmerged), as `perceiver-recall-v2-trick`.
+`perceiver-recall-v2` and every other architecture are bit-identical under
+the golden gate.
+
+- The card-table scorer behind the call head's two-tower and
+  `seen_trump_mask` is now one function, and the new head is a third user.
+- Checkpoint migration grafts fresh critic heads.
+- The distillation gained a head-only warm-up phase (`--warmup-epochs`,
+  `--warmup-prefix`, `--warmup-lr`).
+
+θ₀ was migrated onto the new architecture inertly (action-probability
+divergence 0), warmed up for 2 epochs at 1e-3, then distilled as L0.
+
+**The head learns, and the trunk now separates the rows.**
+
+- Trick loss: 3.59 → 1.31 over the warm-up, and on held-out rows 1.16 →
+  0.57 by the end of the whole-network phase, still falling.
+- Held-out target KL at epoch 6: 0.1293 (L0 0.1235).
+- The probe (§12.15) on T1e10 against θ₁:
+
+  | Probe target, AUC | Linear, θ₁ | Linear, T1e10 | MLP, θ₁ | MLP, T1e10 |
+  |---|---|---|---|---|
+  | Called trick against untrumped neighbours | 0.927 | 0.942 | 0.935 | 0.992 |
+  | Led suit is the called suit | 0.850 | 0.884 | 0.856 | 0.990 |
+
+  1.1 reads 0.96 on the class probe, linear. The head installed the
+  distinction, mostly in a form a linear read does not reach, which is
+  also the form the bilinear pointer reads.
+
+**Play does not move.**
+
+| Score missed per 100 called-ace deals | L0e6 | L0e10 | W4e10 | T1e6 | T1e10 |
+|---|---|---|---|---|---|
+| Called-trick fail | 1.18 | 1.58 | 1.08 | 1.25 | 1.63 |
+| Called-trick point fail | 0.36 | 0.57 | 0.41 | 0.35 | 0.56 |
+
+- The fit check on training rows, at T1e10:
+  - defender behind: 8.92% fail against a 3.51% target (θ₁ 8.84%);
+  - last defender: 3.98% against 0.98% (θ₁ 3.97%);
+  - the neighbours stay on target (teammate untrumped 11.96% against 12.65%,
+    picker side 22.64% against 22.96%).
+- The quartile slope of §12.15 flattens (Spearman −0.22), but the error
+  stays.
+- The standard battery: T1e10 5.08 score missed per 100 deals (L0e10 5.17);
+  T1e6 5.31.
+- Head to head against L0e10, 16,000 deals:
+  - T1e6: −0.96 ± 0.23 score per 100 deals (called-ace −1.64, J♦ −0.28);
+  - T1e10: −0.83 ± 0.21 (called-ace −1.55 ± 0.32, J♦ −0.12 ± 0.26),
+    deviating on 17.6% of decisions.
+
+  The other arms against L0e10: W4e10 −0.54, L1 −0.49, B0 −0.45.
+
+**Reading.** The representation was not the binding constraint, and the
+head is not adopted.
+
+- With the distinction now decodable at 0.99, the student still misses
+  these targets by the same margin as θ₁.
+- The bottleneck is the training signal:
+  - the called-trick rows are 0.9% of the targeted rows (1,334 of 146,323);
+  - their targets move about 3 pp of mass from the prior;
+  - the loss weighs probability, while the game weighs score.
+- θ₀ missed 0.96 here (§12.10), so the distillation un-teaches the
+  decision, because nothing in the loss says the decision is expensive.
+- A restart on the new architecture is not warranted on this evidence.
+
+**Proposal: weight each targeted row by its stakes.** The rule is general:
+a row's weight is the spread of its search Q (max − min over the legal
+plays), normalised to mean 1 over the targeted rows. This is the existing
+per-row `search_weight`, so there is no code change, and it names no
+situation. On iteration 1's corpus (`weight_stakes.py`):
+
+| Row class | Rows | Mean weight |
+|---|---|---|
+| Called trick | 1,334 | 1.89 |
+| Trumped neighbours | 1,938 | 1.28 |
+| Untrumped neighbours | 1,626 | 0.87 |
+| Everything else | 141,425 | 0.99 |
+
+- The called trick gets 2.2× its untrumped neighbours' weight, where W4 gave
+  4× and bent the neighbours.
+- The weights are heavy-tailed:
+  - median 0.46, 99th percentile 8.6, maximum 27.8;
+  - the top 1% of rows carry 12% of the weight;
+  - 1,580 rows weigh zero (every play ties);
+  - the effective sample size is 26% of the rows.
+
+  Low-stakes rows lose almost all their pull: that is the point of the rule,
+  and the head-to-head says whether it costs.
+
+**The arms.** Both distill iteration 1 from θ₀, seed 0, on the
+stakes-weighted corpus, and are read as W4 and T1 (both batteries, the fit
+check, head to head against L0e10):
+
+- S0: on `perceiver-recall-v2`;
+- S1: on `perceiver-recall-v2-trick` with T1's warm-up, which tests
+  whether a sharper representation stops the weight bleeding into the
+  neighbours.
+
+Success is the called trick at W4's level or better without the
+neighbours moving, and the head-to-head at or above L0e10.
+
+Files: `runs/label_audit_202612/` (`T1/`, `run_T1.sh`,
+`report_calledtrick_T1.txt`, `fit_T1.txt`, `probe2_T1.txt`,
+`probe_errors_T1.txt`, `report_standard_T1.txt`, `h2h_T1e*_vs_L0e10.json`,
+`weight_stakes.py`).
