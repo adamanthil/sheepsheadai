@@ -2234,6 +2234,35 @@ then the bar.
 - If neither passes, the interference lives in the trunk's features, and
   the next lever is the trunk phase itself.
 
+**The grafts' results** (`run_G.log`, `fit_G.txt`,
+`report_calledtrick_G.txt`, `report_standard_G.txt`). All at e4 (the last
+head epoch). Head to head is against L0e10, in score per 100 deals.
+
+| Arm | Δ (fit check) | Called-trick battery | Point fail | Head to head |
+|---|---|---|---|---|
+| R0e4 (shared, retention off) | 3.11 | 1.22 | 0.40 | (= G1) |
+| R1e4 (shared, retention on) | 0.68 | 1.34 | 0.29 | −1.96 ± 0.28 |
+| G1e4 (`-split`, 1e-3) | 3.11 | 1.22 | 0.40 | −0.12 ± 0.23 |
+| G2e4 (`-split`, 2e-4) | 4.01 | 1.74 | 0.64 | +0.50 ± 0.19 |
+| A1e4 (`-split-attn`, 1e-3) | 3.22 | 1.23 | 0.40 | −0.15 ± 0.23 |
+| A2e4 (`-split-attn`, 2e-4) | 4.01 | 1.74 | 0.64 | +0.50 ± 0.19 |
+
+- **G1 reads exactly as R0 does**, to the hundredth on every class and on
+  both batteries. Once play owns its adapter, retention reaches nothing
+  that play reads, so G1 takes R0's steps exactly. Ownership *is* R0, and
+  R0 separated no better than R1 (§12.19.7).
+- **The attention term adds nothing.** A1 matches G1, and A2 matches G2,
+  to two decimals on the batteries and to the third on head to head. At
+  4 head epochs the zero-init term barely moves.
+- **No graft meets the bar.** Every head to head passes (−0.49), but the
+  called trick stays at 1.22 or above (bar 1.1).
+- R1e4's −1.96 against G1's −0.12 is one snapshot each from an
+  oscillating head phase (§12.19.7), so it does not show that retention
+  costs strength.
+- **The actor-branch question is answered:** neither a play-owned adapter
+  nor play-owned relational computation changes the called trick. There
+  is no capacity case for an architecture change.
+
 #### 12.19.7 The head phase oscillates; reading it by averages
 
 With the whole play path training at 1e-3, each class's rate swings far
