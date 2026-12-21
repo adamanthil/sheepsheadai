@@ -35,7 +35,14 @@ rate swings together from epoch to epoch. Measured as the gap between the
 called trick and its neighbour, the distillation separates them better
 than θ₀ does, but not enough to offset raising the fail-off rate
 everywhere. Play shares its adapter with the bidding heads, so a
-play-owned branch is built and being tested by graft.**
+play-owned branch is built and being tested by graft. §12.20 reads every
+arm by held-out score missed on iteration 4's states. Replay of earlier
+corpora is the only lever that improves held-out play; regret weighting
+and a play Q head lower the gap only by gaming it. The distillation's
+target is not the limit: it saves about 60% of the prior's score missed,
+and students recover about an eighth of that on new states, mostly in
+which trump they play. A screen of losses that place the error by score
+(reverse KL, an expected-Q term) is running.**
 
 A match score cannot see corner-case mistakes: each moves the
 score by a few thousandths per deal, below what a head-to-head read resolves.
@@ -2523,3 +2530,139 @@ The distill channels now carry each row's dense search Q.
 Files: `runs/label_audit_202612/` (`heldout_delta.py`,
 `heldout_iter4*.txt`, `replay_fit.py`, `weight_regret.py`, `run_RP.sh`,
 `RP/`, `RG/`, `RPG/`).
+
+#### 12.20.4 Step 4 screened: a play Q head does not help
+
+Step 4 was screened ahead of the real arms, in the replica (`q_fit.py`,
+`q_fit.txt`/`.json`). A Q head per legal play is a hand pointer over the
+play features and hand tokens, plus a linear scalar for UNDER. Its output
+starts at zero. It regresses A / σ_A: the search's Q centred over the legal
+plays, divided by its standard deviation over the training rows (σ_A
+0.0523 on iteration 1, 0.0489 on iterations 1–3). Four forms:
+- `q-aux`: Q̂ trained by the regression alone, outside the policy. It acts
+  only through the play adapter it shares.
+- `q-detach`: logits s + clip(σ_A·Q̂/η, ±8). Q̂ is trained by the regression
+  only, with cross-entropy stopped at Q̂, so the score s learns what Q̂
+  leaves.
+- `q-joint`: the same logits, with cross-entropy flowing into Q̂ too.
+- `q-only`: a reference. L0e6's frozen policy plus clip(σ_A·Q̂/η, ±8), with
+  only the Q head trained.
+
+Each was run on iteration 1 and on iterations 1–3 (replay), with the
+replica's real mechanics, the whole play path training at 1e-3 and λ_Q 1.
+The reads are held out on iteration 4 (retilted targets). R is the
+expected score missed ×1000; R² is Q̂'s held-out fit to A / σ_A. All are
+e10 averages of the last four epochs.
+
+| Config | Δ | Δp | KL | R, all rows | Called-trick rows | Neighbour rows | R² |
+|---|---|---|---|---|---|---|---|
+| start (L0e6) | 7.86 | 6.68 | 0.1302 | 8.869 | 7.563 | 13.869 | — |
+| `base` (no Q head, §12.20.2) | 6.13 | 5.78 | 0.1427 | 8.655 | 7.323 | 13.494 | — |
+| `q-aux` | 5.00 | 4.54 | 0.1442 | 8.605 | 7.147 | 13.625 | 0.534 |
+| `q-detach` | 5.51 | 4.60 | 0.1643 | 8.667 | 7.088 | 13.613 | 0.535 |
+| `q-joint` | 5.45 | 4.94 | 0.1569 | 8.495 | 6.922 | 13.698 | 0.534 |
+| `q-only` | 6.76 | 6.36 | 0.2001 | 8.020 | 6.299 | 13.652 | 0.474 |
+| `replay` (no Q head, §12.20.2) | 4.20 | 2.14 | **0.1271** | 8.192 | 7.601 | 13.010 | — |
+| `q-aux-replay` | 3.20 | 1.00 | 0.1323 | 8.157 | 7.741 | **12.857** | 0.586 |
+| `q-detach-replay` | **2.93** | 1.41 | 0.1486 | 8.214 | 7.661 | 12.935 | 0.580 |
+| `q-joint-replay` | 3.36 | **0.74** | 0.1388 | 7.993 | 7.614 | 12.905 | 0.583 |
+| `q-only-replay` | 6.58 | 5.82 | 0.1890 | **7.894** | **6.069** | 13.596 | 0.508 |
+
+- **The Q head lowers Δ and leaves the score missed where it was.** With
+  replay, every trained form reads Δ 2.9–3.4 against replay's 4.20. Their
+  score missed is replay's to within ±0.2 overall and ±0.15 on the called
+  trick. Δ is gamed again (§12.20.2).
+- **Only `q-only` lowers the called trick's score missed** (7.56 → 6.07).
+  It does that by sharpening a frozen policy along Q̂, a second tilt on
+  top of the first, and held-out KL rises 45% (0.130 → 0.189). In
+  production, that form puts a term in the shipped policy that only the
+  search can train, with no precedent in the literature (below); the
+  operator judged it out of place.
+- **The regression generalises about half.** Held out, Q̂ explains 51–59%
+  of A's variance, and replay adds about 5 points. The rest is either
+  noise in the search's Q or what the frozen features do not carry.
+- **Verdict: no Q head.** The forms that put Q̂ inside the logits have no
+  precedent. They are MPO's, Muesli's and Gumbel MuZero's target formula
+  built into the network, where those methods use Q only to build the
+  target. PGQL (O'Donoghue et al. 2017) reads the logits themselves as
+  Q/temperature, so a separate Q term is redundant in principle. The aux
+  form is an ordinary auxiliary task (cf. SAVE, Hamrick et al. 2020, for a
+  Q-function regressed on search Q), but it adds nothing here.
+
+#### 12.20.5 The target is not the limit; fitting it is
+
+**The target's own score missed.** The retilted target is graded on the
+same held-out rows by the same Q (`target_regret.py`,
+`target_regret.txt`):
+
+| Policy | R, all rows | Called-trick rows | Neighbour rows | Δ | KL |
+|---|---|---|---|---|---|
+| retilted target | **3.454** | **2.467** | **7.168** | 0 | 0 |
+| own target (θ₃'s prior) | 3.219 | 2.478 | 6.201 | −3.12 | 0.0367 |
+| target, extra tilt ×0.5 | 2.520 | 1.757 | 5.293 | −2.85 | 0.0179 |
+| target, extra tilt ×1 | 2.017 | 1.349 | 4.040 | −5.16 | 0.0581 |
+| target, extra tilt ×2 | 1.460 | 1.243 | 2.646 | −8.55 | 0.1725 |
+| argmax Q | 0 | 0 | 0 | −26.00 | 9.79 |
+
+- **The target saves about 60% of the prior's score missed.** Against it,
+  the best trained student recovers about 12% of that saving overall
+  (8.87 → 7.99–8.19 against 3.45), about 13% on the neighbours, and none
+  on the called-trick rows. Held-out KL barely moves (0.130 → 0.127 at
+  best), while training-row KL falls to about 0.09–0.10.
+- **Caveat:** the target is graded by the Q it was built from, so part of
+  what it gets right is the noise in that Q, which no student can learn.
+  The students' held-out reads are honest (their training never saw these
+  rows' Q). On the called trick the noise share should be small: only
+  4–11% of those rows' edges are within committee noise (§12.12).
+  Elsewhere the learnable share of the gap is unknown. An independent
+  re-search of held-out rows would measure it.
+
+**Where the score is missed** (`regret_split.py`,
+`regret_split.txt`): the expected score missed split into failing off and
+the choice of trump, ×1000.
+
+| Policy | Called trick: fail-off | Called trick: trump choice | Called: fail mass | Neighbours: fail-off | Neighbours: trump choice | Neighbours: fail mass |
+|---|---|---|---|---|---|---|
+| L0e6 | 2.158 | **5.405** | 4.35% | 1.047 | **12.823** | 11.25% |
+| retilted target | 0.192 | 2.275 | 2.28% | 0.458 | 6.710 | 16.59% |
+
+- **The fail-off the battery measures is under a third of the called
+  trick's score missed.** Most of it, there and on the neighbours, is
+  which trump is played.
+- **So the called trick is the most visible symptom of a general shortfall
+  in distilling play.** What the student carries to new states is the
+  generic direction its neighbours teach (when void, fail off). The detail
+  that depends on the state, both "the called card is still to come" and
+  which trump is right, does not carry.
+
+**Reading: the formula is right, the divergence may not be.** prior ·
+exp(A/η) is the exact optimum of "maximise E_π[A] within a KL budget of
+the prior" (MPO; Muesli's CMPO; Gumbel MuZero; Grill et al. 2020).
+Cross-entropy fits it by forward KL(t‖π). Its logit gradient, π − t,
+weighs a probability error the same whether the card costs nothing or a
+point. Forward KL is also lenient in the blunder's own direction: mass on
+a card the target gives about zero. A student that cannot fit everything
+leaves its error where cross-entropy puts it, by probability, not by
+score. Row weighting (stakes, regret) cannot change this, since it scales
+whole rows. Two losses share the target's optimum but place the error
+they leave by score:
+- **reverse KL(π‖t)** = −E_π[A]/η + KL(π‖prior) + const: maximise expected
+  Q directly, regularised to the prior (SAC's policy step; Grill et al.
+  2020). Its gradient on card a is π(a)(A(a) − E_π[A])/η. Risk: it seeks
+  a single card, sharpens, and chases the training rows' Q noise, which
+  the held-out read would catch.
+- **cross-entropy plus λ·E_π[Q_max − Q]/σ_A**: the target as a regulariser
+  beside an expected-Q term, Muesli's shape.
+
+**The loss screen** (`loss_fit.py`, `loss_fit.txt`/`.json`, running) is
+on the replay set with the same mechanics:
+- `ce` (the current loss);
+- `rkl`;
+- `ce-q1` and `ce-q4` (λ 1 and 4; 4 is about reverse KL's pressure on Q,
+  σ_A/η ≈ 3.6).
+
+Each is read held out on the score missed (overall, and the called trick
+and neighbours split into fail-off and trump choice), KL, entropy and Δ.
+`replay_fit.py`'s reads now carry the split and the entropy. Ahead of the
+independent re-search (the noise ceiling), because it is cheaper and asks
+the more direct question.
