@@ -27,7 +27,15 @@ trick-contents aux head (§12.16) makes the trunk separate them, but the
 policy plays no better (§12.17): the loss does not know the decision is
 expensive. §12.18 lays out the two mechanisms left (a weak signal in the
 whole-network phase, a restricted readout in the pointer phase), the tests
-that tell them apart, and the fix for each.**
+that tell them apart, and the fix for each. §12.19 records them: neither
+stakes weighting, nor a schedule change, nor interpolating toward θ₀ meets
+the bar. The replica is the real code path step for step. Its apparent
+5× lag was snapshot noise: at the head rate, every void follow's fail-off
+rate swings together from epoch to epoch. Measured as the gap between the
+called trick and its neighbour, the distillation separates them better
+than θ₀ does, but not enough to offset raising the fail-off rate
+everywhere. Play shares its adapter with the bidding heads, so a
+play-owned branch is built and being tested by graft.**
 
 A match score cannot see corner-case mistakes: each moves the
 score by a few thousandths per deal, below what a head-to-head read resolves.
@@ -1798,3 +1806,373 @@ B
 A recipe fix needs no restart, though whether resuming 2.0 under it undoes
 what θ₄ carries is a separate read. An architectural fix makes the restart
 on the new architecture the clean path.
+
+### 12.19 Stage 3: weighting, the readout, the schedule and the play branch (2026-12-20/21)
+
+A running record: each part is added as its reads land. Every arm
+distills 2.0's iteration-1 corpus with seed 0, unless noted otherwise. The
+bar is §12.18's:
+- the called trick at 1.1 or less (θ₀ 0.96);
+- the untrumped neighbours within 1.5 points of their targets on the fit
+  check's training rows (teammate 12.65%, picker side 22.96%);
+- head to head against L0e10 no worse than −0.49.
+
+Score in the tables is score missed per 100 called-ace deals on the
+called-trick battery, unless a table says otherwise.
+
+#### 12.19.1 The S arms: stakes weighting fails
+
+S0 and S1 are §12.17's arms: rows weighted by their search-Q spread. S0 is
+on `perceiver-recall-v2`, S1 on `-trick` with T1's warm-up.
+
+| Arm | Called trick, e6 | e10 | Point fail, e6 | e10 |
+|---|---|---|---|---|
+| L0 | 1.18 | 1.58 | 0.36 | 0.57 |
+| W4 | 0.60 | 1.08 | — | 0.41 |
+| T1 | 1.25 | 1.63 | 0.35 | 0.56 |
+| S0 | **0.88** | 1.79 | 0.31 | 0.83 |
+| S1 | 1.07 | 1.79 | 0.42 | 0.75 |
+
+The fit check, training rows, fail-off %:
+
+| Arm | Defender behind (3.51) | Last defender (0.98) | Teammate untrumped (12.65) | Picker side untrumped (22.96) |
+|---|---|---|---|---|
+| prior (θ₀) | 6.29 | 2.81 | 8.19 | 18.06 |
+| S0e6 | 5.65 | 2.57 | 8.44 | 15.27 |
+| S0e10 | 9.12 | 4.11 | 11.58 | 21.81 |
+| S1e6 | 7.39 | 3.06 | 10.04 | 18.38 |
+| S1e10 | 9.19 | 3.89 | 11.42 | 22.80 |
+
+Head to head against L0e10, 16,000 deals, score per 100 deals:
+
+| Arm | All | Called-ace | J♦ | Deviating |
+|---|---|---|---|---|
+| S0e6 | −0.45 ± 0.23 | −0.63 | −0.26 | 23.4% |
+| S0e10 | −0.21 ± 0.22 | −0.57 | +0.14 | 21.0% |
+| S1e6 | −0.51 ± 0.23 | −0.89 | −0.12 | 24.8% |
+| S1e10 | −0.45 ± 0.23 | −1.05 | +0.15 | 23.5% |
+
+S1's two head-to-heads were rerun on 2026-12-21. The first attempt broke
+when a branch switch in the main clone changed the code under the run.
+The queues have run from dedicated worktrees since.
+
+Standard battery, total score missed per 100 deals: S0e6 5.41, S0e10
+5.21, S1e6 5.14, S1e10 5.01 (L0e6 5.38, L0e10 5.17, T1e10 5.08).
+
+The trunk probe (`probe2_S.txt`) is unchanged by the weighting. S0e10's
+class AUCs match θ₁'s: linear 0.928, MLP 0.940.
+
+**Reading.**
+- S0e6 is the only arm to beat θ₀ on the called trick, but it does so
+  with the neighbours still at the prior, short of their targets.
+- The pointer phase then costs 0.91 (S0) and 0.72 (S1) per 100 called-ace
+  deals, against about 0.4 in every unweighted arm. Weighting makes the
+  pointer phase's drag worse, not better.
+- No S checkpoint meets the bar.
+
+#### 12.19.2 Test A: the readout fit
+
+`readout_fit.py`, on L0e6 (and T1e6 for the MLP). Training rows at 20
+epochs, fail-off %; L0e6 starts at 6.27 / 3.29 / 9.21 / 16.78, and the
+targets are 3.51 / 0.98 / 12.65 / 22.96.
+
+| Readout | Defender behind | Last defender | Teammate | Picker side |
+|---|---|---|---|---|
+| `UV` | 8.27 | 4.03 | 11.20 | 20.06 |
+| `UV-stake` | 11.60 | 5.73 | 13.79 | 23.77 |
+| `ptr` | 7.92 | 3.47 | 11.21 | 20.27 |
+| `mlp` | 6.76 | 2.87 | 11.35 | 20.14 |
+| `mlp-stake` | 6.36 | 2.35 | 11.20 | 20.77 |
+| `mlp`, from T1e6 | 5.98 | 2.87 | 10.80 | 19.24 |
+| `adapter` | **5.20** | **1.61** | **11.54** | **21.82** |
+| `adapter-stake` | 6.11 | 1.85 | 14.62 | 22.58 |
+
+- `adapter` trains the existing play path: the shared actor adapter from
+  the trunk's summary features, the pointer and the under scalar.
+  - At epoch 4: 3.78 / 1.84 / 7.26 / 15.17. The called trick moves first
+    and the neighbours follow.
+  - Held-out rows at epoch 4: defender behind 4.66%, last defender 1.08%.
+    At epoch 20 the held-out defender behind is 9.66%.
+  - KL: on training rows 0.1176 → 0.0720; held out 0.1235 → 0.1581 (+28%).
+    `adapter-stake` holds out at 0.1956.
+- **Reading.**
+  - The linear read drags: `UV` moves the called trick away from its
+    target.
+  - The trunk's features carry the split, and the existing adapter can
+    express it on training rows. It overfits at the head phase's
+    learning rate, which led to P2.
+
+**H0: the pointer phase alone, from L0e6, with a fresh optimizer**
+(`--trunk-epochs 0 --head-epochs 4`).
+- Training rows: 8.17 / 4.69 / 11.90 / 20.90.
+- Held-out target KL 0.1235 → 0.1231; training 0.1214 → 0.1187.
+- There is no optimizer shock at the phase switch: a restart reproduces
+  the in-run pointer phase.
+- The replica's `UV` needs about 20 epochs to land where H0 lands in 4.
+  This was called a 5× calibration gap. §12.19.5 shows it is snapshot
+  noise, not speed.
+
+#### 12.19.3 The schedule arms: no schedule meets the bar
+
+All three start from θ₀ (`run_arms.sh`, code `d739b6db` on
+`distill-schedule`):
+- P1: the pinned schedule, but the head epochs train the whole play path
+  (`--head-params play`) at 1e-3;
+- P2: P1 at head learning rate 2e-4. It shares P1's six trunk epochs, so
+  it is read at e10 only;
+- F1: whole network only, 10 epochs at 1e-4.
+
+| Arm | Called trick | Point fail | Teammate | Picker side | H2h vs L0e10 | Called-ace | J♦ | Deviating | Std battery |
+|---|---|---|---|---|---|---|---|---|---|
+| θ₀ | 0.96 | 0.22 | — | — | −3.12 ± 0.24 | −3.93 | −2.30 | 24.2% | 5.91 |
+| L0e6 = P1e6 | 1.18 | 0.36 | 9.21 | 16.78 | −0.36 ± 0.18 | −0.40 | −0.32 | 16.3% | 5.38 |
+| P1e10 | 1.14 | 0.41 | 11.37 | 19.12 | **−1.68 ± 0.26** | −2.20 | −1.16 | 27.6% | 5.28 |
+| P2e10 | 1.37 | 0.50 | **12.51** | **22.31** | **−0.17 ± 0.20** | −0.23 | −0.11 | 17.0% | 5.18 |
+| F1e6 | 1.12 | 0.36 | 9.16 | 16.84 | −0.65 ± 0.25 | −0.97 | −0.34 | 24.7% | 5.57 |
+| F1e10 | 1.13 | 0.44 | 9.83 | 19.63 | −1.01 ± 0.24 | −1.33 | −0.69 | 23.8% | 5.20 |
+| L0e10 | 1.58 | 0.57 | — | — | 0 | | | | 5.17 |
+
+Teammate and picker side are fit-check training rows, fail-off %. The
+standard battery is total score missed per 100 deals.
+
+The called trick on the fit check's training rows (defender behind, target
+3.51%; last defender, target 0.98%):
+
+| Arm | Defender behind | Last defender |
+|---|---|---|
+| P1e10 | 7.39 | 2.68 |
+| P2e10 | **8.18** | 3.21 |
+| F1e6 | 6.28 | 2.83 |
+| F1e10 | 7.18 | 2.37 |
+
+Held-out target KL by epoch (retention KL in brackets):
+- P1: e6 0.1235 (0.0024); e7 **0.1536** (0.0084); e8 0.1489; e10 0.1496
+  (0.0029). Its best epoch is 4 (0.1219), in the trunk phase.
+- P2: e7 0.1238 (0.0007); e10 0.1245 (0.0004).
+- F1: e6 0.1318; e7 0.1280 (its best); e10 0.1326 (0.0049). Its retention
+  peaks at 0.0178 at e5.
+
+**Reading.**
+- **P2** fits the neighbours almost exactly and has the best
+  head-to-head of any arm. Its called trick reads 8.18% against a 3.51%
+  target, with a prior of 6.29%. (First read as the drag reaching beyond
+  the bilinear read; §12.19.5 corrects that: the swing is common mode, and
+  P2 separates as well as any arm.)
+- **P1e10** overfits in its first head epoch (held-out KL +24%) and loses
+  1.68 head to head.
+- **F1** holds the called trick near 1.12, but its neighbours stay short
+  and it loses head to head.
+- Across every arm so far, the called trick and the neighbours trade
+  along one line. No arm meets the bar. (§12.19.5: that line is the
+  common mode.)
+
+#### 12.19.4 Test B: interpolation is linear
+
+| α on θ₁ | 0 (θ₀) | 0.25 | 0.5 | 0.75 | 1 (L0e10) |
+|---|---|---|---|---|---|
+| Called trick | 0.96 | 1.07 | 1.21 | 1.38 | 1.58 |
+| Point fail | 0.22 | 0.28 | 0.36 | 0.46 | 0.57 |
+| Standard battery total | 5.91 | 5.69 | 5.51 | 5.34 | 5.17 |
+| H2h vs L0e10 | −3.12 ± 0.24 | −2.22 ± 0.21 | *pending* | *pending* | 0 |
+
+Every standard class moves in proportion. Over-trump, for example, goes
+1.94 / 1.86 / 1.78 / 1.71 / 1.63. No mix beats both endpoints, and playing
+strength falls off quickly toward θ₀. There is no free path: the
+distillation's gains and the called-trick regression are one movement in
+weight space.
+
+#### 12.19.5 Reconciling the replica with the real run
+
+The replica found that the adapter can fit both groups; P1 and P2 could
+not. The replica and the real code read the same thing at the start: on
+L0e6 both give 6.27 / 3.29 / 9.21 / 16.78, and the replica's rebuilt
+logits match the network's to 2.4e-7. So they part during training.
+
+1. **The real run's mechanics in the replica** (`readout_fit_real.txt`):
+   the actor's 0.3 global-norm clip, and steps of 32 whole episodes from
+   shuffled chunks of 250. Training rows, epochs 4 / 20:
+
+   | Config | Defender behind | Last defender | Teammate | Picker side |
+   |---|---|---|---|---|
+   | `adapter` | 3.78 / 5.20 | 1.84 / 1.61 | 7.26 / 11.54 | 15.17 / 21.82 |
+   | `adapter-clip` | 4.16 / 5.05 | 2.11 / 1.63 | 7.95 / 13.30 | 16.13 / 22.40 |
+   | `adapter-ep` | 5.49 / 4.28 | 2.41 / 1.53 | 9.60 / 12.70 | 16.16 / 20.99 |
+   | `adapter-real` | 5.69 / 4.87 | 2.46 / 1.58 | 9.51 / 11.80 | 17.34 / 21.16 |
+   | `UV-real` | 4.65 / 8.16 | 2.52 / 3.75 | 8.40 / 13.07 | 14.49 / 20.07 |
+
+   Neither mechanic explains the gap. Every adapter variant still reaches
+   about 4.3–5.2% defender behind by epoch 20, where P1 ends at 7.39%.
+2. **Same batches, step by step** (`step_compare.py`): 200 steps of the
+   bilinear head phase from L0e6, the same 32-episode batches in the same
+   order, through `policy_iteration`'s loss, clip and optimizer and
+   through the replica.
+   - The targeted rows per step agree.
+   - The gradient cosine is 1.00000 at every step and the norm ratio
+     1.0000.
+   - After 200 steps the accumulated move has cosine 1.0000 and norm
+     ratio 1.000.
+
+   The replica is the real code path, step for step.
+3. **The real head phase's checkpoints read through the replica's metric**
+   (`trajectory_compare.py`). H0's four epoch checkpoints, with their `U`
+   and `V` installed in the replica on L0e6's cached features, beside the
+   replica's own four epochs under the real run's clip and batching.
+   Training rows, fail-off %:
+
+   | | Defender behind | Last defender | Teammate | Picker side | KL train | KL held | ‖ΔU‖ | ‖ΔV‖ |
+   |---|---|---|---|---|---|---|---|---|
+   | target | 3.51 | 0.98 | 12.65 | 22.96 | | | | |
+   | real H0 e1 | 9.42 | 4.66 | 12.54 | 22.24 | 0.1196 | 0.1255 | 1.81 | 0.57 |
+   | real H0 e2 | 6.65 | 3.23 | 10.59 | 20.29 | 0.1209 | 0.1291 | 2.78 | 0.87 |
+   | real H0 e3 | 5.73 | 2.76 | 8.11 | 15.53 | 0.1173 | 0.1233 | 3.59 | 1.08 |
+   | real H0 e4 | 8.17 | 4.69 | 11.90 | 20.90 | 0.1156 | 0.1231 | 4.36 | 1.28 |
+   | replica e1 | 5.37 | 2.53 | 8.78 | 16.05 | 0.1204 | 0.1258 | 1.78 | 0.58 |
+   | replica e2 | 7.05 | 3.51 | 10.34 | 18.46 | 0.1163 | 0.1233 | 2.71 | 0.85 |
+   | replica e3 | 7.48 | 3.36 | 11.03 | 20.63 | 0.1168 | 0.1247 | 3.56 | 1.06 |
+   | replica e4 | 4.65 | 2.52 | 8.40 | 14.49 | 0.1173 | 0.1239 | 4.31 | 1.25 |
+
+   - The replica's metric reads H0e4 exactly as the fit check does, so the
+     two measure the same thing.
+   - The moves have the same size (‖ΔU‖ 4.36 against 4.31).
+   - **The per-class rates swing 2–4 points from epoch to epoch, all
+     classes together**, in the real run and the replica alike, while the
+     overall KL barely moves. At the head rate, a "fail off when void"
+     direction shared by every void follow is pushed back and forth by
+     the batch order. The two trajectories swing out of phase.
+   - **There was no 5× gap.** `UV` at 20 epochs landed near H0 at 4 by
+     chance of phase. Every single-checkpoint comparison of these classes
+     carries this swing. Through the called-trick battery's slope
+     (about 0.17 score per 100 called-ace deals per point of
+     defender-behind fail-off), that is ±0.3 on the called-trick score.
+
+**A measure that survives the swing: the separation gap.** The common
+mode moves the called trick and its neighbours together. What a fix must
+change is the difference between them. Let
+
+  Δ = (defender-behind fail-off − 3.51) − (teammate-untrumped fail-off − 12.65)
+
+on the fit check's training rows. It is 0 when the student fits both
+targets, whatever the common mode does. The teammate neighbour is the
+pairing because it swings with the called trick at about the same gain;
+the picker side swings about 1.8× as far, so its gap (Δp) is noisier.
+- Over H0's four epochs Δ reads 6.02, 5.20, 6.76, 5.41, and the replica's
+  5.73, 5.85, 5.59, 5.39. The snapshot noise on Δ is about ±0.7.
+- In these terms, the bar needs Δ of about 4.5 or less, with the common
+  mode at the neighbours' targets.
+
+| Checkpoint | Defender behind | Teammate | Picker side | Δ | Δp |
+|---|---|---|---|---|---|
+| θ₀ (prior) | 6.29 | 8.19 | 18.06 | 7.24 | 7.68 |
+| L0e1 | 9.50 | 10.43 | 20.04 | 8.21 | 8.91 |
+| L0e6 | 6.27 | 9.21 | 16.78 | 6.20 | 8.94 |
+| θ₁ = L0e10 | 8.84 | 12.55 | 22.45 | 5.43 | 5.84 |
+| H0e4 | 8.17 | 11.90 | 20.90 | 5.41 | 6.72 |
+| W4e6 | 3.60 | 7.46 | 15.12 | 5.28 | 7.93 |
+| W4e10 | 6.06 | 10.49 | 20.32 | **4.71** | 5.19 |
+| T1e6 | 7.09 | 10.08 | 18.31 | 6.15 | 8.23 |
+| T1e10 | 8.92 | 11.96 | 22.64 | 6.10 | 5.73 |
+| S0e6 | 5.65 | 8.44 | 15.27 | 6.35 | 9.83 |
+| S0e10 | 9.12 | 11.58 | 21.81 | 6.68 | 6.76 |
+| S1e6 | 7.39 | 10.04 | 18.38 | 6.49 | 8.46 |
+| S1e10 | 9.19 | 11.42 | 22.80 | 6.91 | 5.84 |
+| P1e10 | 7.39 | 11.37 | 19.12 | 5.16 | 7.72 |
+| P2e10 | 8.18 | 12.51 | 22.31 | **4.81** | 5.32 |
+| F1e6 | 6.28 | 9.16 | 16.84 | 6.26 | 8.89 |
+| F1e10 | 7.18 | 9.83 | 19.63 | 6.49 | 7.00 |
+| replica `adapter`, 20 epochs | 5.20 | 11.54 | 21.82 | 2.80 | 2.83 |
+| replica `adapter-real`, 20 epochs | 4.87 | 11.80 | 21.16 | 2.21 | 3.16 |
+
+**What this changes.**
+- **θ₀ separates worst** (7.24). The distillation *improves*
+  separation (θ₁ 5.43), but it also raises the common mode by about 3
+  points to fit the neighbours, and the called trick rises with it. The
+  regression on the battery is the common mode outrunning the separation.
+- **No real arm separates beyond the noise of the pinned recipe.** W4e10
+  (4.71), P2e10 (4.81) and P1e10 (5.16) sit within about 1 of θ₁. Stakes
+  weighting and the trick head make it no better (S 6.4–6.9, T1 6.1).
+- **P2, re-read.** Its called trick is not "moving away". P2 placed the
+  common mode at the neighbours' targets and separates as well as
+  anything tested (4.81, just short of the 4.5 the bar needs). §12.19.3's
+  claim that its drag goes beyond the bilinear read does not survive the
+  noise.
+- **Only the replica's adapter separates** (2.2–2.8), and only on training
+  rows: its held-out KL rises 28%. So the play path can separate. The
+  open question is whether, under the real loss, it can do so in a way
+  that holds out.
+- **Arms are compared by Δ from here on**, with the battery and the
+  head-to-head as the checks on play. Each new arm's fit check reads
+  every epoch, so the swing can be seen rather than sampled.
+- **A side note for the recipe.** The common mode's swing at the head
+  rate is snapshot noise in the shipped candidate too. Averaging the head
+  phase's weights (SWA, Izmailov et al. 2018) would remove it. It is
+  noted here, not run.
+
+4. **The retention KL** (R0: P1's head phase from L0e6 with
+   `--lambda-ret 0`; R1: the same with retention on, as the paired
+   control): *queued*. Read by Δ.
+
+#### 12.19.6 The play branch
+
+The 2.0 plan (§3) gave BURY and UNDER their own pointer so that "the two
+improvement operators still touch disjoint parameters". The shared actor
+adapter is the one place they do not:
+- the search distillation moves it for play;
+- the retention KL (×10 on bidding rows) holds it for bidding;
+- the bidding-only PG phase cannot move it at all, because it is frozen
+  as part of play.
+
+**Correction to the 2026-12-21 discussion.** The hand tokens the pointer
+scores are already post-reasoning: each has attended to the trick through
+the shared card reasoner. So per-card context does reach the head. What
+the head adds per card is one 64-wide tanh layer, and in the head phase
+that layer is the only per-card computation free to move. A play-owned
+attention term gives play relational computation of its own, which a
+head phase can train at a head rate without touching the shared encoder.
+
+**Built** on branch `play-branch` (`75343d49`, unmerged, off
+`distill-schedule`). Every existing architecture is unchanged; the
+structure goldens only add.
+- `perceiver-recall-v2-split`: the play pointer and the under scalar read
+  a `play_adapter` of their own. The bury pointer and the bidding heads
+  keep `actor_adapter`, which the bidding phase now trains.
+- `perceiver-recall-v2-split-attn`: plus `PlayCardAttention`. Each hand
+  token queries the full post-reasoning token set (context, memory, hand,
+  trick: 15 tokens) through 4-head attention. A two-layer per-card MLP
+  over [token, attended context, play features] (hidden 128) adds to the
+  play score. Its output layer starts at zero (ReZero, Bachlechner et al.
+  2020).
+- The play parameter prefixes are now the actor's (`play_param_prefixes`),
+  so the bidding freeze and the head phase follow whichever adapter play
+  reads.
+- Checkpoint migration seeds `play_adapter` from `actor_adapter`. L0e6
+  migrates onto either architecture with action-probability divergence
+  0.
+
+**The grafts** (`run_G.sh`). Each starts from L0e6 migrated, and takes
+P1's head phase from there: 4 epochs, encoder frozen, whole play path,
+retention on.
+
+| Arm | Architecture | Head lr | Pairs with |
+|---|---|---|---|
+| G1 | `-split` | 1e-3 | R1 |
+| G2 | `-split` | 2e-4 | P2 |
+| A1 | `-split-attn` | 1e-3 | R1 |
+| A2 | `-split-attn` | 2e-4 | P2 |
+
+Each is read like the P arms. The attention term is also fitted in the
+replica (`readout_fit.py`, configs `attn` and `attn-real`).
+
+**What decides.** First Δ (§12.19.5), read at every epoch against R1's,
+then the bar.
+- If G passes the bar, separate ownership is the fix. It goes into the
+  2.0 run by migration, with no change in play at the switch.
+- If only A passes, the play head needs its own relational computation.
+  It can be grafted the same way, or adopted cleanly in a restart.
+- If neither passes, the interference lives in the trunk's features, and
+  the next lever is the trunk phase itself.
+
+Files: `runs/label_audit_202612/` (`S0/`, `S1/`, `P1/`, `P2/`, `F1/`, `H0/`,
+`B/`, `run_S.sh`, `run_arms.sh`, `run_B.sh`, `run_R.sh`, `run_G.sh`,
+`readout_fit.py`, `readout_fit*.txt`, `step_compare.py`,
+`step_compare.txt`, `trajectory_compare.py`, `interpolate.py`, and
+`report_*`, `fit_*`, `h2h_*` for each arm).
