@@ -41,8 +41,10 @@ corpora is the only lever that improves held-out play; regret weighting
 and a play Q head lower the gap only by gaming it. The distillation's
 target is not the limit: it saves about 60% of the prior's score missed,
 and students recover about an eighth of that on new states, mostly in
-which trump they play. A screen of losses that place the error by score
-(reverse KL, an expected-Q term) is running.**
+which trump they play. Cross-entropy places the error it leaves by
+probability; adding an expected-Q term places it by score, and in the
+replica that reverses the called trick's regression held out at equal
+sharpness (§12.20.6). Real distillations with it are queued.**
 
 A match score cannot see corner-case mistakes: each moves the
 score by a few thousandths per deal, below what a head-to-head read resolves.
@@ -2688,15 +2690,95 @@ they leave by score:
 - **cross-entropy plus λ·E_π[Q_max − Q]/σ_A**: the target as a regulariser
   beside an expected-Q term, Muesli's shape.
 
-**The loss screen** (`loss_fit.py`, `loss_fit.txt`/`.json`, running) is
-on the replay set with the same mechanics:
-- `ce` (the current loss);
-- `rkl`;
-- `ce-q1` and `ce-q4` (λ 1 and 4; 4 is about reverse KL's pressure on Q,
-  σ_A/η ≈ 3.6).
+The loss screen (§12.20.6) ran ahead of the independent re-search (the
+noise ceiling), because it is cheaper and asks the more direct question.
 
-Each is read held out on the score missed (overall, and the called trick
-and neighbours split into fail-off and trump choice), KL, entropy and Δ.
-`replay_fit.py`'s reads now carry the split and the entropy. Ahead of the
-independent re-search (the noise ceiling), because it is cheaper and asks
-the more direct question.
+#### 12.20.6 The loss screen: placing the error by score
+
+`loss_fit.py` trains the whole play path on L0e6's frozen trunk features
+over iterations 1–3 (the `replay` set), with the replica's real mechanics
+(clip 0.3, 32-episode steps, Adam 1e-3, 10 epochs):
+- `ce`: the current loss, −Σ t log π (identical to `replay`);
+- `rkl`: reverse KL(π‖t);
+- `ce-q1`, `ce-q4`: CE + λ·E_π[Q_max − Q]/σ_A with λ 1 and 4. λ 4 is about
+  reverse KL's pressure on Q (σ_A/η ≈ 3.6).
+
+Every read is held out on iteration 4 (retilted targets) and is the e10
+average of the last four epochs. Score missed is ×1000. "Recovered" is
+the share of the target's saving over the start that the student reaches.
+The fail-off part is the score missed on fail cards, the rest is the
+choice of trump. Files: `loss_fit_screen.txt`/`.json` (the screen),
+`loss_fit.txt`/`.json` (the rerun of `ce`, `rkl` and `ce-q4` with a
+temperature sweep, identical at T 1), `loss_fit_<config>.pt` (the
+averages).
+
+| Loss | All rows | Recovered | Called trick | of which fail-off | Recovered | Neighbours | of which fail-off | KL | Entropy | Δ |
+|---|---|---|---|---|---|---|---|---|---|---|
+| start (L0e6) | 8.869 | — | 7.563 | 2.158 | — | 13.869 | 1.047 | 0.1302 | 0.635 | 7.86 |
+| `ce` | 8.192 | 13% | 7.601 | **2.887** | −1% | 13.010 | 1.664 | **0.1271** | 0.617 | 4.20 |
+| `ce-q1` | 7.639 | 23% | 6.725 | 2.198 | 16% | 12.741 | 1.485 | 0.1402 | 0.577 | 4.02 |
+| `ce-q4` | **7.185** | **31%** | 5.730 | 1.696 | 36% | **12.571** | 1.274 | 0.1750 | 0.524 | 3.44 |
+| `rkl` | 7.325 | 28% | **5.567** | **1.302** | **39%** | 12.981 | 0.996 | 0.1965 | 0.502 | 5.95 |
+| target | 3.454 | 100% | 2.467 | 0.192 | 100% | 7.168 | 0.458 | 0 | 0.515 | 0 |
+
+- **Cross-entropy reproduces the regression held out.** It raises the
+  called trick's fail-off cost (2.16 → 2.89) while the neighbours improve.
+  That is 2.0's interference, on states no config trained on, in the
+  replica.
+- **Both score-aware losses reverse it,** and the neighbours still
+  improve. Every loss still drifts down slowly at e10. Over e7–e10 the
+  overall score missed falls by 0.12 for `ce`, 0.07 for `rkl` and 0.03
+  for `ce-q4`, which leads at every epoch from e2 on.
+- **Neither collapses.** Their entropy (0.50–0.52) sits at the target's
+  (0.515). It is cross-entropy's student that is off: much softer than
+  its own target (0.617). That is forward KL hedging on states it cannot
+  fit.
+
+**Is it only sharpening?** A lower sampling temperature also sharpens,
+with no retraining, and deployment already plays at about T 0.5. The same
+reads at temperatures (selected rows of the sweep):
+
+| Policy | T | Entropy | All rows | Called trick | of which fail-off | Neighbours | KL |
+|---|---|---|---|---|---|---|---|
+| start | 0.6 | 0.491 | 8.029 | 6.288 | 1.456 | 13.487 | 0.182 |
+| start | 0.5 | 0.444 | 7.856 | 6.033 | 1.344 | 13.428 | 0.228 |
+| `ce` | 0.7 | 0.512 | 7.486 | 6.325 | 2.070 | 12.634 | 0.160 |
+| `ce` | 0.5 | 0.424 | 7.104 | 5.667 | 1.714 | 12.485 | 0.242 |
+| `ce` | 0.4 | 0.371 | 6.946 | 5.397 | 1.586 | 12.444 | 0.331 |
+| `ce-q4` | 1.0 | 0.524 | 7.185 | 5.730 | 1.696 | 12.571 | 0.175 |
+| `ce-q4` | 0.7 | 0.430 | 6.814 | 5.052 | 1.349 | 12.385 | 0.266 |
+| `ce-q4` | 0.5 | 0.353 | **6.621** | **4.714** | 1.199 | **12.336** | 0.421 |
+| `rkl` | 1.0 | 0.502 | 7.325 | 5.567 | 1.302 | 12.981 | 0.197 |
+| `rkl` | 0.7 | 0.415 | 7.037 | 5.115 | 1.153 | 12.901 | 0.304 |
+| `rkl` | 0.5 | 0.344 | 6.885 | 4.885 | **1.105** | 12.892 | 0.479 |
+
+- **About half of the called trick's gain is sharpening.** The untrained
+  start at T 0.6 (6.29) already beats `ce` at T 1 (7.60), and the losses'
+  KL rise is mostly their sharpness.
+- **At equal entropy the score-aware losses still win.**
+  - `ce-q4` against `ce`: about 0.30 less missed overall (7.19 against
+    7.49 at entropy ≈ 0.52; 6.81 against 7.10 at ≈ 0.43). On the called
+    trick 0.6, and on the neighbours 0.1 less.
+  - `rkl` gains as much on the called trick, but is 0.35–0.4 worse than
+    sharpened `ce` on the neighbours.
+- **At deployment's T 0.5, `ce` keeps the regression** (called-trick
+  fail-off 1.71 against the start's 1.34), as the battery found for θ₁.
+  `ce-q4` (1.20) and `rkl` (1.11) take it below the start, and `ce-q4`
+  is best overall and on the neighbours.
+- **Verdict: cross-entropy with an expected-Q term goes into the real
+  distillation.**
+
+**In the distillation** (branch `distill-qloss`, `eb145390`, off
+`distill-schedule`; worktree `sheepsheadai-qloss`). `--q-weight W` adds
+W·E_π[Q_max − Q]/η to each targeted row's CE. The scale is the target's
+own temperature, so W 1 is the expected-Q part of reverse KL(π‖t) beside
+forward KL: in σ_A units it is λ = σ_A/η ≈ 3.5, about `ce-q4`. No new
+constant is introduced, and it is off by default. The real arms
+(`run_Q.sh`, queued after `run_RP.sh`, arms in `Q/arms.txt`), distilled
+from θ₀ with the pinned recipe:
+- Q0: iteration 1's corpus, `--q-weight 1` (pairs with L0);
+- QP0: the replay corpus, `--q-weight 1` (pairs with RP0).
+
+They are read as the RP arms are: the head-phase average and e10, the
+fit check at every epoch, the held-out separation and regret, both
+batteries and head to head against L0e10.
