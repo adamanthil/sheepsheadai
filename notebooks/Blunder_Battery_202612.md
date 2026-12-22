@@ -44,7 +44,9 @@ and students recover about an eighth of that on new states, mostly in
 which trump they play. Cross-entropy places the error it leaves by
 probability; adding an expected-Q term places it by score, and in the
 replica that reverses the called trick's regression held out at equal
-sharpness (§12.20.6). Real distillations with it are queued.**
+sharpness (§12.20.6). It is not a sharper target in disguise: CE toward
+the term's own optimum, or toward targets at a lower η, worsens the called
+trick (§12.20.7). Real distillations with it are queued.**
 
 A match score cannot see corner-case mistakes: each moves the
 score by a few thousandths per deal, below what a head-to-head read resolves.
@@ -2782,3 +2784,104 @@ from θ₀ with the pinned recipe:
 They are read as the RP arms are: the head-phase average and e10, the
 fit check at every epoch, the held-out separation and regret, both
 batteries and head to head against L0e10.
+
+#### 12.20.7 Control: is the expected-Q term only a sharper target?
+
+The term changes the loss's optimum. Over the simplex, the minimiser of
+−Σ t log π + c·Σ π(a)·gap(a), with gap = Q_max − Q, is not t but
+
+  π*(a) = t(a) / (μ + c·gap(a)),
+
+with μ setting the sum to one: t pushed further toward the best card.
+§12.20.6's temperature control sharpened the student at sampling time, but
+never trained CE toward a sharper target. If that matched `ce-q4`, the
+simpler fix would be a lower η and no new term.
+
+`loss_fit.py` (same replica, data and reads as §12.20.6) gains four plain
+CE configs, trained toward other targets:
+- `ce-opt4`: `ce-q4`'s own minimiser π*, c = 4/σ_A (μ by bisection per
+  row);
+- `ce-eta10`, `ce-eta7`, `ce-eta5`: the training targets retilted from
+  their priors at η 0.010, 0.007 and 0.005, with the production clip
+  (±8). This is what lowering η in the recipe would do.
+
+The retilt at η 0.014 rebuilds the corpus targets to 2.8e-7. The held-out
+reads stay against the η 0.014 retilt, so the numbers compare directly
+with §12.20.6. Files: `loss_fit_eta.txt`/`.json`,
+`loss_fit_{ce-opt4,ce-eta10,ce-eta7,ce-eta5}.pt`.
+
+The targets themselves, on the training rows (score missed ×1000):
+
+| Target | All rows | Called trick | of which fail-off | Neighbours | Entropy |
+|---|---|---|---|---|---|
+| t, η 0.014 | 3.530 | 2.381 | 0.262 | 6.896 | 0.501 |
+| η 0.010 | 2.912 | 2.011 | 0.147 | 5.533 | 0.467 |
+| η 0.007 | 2.392 | 2.092 | 0.085 | 4.240 | 0.425 |
+| η 0.005 | 2.071 | 2.478 | 0.061 | 3.366 | 0.385 |
+| π*, `ce-q4` | 1.840 | 1.293 | 0.093 | 3.175 | 0.438 |
+
+At η 0.005 the clip binds once a card trails the mean by 0.04 in Q, so the
+called trick's choice of trump flattens and its score missed rises.
+
+The students, held out, e10 averages at T 1 (§12.20.6's rows repeated):
+
+| Loss | All rows | Recovered | Called trick | of which fail-off | Recovered | Neighbours | of which fail-off | KL | Entropy | Δ |
+|---|---|---|---|---|---|---|---|---|---|---|
+| start (L0e6) | 8.869 | — | 7.563 | 2.158 | — | 13.869 | 1.047 | 0.1302 | 0.635 | 7.86 |
+| `ce`, η 0.014 | 8.192 | 13% | 7.601 | 2.887 | −1% | 13.010 | 1.664 | 0.1271 | 0.617 | 4.20 |
+| `ce-eta10` | 8.244 | 12% | 7.982 | 3.043 | −8% | 12.951 | 1.916 | 0.1301 | 0.626 | 2.77 |
+| `ce-eta7` | 8.342 | 10% | 8.506 | 3.551 | −19% | 12.887 | 1.916 | 0.1342 | 0.639 | 3.57 |
+| `ce-eta5` | 8.438 | 8% | 9.175 | 3.952 | −32% | 12.984 | 2.269 | 0.1412 | 0.652 | 1.89 |
+| `ce-opt4` | 8.692 | 3% | 9.718 | **5.098** | −42% | 13.013 | 2.611 | 0.1413 | 0.670 | 1.45 |
+| `ce-q4` | **7.185** | **31%** | **5.730** | **1.696** | **36%** | **12.571** | 1.274 | 0.1750 | **0.524** | 3.44 |
+
+- **A sharper target makes the CE student blurrier, not sharper.** Its
+  entropy rises in step with the target's sharpness (0.617 → 0.670), and
+  the called trick's fail-off gets worse (2.89 → 5.10). `ce-opt4` also
+  fits its own training rows worse than `ce` (train score missed 7.98
+  against 7.54), and its called trick swings from epoch to epoch (fail-off
+  4.5–9.2 held out).
+- **Δ falls to 1.45–3.57 while play gets worse.** This is another case of
+  the gap being gamed (§12.20.2).
+
+At equal entropy (≈ 0.50–0.53) and at deployment's T 0.5:
+
+| Policy | T | Entropy | All rows | Called trick | of which fail-off | Neighbours |
+|---|---|---|---|---|---|---|
+| `ce` | 0.7 | 0.512 | 7.486 | 6.325 | 2.070 | 12.634 |
+| `ce-eta10` | 0.7 | 0.520 | 7.490 | 6.577 | 2.103 | 12.479 |
+| `ce-eta7` | 0.7 | 0.532 | 7.532 | 6.979 | 2.501 | 12.378 |
+| `ce-eta5` | 0.6 | 0.500 | 7.330 | 6.927 | 2.316 | 12.198 |
+| `ce-opt4` | 0.6 | 0.511 | 7.398 | 6.747 | 2.826 | **12.044** |
+| `ce-q4` | 1.0 | 0.524 | **7.185** | **5.730** | **1.696** | 12.571 |
+| `ce` | 0.5 | 0.424 | 7.104 | 5.667 | 1.714 | 12.485 |
+| `ce-eta10` | 0.5 | 0.430 | 7.082 | 5.866 | 1.706 | 12.272 |
+| `ce-eta7` | 0.5 | 0.441 | 7.089 | 6.224 | 2.058 | 12.158 |
+| `ce-eta5` | 0.5 | 0.450 | 7.107 | 6.513 | 2.049 | 12.074 |
+| `ce-opt4` | 0.5 | 0.460 | 7.138 | 6.246 | 2.491 | **11.902** |
+| `ce-q4` | 0.7 | 0.430 | 6.814 | 5.052 | 1.349 | 12.385 |
+| `ce-q4` | 0.5 | 0.353 | **6.621** | **4.714** | **1.199** | 12.336 |
+
+- **Sharper targets trade the called trick for the neighbours.** At equal
+  entropy they gain 0.2–0.6 on the neighbours and lose 0.3–0.8 on the
+  called trick, with the fail-off part 0.3–1.1 worse. Overall they are
+  flat against `ce` (7.33–7.53 against 7.49 at ≈ 0.51).
+- **`ce-q4` is better than all of them overall (by 0.15–0.35) and on the
+  called trick (by 0.6–1.2).** At deployment's T 0.5 its called-trick
+  fail-off is 1.20 against 1.71–2.49. The sharpest CE students beat it on
+  the neighbours by 0.3–0.5.
+- **The reading.** The two losses share an optimum but differ where the
+  student cannot reach it. A sharp target made from a noisy search Q puts
+  a different best card on near-identical states. Where the trunk cannot
+  tell the states apart (the called trick against its neighbours,
+  §12.15), cross-entropy averages these conflicting targets into a hedge,
+  and the sharper the targets, the larger the hedge. Where the states are
+  separable (the plentiful neighbours), a sharper target is simply better.
+  The expected-Q term's gradient, π(a)·(A(a) − E_π[A]), uses the score of
+  the cards the student actually plays, so it moves mass off costly cards
+  whether or not the target can be fitted.
+- **Verdict: the expected-Q term is not a sharper target in disguise, and
+  a lower η is not an alternative.** The real arms stand as queued.
+  Whether a lower η *combined* with the term keeps `ce-q4`'s called trick
+  and adds the sharp targets' neighbour gain is open; it would be a dose
+  question for after the real arms.
