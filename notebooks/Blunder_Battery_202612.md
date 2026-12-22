@@ -3058,3 +3058,40 @@ Caveats:
 - One play-out per card, with θ₀'s argmax at every seat. That is a fixed
   continuation, not the student's own, as in §12.12.
 - These are replica policies on a frozen trunk, not the real arms.
+
+#### 12.20.10 The queue after the review (2026-12-22)
+
+The user accepted all four of the review's suggestions. They added that
+the bidding heads are trained by PPO between iterations, so they must
+never be retained at an earlier iteration's values.
+- **The comment fix**: `0963dfbe` on `distill-qloss`, comment only.
+- **Replay without stale retention** (`7159c3a4`, `--replay-dirs`).
+  Earlier corpora train their targeted rows only. Their retention rows
+  (bidding, unsearched leasters) are dropped, and the holdout is the
+  current corpus's alone.
+  - QP0 and QP2 now replay iterations 2–3 this way, so the RP0 they pair
+    with differs from them in retention as well as in the loss.
+    Retention does not drive play (§12.20), so the comparison holds.
+  - The review's update: RP0's holdout retention KL was 0.068 already at
+    epoch 0, so its 0.025 reflects the mixed anchors in the yardstick,
+    not drift.
+- **The annealed whole-network arm, W0** (agreed with the user through the
+  review session). It uses branch `distill-anneal` (`e4f1cc63`; worktree
+  `sheepsheadai-anneal`), whose `--lr-schedule cosine` scales both phases'
+  rates by one cosine from 1 to 0, stepped at every optimizer step.
+  - W0 trains 10 whole-network epochs at 1e-4 under the cosine, with no
+    head phase, `--q-weight 1` and iterations 2–3 replayed. QP0 is its
+    nearest comparator.
+  - `run_W.sh` runs W0, then Q0, after `run_Q.sh` (QP0, QP2).
+- **One replicate on 3× the games** (agreed: after the queue, third
+  scale). Branch `committee-one-replicate` (`fdaa4313`, off the 2.0 run's
+  `e3d7eab6`; worktree `sheepsheadai-onerep`) lets a one-replicate
+  committee label its nodes. Its noise is the prior's alone. Larger
+  committees still need two usable replicates.
+  - `run_1R.sh` generates 7,800 games of θ₀ at 1 replicate, with iteration
+    1's config and seed, so the same deals.
+  - It distils R1 on those games against R3 on iteration 1's first 2,600
+    games at 3 replicates, at equal search cost, both with `--q-weight 1`,
+    with Q0 as the full-size reference.
+  - It waits for the user to launch it after `run_W.sh`.
+- **A second seed for the winning Q arm**, once the Q arms are read.
