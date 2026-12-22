@@ -21,6 +21,9 @@ Sentry.init({
   // fetch (host)", for every catch in the app to see. Keep errors as the
   // browser threw them; the host is still added to what Sentry receives.
   enhanceFetchErrorMessages: "report-only",
+  // Firefox and Brave on iOS run their own reader-mode and metadata commands
+  // in the page, which throw when their __firefox__ helper is missing.
+  ignoreErrors: [/__firefox__/],
 });
 
 export const onRouterTransitionStart = Sentry.captureRouterTransitionStart;
