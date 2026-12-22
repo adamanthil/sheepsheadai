@@ -2939,8 +2939,8 @@ Score missed ×1000:
 1. **The tilt is not the new loss's optimum.** `eb145390`'s code comment
    and commit message on `distill-qloss` say it is, and §12.20.7 shows it
    is not. The losses that keep t as their optimum (`rkl`, CE + reverse
-   KL) got about half of `ce-q4`'s overall gain over `ce` at T 0.5 (`rkl`
-   7.10 → 6.89 against `ce-q4`'s 6.62). So part of the gain is a larger
+   KL) got about half of `ce-q4`'s overall gain over `ce` at T 0.5 (`ce`
+   7.10, `rkl` 6.89, `ce-q4` 6.62). So part of the gain is a larger
    step away from the prior.
    - §12.20.7 shows that a larger step through a sharper target does not
      help. The step only pays through the term.
