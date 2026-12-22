@@ -3122,8 +3122,9 @@ never be retained at an earlier iteration's values.
 - **The comment fix**: `0963dfbe` on `distill-qloss`, comment only.
 - **Replay without stale retention** (`7159c3a4`, `--replay-dirs`).
   Earlier corpora train their targeted rows only. Their retention rows
-  (bidding, unsearched leasters) are dropped, and the holdout is the
-  current corpus's alone.
+  are dropped, and the holdout is the current corpus's alone. In 2.0
+  those are the pick, partner and bury rows: 2.0's corpora search
+  leaster play, so no leaster row is a retention row.
   - QP0 and QP2 now replay iterations 2–3 this way, so the RP0 they pair
     with differs from them in retention as well as in the loss.
     Retention does not drive play (§12.20), so the comparison holds.
