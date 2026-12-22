@@ -2885,3 +2885,95 @@ At equal entropy (≈ 0.50–0.53) and at deployment's T 0.5:
   Whether a lower η *combined* with the term keeps `ce-q4`'s called trick
   and adds the sharp targets' neighbour gain is open; it would be a dose
   question for after the real arms.
+
+#### 12.20.8 Review of §12 and the expected-Q fix (2026-12-22)
+
+The user asked a separate session to review §12 and the CE + expected-Q
+fix. Its findings are below, checked where they touch this record. Its
+scripts and small outputs are copied to
+`runs/label_audit_202612/review_202612/` (`tr.py`, `tr2.py`, `sum.py`,
+`d1.py`, `d2.py`, `noise.py`, `out_*.json`). The feature caches (`*.pt`,
+about 750 MB) were left behind, since they can be rebuilt.
+
+**Queue change (approved by the user).** `Q/arms.txt` now runs QP0, then
+QP2, then Q0. QP2 is new: the replay corpus with `--q-weight 1
+--head-params play --head-lr 2e-4`, pairing with RP2 as QP0 pairs with
+RP0. The loss screen trained the whole play path, so a failure of QP0
+alone would be ambiguous. `run_Q.sh` had not yet started when the file
+changed.
+
+**The reviewer's screens.** These use this replica from L0e6 on a fifth
+of the data:
+- the first 8 shards (8k episodes) of each corpus;
+- 7,500 steps, read as the average of the last 4 checkpoints (every 750
+  steps), over 2–3 seeds;
+- "All" is iteration 4's first 3 shards; "called" is every classified
+  iteration-4 row.
+
+Score missed ×1000:
+
+| Arm | All, T 1 | Called, T 1 | Called, T 0.5 |
+|---|---|---|---|
+| start (L0e6) | 9.33 | 7.56 | 6.03 |
+| iteration 1, `ce-q4`, retilted | 8.77 | 7.65 | 6.86 |
+| iterations 1–3, `ce` | 8.85 | 8.19 | 6.45 |
+| iterations 1–3, `ce-q4` | 7.87 | 6.75 | 5.87 |
+| iterations 1–3, `ce-q4`, retilted | 7.89 | 6.21 | 5.38 |
+| same, simulated 1 replicate | 8.21 | 6.63 | 5.61 |
+
+"Retilted" means the training targets were rebuilt from L0e6's policy at
+η 0.014. The 1-replicate row adds Gaussian noise of variance
+⅔·`search_q_s2_centered` to Q.
+- **More games with fewer replicates looks like the bigger lever.** Rows 2
+  and 6 cost the same search, and 3× the episodes at 1 replicate beats 3
+  replicates.
+  - The comparison uses a fifth of the real corpus size.
+  - The 3× set also brings iterations 2–3's newer labels.
+  - The noise is simulated.
+- **Retilting is a trade.** At T 0.5 it gains about 0.5 on the called
+  trick and loses about 0.4 on the neighbours.
+- **Suit-permutation augmentation (C/S/H) did not help.** CE + reverse KL
+  lost to `ce-q4` overall. Reverse KL alone was best on the called trick.
+
+**Corrections to this record.**
+1. **The tilt is not the new loss's optimum.** `eb145390`'s code comment
+   and commit message on `distill-qloss` say it is, and §12.20.7 shows it
+   is not. The losses that keep t as their optimum (`rkl`, CE + reverse
+   KL) got about half of `ce-q4`'s overall gain over `ce` at T 0.5 (`rkl`
+   7.10 → 6.89 against `ce-q4`'s 6.62). So part of the gain is a larger
+   step away from the prior.
+   - §12.20.7 shows that a larger step through a sharper target does not
+     help. The step only pays through the term.
+   - Across iterations the student becomes the next prior, so a loss
+     whose optimum is sharper than t compounds. Watch entropy and KL to
+     the prior from iteration to iteration.
+2. **The "recovered" shares are flattered.** §12.20.5 and §12.20.6 grade
+   the target with the same Q it was built from. The review split the
+   replicate noise: Q + cε builds the target, Q − ε/c grades it, with
+   c = 0.5 and the target's own prior. That leaves about 70% of the
+   target's gain overall and 83% on the called trick. Applied to these
+   figures, `ce` recovers about 18% and `ce-q4` about 44% overall (about
+   43% on the called trick), not 13% and 31%. This covers only replicate
+   noise, not errors the replicates share.
+3. **Held-out regret is graded by the same search Q the new loss
+   optimises.** §12.12 played out best trump against best fail, but not
+   the choice among trumps, which is most of the regret. The
+   score-missed gains on the trump choice are not yet confirmed by
+   play-outs.
+4. **RP0's held-out retention KL is 0.025, against L0's 0.0024.** Its
+   holdout also mixes θ₁ and θ₂ anchors, so part of that rise is the
+   yardstick.
+5. **The real replay arms miss the battery's bar.** Called trick, score
+   per 100 deals (`report_calledtrick_RP.txt`): RP0e10 1.42, RP0h 1.56,
+   RP2e10 1.67, RP2h 1.68, against L0e10 1.58, θ₀ 0.96 and the bar of 1.1.
+   The rest of RP0/RP2 is recorded in §12.20.3 when `run_RP.sh` finishes.
+
+**Suggested next** (not started; the user's call):
+- a. Play out held-out rows where `ce` and `ce-q4` pick different trumps.
+- b. A real comparison of 1 against 3 replicates at equal search cost
+  within one iteration, before iteration 5's corpus resumes (paused at
+  400/8000). First check what needs ≥ 2 replicates: `summarize_committee`
+  returns None below 2.
+- c. A second seed for whichever Q arm wins.
+- d. If replay is adopted, keep bidding retention to the current corpus
+  only.
