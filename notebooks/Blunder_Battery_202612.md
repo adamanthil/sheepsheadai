@@ -3301,3 +3301,30 @@ fold in after the fit. W0 tests exactly that: the whole network, no head
 phase, and the rate annealed to zero. It is running now (`run_W.sh`,
 started 09:52), then Q0. The second seed (review item c) waits for W0's
 read, which decides between QP2 and W0.
+
+**Correction (2026-12-22, from W0's early read): Δ against iteration 1's
+targets flatters every replay arm.** The replay arms (RP, QP, W0) train
+on iterations 1–3, but the fit check scores them against iteration 1's
+targets alone. Iterations 2–3's targets tilt θ₁'s and θ₂'s priors, which
+fail off more on the neighbours. W0e10 fit-checked against each corpus
+(`fit_iter{2,3}_W0e10.txt`; W0 trained on every row of these corpora, so
+both splits there are training rows), fail-off %, student / target:
+
+| Corpus | Defender behind | Teammate untrumped | Picker's side untrumped |
+|---|---|---|---|
+| Iteration 1 | 5.76 / 3.51 | 13.99 / 12.65 | 21.66 / 22.96 |
+| Iteration 2 | 5.41 / 4.58 | 15.32 / 19.30 | 21.62 / 23.98 |
+| Iteration 3 | 4.88 / 2.65 | 14.36 / 17.36 | 21.43 / 24.47 |
+| Pooled (row-weighted) | about 5.3 / 3.6 | about 14.5 / 16.7 | — |
+
+- Against the mix it trained on, W0 is about 1.7 points over on the
+  called trick and 2.2 under on the teammate neighbour. That is Δ ≈ 3.9,
+  not 0.9: the rare class still sits shrunk toward the common one.
+- The excess over iteration 1's neighbour target is replay's targets, not
+  a training bias.
+- So "the term fixes the separation" above holds only against iteration
+  1's targets. Q0 (iteration 1 alone, with the term) is the clean read of
+  the term's Δ.
+- The labels still allow the bar. Every corpus's called-trick target
+  (2.6–4.6%) is far below θ₀'s 6.29% on iteration 1's rows. Held out, the
+  retilted target is 2.19% against θ₀'s 3.76%.
