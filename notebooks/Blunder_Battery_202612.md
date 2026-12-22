@@ -2977,3 +2977,84 @@ Score missed ×1000:
 - c. A second seed for whichever Q arm wins.
 - d. If replay is adopted, keep bidding retention to the current corpus
   only.
+
+#### 12.20.9 Played out: the expected-Q gains are real (2026-12-22)
+
+This checks review points 2–3 (§12.20.8). §12.20.5–7 grade every policy
+by the search's Q, the same Q the expected-Q term optimises. §12.12 played
+out best trump against best fail, but not the choice among trumps.
+`playout_fit.py` therefore plays out every legal card of 11,199 held-out
+iteration-4 rows from the row's real deal, with every seat on θ₀'s argmax
+(as §12.12; 43,474 play-outs). Each replica policy (§12.20.6–7, the e10
+averages on L0e6's trunk) is graded by its expected played-out score
+Σ_a π(a)·S(a), beside the search's prediction Σ_a π(a)·12·Q(a). The rows
+are a union of:
+- **disagree:** the 8,340 rows where `ce` and `ce-q4` put their most
+  probable trump on different cards;
+- **called:** all 1,536 called-trick rows;
+- **random:** 1,500 rows drawn at random.
+
+Files: `playout_rows.json`, `playout_theta0.jsonl`, `playout_report.txt`.
+The table reads score per 100 decisions, against the start at T 1, paired
+over rows (± one standard error). Played out is S, predicted is Q.
+
+| Policy | T | Random S | Random Q | Called S | Called Q | Disagree S | Disagree Q |
+|---|---|---|---|---|---|---|---|
+| `ce` | 1 | +1.55 ± 0.67 | +1.03 | −0.04 ± 0.46 | −0.05 | +1.33 ± 0.38 | +1.19 |
+| `ce-q4` | 1 | **+3.03 ± 0.93** | +2.30 | **+2.62 ± 0.61** | +2.20 | **+3.42 ± 0.64** | +2.79 |
+| `rkl` | 1 | +2.23 ± 0.82 | +1.92 | +2.35 ± 0.53 | +2.39 | +1.91 ± 0.45 | +1.99 |
+| `ce-eta10` | 1 | +1.91 ± 0.68 | +1.03 | −0.41 ± 0.51 | −0.50 | +1.73 ± 0.41 | +1.35 |
+| `ce-eta7` | 1 | +1.80 ± 0.73 | +0.97 | −1.05 ± 0.53 | −1.13 | +1.91 ± 0.43 | +1.30 |
+| `ce-eta5` | 1 | +2.24 ± 0.81 | +1.02 | −2.04 ± 0.61 | −1.94 | +1.78 ± 0.46 | +1.27 |
+| `ce-opt4` | 1 | +2.02 ± 0.92 | +0.69 | −2.13 ± 0.58 | −2.59 | +1.60 ± 0.51 | +1.09 |
+| start | 0.5 | +1.25 ± 0.48 | +1.17 | +1.98 ± 0.34 | +1.84 | +0.04 ± 0.26 | +0.57 |
+| `ce` | 0.5 | +2.34 ± 0.83 | +2.11 | +2.19 ± 0.60 | +2.28 | +1.59 ± 0.46 | +1.98 |
+| `ce-q4` | 0.5 | +3.21 ± 1.13 | +2.84 | **+3.81 ± 0.77** | +3.42 | **+4.10 ± 0.80** | +3.50 |
+| `rkl` | 0.5 | +2.78 ± 1.00 | +2.39 | +3.24 ± 0.68 | +3.21 | +2.05 ± 0.61 | +2.24 |
+| `ce-eta10` | 0.5 | +2.71 ± 0.81 | +2.23 | +2.07 ± 0.65 | +2.04 | +2.37 ± 0.49 | +2.44 |
+| `ce-eta7` | 0.5 | +3.02 ± 0.85 | +2.42 | +1.88 ± 0.66 | +1.61 | +2.98 ± 0.52 | +2.51 |
+| `ce-eta5` | 0.5 | **+3.34 ± 0.94** | +2.52 | +1.18 ± 0.73 | +1.26 | +2.91 ± 0.57 | +2.62 |
+| `ce-opt4` | 0.5 | +3.06 ± 1.02 | +2.53 | +2.07 ± 0.70 | +1.58 | +3.02 ± 0.61 | +2.83 |
+
+Direct pairs, played out (S) and predicted (Q), score per 100 decisions:
+
+| Pair | Random S | Random Q | Called S | Called Q | Disagree S | Disagree Q |
+|---|---|---|---|---|---|---|
+| `ce-q4` − `ce`, T 1 | +1.48 ± 0.53 | +1.27 | +2.66 ± 0.40 | +2.25 | +2.09 ± 0.52 | +1.60 |
+| `ce-q4` − `ce`, T 0.5 | +0.87 ± 0.70 | +0.73 | +1.62 ± 0.50 | +1.14 | +2.51 ± 0.82 | +1.52 |
+| `rkl` − `ce`, T 0.5 | +0.43 ± 0.69 | +0.28 | +1.05 ± 0.40 | +0.94 | +0.45 ± 0.58 | +0.27 |
+| `ce-q4` − `rkl`, T 0.5 | +0.43 ± 0.68 | +0.45 | +0.58 ± 0.49 | +0.21 | +2.05 ± 0.84 | +1.25 |
+| `ce-q4` − `ce-eta5`, T 0.5 | −0.12 ± 0.77 | +0.32 | +2.63 ± 0.64 | +2.16 | +1.19 ± 0.74 | +0.88 |
+| `ce-q4` − `ce-opt4`, T 0.5 | +0.16 ± 0.78 | +0.31 | +1.74 ± 0.51 | +1.84 | +1.08 ± 0.64 | +0.66 |
+| `ce` − start, T 0.5 | +1.09 ± 0.92 | +0.94 | +0.21 ± 0.58 | +0.44 | +1.55 ± 0.55 | +1.40 |
+| `ce-q4` − start, T 0.5 | +1.96 ± 1.27 | +1.68 | +1.83 ± 0.74 | +1.58 | +4.06 ± 0.94 | +2.93 |
+
+On the disagree rows, `ce-q4`'s top trump minus `ce`'s plays out at
++5.83 ± 1.88 per 100 rows (predicted +2.42 ± 0.47). It is better on 10% of
+the rows and worse on 9%; the rest tie.
+
+- **The search's grading holds up when played out.** Every policy's
+  played-out gain has the sign the search predicts, and agrees with it
+  within about one standard error. The gains on the choice of trump are
+  real: on the disagree rows `ce-q4` gains +2.1 to +2.5 per 100 decisions
+  over `ce`, which is 3–4σ at T 1. Review point 3's worry does not bite.
+- **The played-out gains are a little larger than predicted, not
+  smaller.** Card by card, played-out score rises 0.73 per unit of search
+  Q (the within-row slope), so the search overstates differences between
+  single cards. The policies' moves still play out at or above their
+  prediction.
+- **On the called trick, `ce-q4` beats `ce` by +2.7 ± 0.4 at T 1 and
+  +1.6 ± 0.5 at T 0.5 played out.** At T 0.5, `ce` is no better than the
+  untrained start (+0.21 ± 0.58), as the battery found for θ₁. `ce-q4`
+  gains +1.8 ± 0.7 over the start.
+- **The sharper targets' called-trick loss is real.** CE at η 0.005 and
+  toward π* play out 2.0–2.1 worse than the start at T 1, as predicted.
+  Their general-row gain at T 0.5 is real too: `ce-eta5` ties `ce-q4` on
+  the random rows (−0.12 ± 0.77). §12.20.7's trade stands.
+- **Reverse KL sits between `ce` and `ce-q4`,** close to `ce-q4` on the
+  called trick and close to `ce` on the disagree rows.
+
+Caveats:
+- One play-out per card, with θ₀'s argmax at every seat. That is a fixed
+  continuation, not the student's own, as in §12.12.
+- These are replica policies on a frozen trunk, not the real arms.
