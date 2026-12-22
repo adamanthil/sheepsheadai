@@ -3140,17 +3140,40 @@ never be retained at an earlier iteration's values.
     head phase, `--q-weight 1` and iterations 2–3 replayed. QP0 is its
     nearest comparator.
   - `run_W.sh` runs W0, then Q0, after `run_Q.sh` (QP0, QP2).
-- **One replicate on 3× the games** (agreed: after the queue, third
+- **One replicate on 2.7× the games** (agreed: after the queue, third
   scale). Branch `committee-one-replicate` (`fdaa4313`, off the 2.0 run's
   `e3d7eab6`; worktree `sheepsheadai-onerep`) lets a one-replicate
   committee label its nodes. Its noise is the prior's alone. Larger
   committees still need two usable replicates.
-  - `run_1R.sh` generates 7,800 games of θ₀ at 1 replicate, with iteration
-    1's config and seed, so the same deals.
+  - `run_1R.sh` generates 7,000 games (35 shards) of θ₀ at 1 replicate,
+    with iteration 1's config and seed, so the same deals.
   - It distils R1 on those games against R3 on iteration 1's first 2,600
-    games at 3 replicates, at equal search cost, both with `--q-weight 1`,
-    with Q0 as the full-size reference.
-  - It waits for the user to launch it after `run_W.sh`.
+    games (13 shards) at 3 replicates, at equal search cost, both with
+    `--q-weight 1`, with Q0 as the full-size reference.
+  - **The equal-cost match** (the review session timed it, 2026-12-22;
+    the user approved cutting 7,800 to 7,000):
+    - Setup: six θ₀ games, each searched at both settings with iteration
+      1's corpus config on `fdaa4313`. One torch thread, CPU time, order
+      alternated, W0 running alongside. The actions played were identical
+      at both settings.
+    - 3 replicates cost 289 CPU s per game and 1 replicate 108 s. The
+      ratio is 0.372 overall (0.355–0.431 per game), so 2,600 / 0.372 ≈
+      7,000 games. 7,800 would have been about 12% more search than R3.
+      Iteration 1 averaged about 270 s per game, so the scale agrees.
+    - World building (`_plant`) is 67% of the 3-replicate time. It isn't
+      batched across replicates, and at 1 replicate it falls to 0.334 of
+      the cost.
+    - The merged network rounds are 17%. They fall to 0.44 as the mean
+      batch shrinks from 93 rows to 31.
+    - A one-replicate committee takes `_observe_completers_batched` (five
+      encoder calls per trick end) rather than the merged path. The merged
+      path would bring the ratio to 0.355, about an hour over this arm.
+      It needs a code change and possibly new search goldens, so it is
+      skipped.
+    - Expected generation: about 24–25 hours at 8 workers, scaled from
+      iteration 1's 75 hours.
+    - Scripts and raw rows: `runs/label_audit_202612/review_202612/rep/`.
+  - It waits for the user to decide and launch it after `run_W.sh`.
 - **A second seed for the winning Q arm**, once the Q arms are read.
 
 #### 12.20.11 The expected-Q arms: the separation is fixed, the level oscillates (2026-12-22)
