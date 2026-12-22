@@ -3328,3 +3328,125 @@ both splits there are training rows), fail-off %, student / target:
 - The labels still allow the bar. Every corpus's called-trick target
   (2.6–4.6%) is far below θ₀'s 6.29% on iteration 1's rows. Held out, the
   retilted target is 2.19% against θ₀'s 3.76%.
+
+#### 12.20.12 W0 and Q0: the annealed recipe, and the term on its own (2026-12-22)
+
+`run_W.sh` (code `e4f1cc63` on `distill-anneal`, 09:52–17:00), both
+from θ₀:
+- **W0**: the whole network for 10 epochs at 1e-4 under one cosine to
+  zero, with no head phase, `--q-weight 1` and iterations 2–3 replayed.
+- **Q0**: iteration 1 alone with the pinned recipe and `--q-weight 1`.
+  It is the clean read of the term, pairing with L0.
+
+Files: `run_W.log`, `fit_{W0,Q0}.txt`, `fit_W0_early.txt`,
+`fit_iter{2,3}_W0e10.txt`, `heldout_iter4_{W0_early,Q0}.txt`,
+`report_calledtrick_W.txt`, `report_standard_W.txt`,
+`h2h_{W0,Q0}*_vs_L0e10.json`.
+
+**The bar, restated (agreed with the user, 2026-12-22).** Every arm here
+starts from θ₀, so "1.1 or less" let one improvement step regress from its
+start. The bar is now that the called trick is no worse than θ₀: 0.96 or
+less on the battery, judged over at least two seeds (§12.7's seed spread
+is up to 0.39). Ideally the held-out fail-off also falls below θ₀'s.
+
+Units are as in §12.20.11.
+
+| Arm | Called-trick battery | Point fail | Head to head |
+|---|---|---|---|
+| θ₀ | 0.96 | 0.22 | — |
+| L0e10 | 1.58 | 0.57 | 0 |
+| QP0e10 / QP0h | 1.35 / 1.67 | 0.43 / 0.61 | +2.90 / +3.01 |
+| QP2e10 / QP2h | 1.06 / 1.71 | 0.33 / 0.62 | +3.99 / +3.87 |
+| **W0e10** | 1.36 | 0.48 | +3.96 ± 0.27 |
+| **W0h** | 1.48 | 0.52 | **+4.14 ± 0.27** |
+| Q0e10 | 2.03 | 0.94 | +0.37 ± 0.22 |
+| Q0h | 1.30 | 0.53 | +0.47 ± 0.23 |
+
+The battery's deployed rates (%): last defender / defender behind fail,
+then the same for point fail.
+
+| Arm | Fail | Point fail |
+|---|---|---|
+| θ₀ | 1.6 / 2.6 | 0.5 / 0.9 |
+| W0e10 | 2.5 / 3.4 | 1.1 / 2.0 |
+| W0h | 2.8 / 3.7 | 1.2 / 2.1 |
+| Q0e10 | 3.9 / 5.0 | 2.7 / 3.3 |
+| Q0h | 2.6 / 3.1 | 1.6 / 1.8 |
+
+Held-out on iteration 4: fail-off %, then score missed (×1000), for
+defender behind, last defender, teammate untrumped and picker's side
+untrumped.
+
+| Arm | Fail-off | Score missed |
+|---|---|---|
+| θ₀ | 3.76 / 2.97 / 7.59 / 18.99 | 8.42 / 5.76 / 15.28 / 11.94 |
+| W0e6 | 2.51 / 2.97 / 10.85 / 17.63 | 6.44 / 5.22 / 13.75 / 11.26 |
+| W0e10 | 4.42 / 4.51 / 13.41 / 22.12 | 6.67 / 5.92 / 13.12 / 10.57 |
+| W0h | 4.74 / 4.88 / 13.74 / 22.54 | 6.89 / 6.07 / 13.10 / 10.49 |
+| Q0e6 | 2.54 / 3.38 / 7.59 / 14.34 | 7.20 / 5.77 / 14.60 / 11.76 |
+| Q0e10 | 6.52 / 6.39 / 12.60 / 23.73 | 8.70 / 7.17 / 13.81 / 11.05 |
+| Q0h | 4.05 / 4.54 / 9.64 / 18.64 | 7.54 / 5.96 / 14.25 / 11.33 |
+
+Held-out retilted Δ: W0e10 3.02, W0h 3.02, Q0e10 5.93, Q0h 6.42 (θ₀ 8.19,
+L0e10 6.47).
+
+The standard battery (score missed per 100 deals):
+
+| Family | θ₀ | L0e10 | RP0h | QP0h | W0h | Q0h |
+|---|---|---|---|---|---|---|
+| Over-trump | 1.94 | 1.63 | 1.57 | 1.46 | **1.34** | 1.67 |
+| Schmear | 0.40 | 0.35 | 0.32 | 0.36 | **0.30** | 0.36 |
+| Speculative schmear | 1.22 | 1.18 | 1.01 | 0.79 | **0.77** | 1.12 |
+| Over-take | 1.15 | 1.11 | 1.09 | 1.14 | 1.14 | 1.13 |
+| Trump lead | 0.50 | 0.35 | 0.18 | 0.17 | **0.15** | 0.24 |
+| Called-suit lead | 0.70 | 0.55 | 0.34 | 0.23 | **0.19** | 0.44 |
+
+The fit check's training-row fail-off (%) against iteration 1's targets,
+with Δ:
+
+| Epoch | W0 DB | W0 TM | W0 Δ | Q0 DB | Q0 TM | Q0 Δ |
+|---|---|---|---|---|---|---|
+| e6 | 3.45 | 11.42 | 1.17 | 3.83 | 7.77 | 5.20 |
+| e7 | 6.32 | 14.70 | 0.76 | 6.82 | 10.69 | 5.27 |
+| e8 | 6.66 | 14.50 | 1.30 | 4.66 | 8.64 | 5.16 |
+| e9 | 5.91 | 14.28 | 0.77 | 4.01 | 9.12 | 4.03 |
+| e10 | 5.76 | 13.99 | 0.91 | 8.89 | 12.93 | 5.10 |
+| h | 6.13 | 14.33 | 0.94 | 5.73 | 10.10 | 4.77 |
+
+W0's e1–e5 defender-behind rates were 6.94, 9.07, 6.44, 6.00 and 6.64,
+so its e6 is a one-epoch dip. W0's Δ against the iterations 1–3 mix it
+trained on is about 3.9 (§12.20.11, correction).
+
+Readings:
+- **W0 is the best recipe on everything but the called trick.**
+  - Head to head it is +4.0–4.1 over L0e10, about 1.0 over QP0 (≈2.6σ
+    unpaired) and level with QP2.
+  - It leads or ties every standard family. Called-suit leads go
+    0.55 → 0.19, trump leads 0.35 → 0.15, speculative schmear
+    1.18 → 0.77.
+  - Held out it has the best neighbours of any arm.
+- **The annealed rate removes the oscillation.** W0e10 and W0h agree on
+  every read: battery 1.36 against 1.48, head to head 3.96 against 4.14,
+  held-out Δ 3.02 against 3.02. Under the pinned recipe Q0 swings
+  3.8 → 6.8 → 4.7 → 4.0 → 8.9 through its head epochs, and its battery
+  reads 2.03 at e10 against 1.30 for its average.
+- **The term alone barely moves the separation in the real run.** Q0's Δ
+  against its own targets is 4.0–5.3 (average 4.77), against θ₁'s 5.43
+  (§12.19). The replica's large gain (§12.20.6) does not carry over at
+  this dose. Q0's held-out called-trick regret does beat θ₀ (7.54 against
+  8.42 for the average), mostly through the choice of trump.
+- **Head to head comes from replay, not the term.** Q0 is level with
+  L0e10 (+0.4–0.5 ± 0.22). Every replay arm gains 2.9–4.1.
+- **No arm meets the restated bar.** The best stable read is W0e10 at
+  1.36, 0.40 over θ₀. W0 fails off 0.9–1.1 points more than θ₀ at both
+  called-trick seats on the battery, and about 0.7–1.5 more held out.
+- **What is left.** The labels ask for less fail-off than θ₀ on every
+  corpus, so this is a fitting problem. The next tests:
+  - R1 against R3: whether more called-trick examples close it. Its
+    first launch failed at 17:01 before generating anything: the shell
+    that started it had closed, and Python can't start on a revoked tty
+    stdin. `run_1R.sh` now reads stdin from /dev/null, and it awaits a
+    relaunch;
+  - the dose: a higher `--q-weight`, or a lower η with the term, on W0's
+    recipe;
+  - a second seed of W0, now the candidate recipe (review item c).
