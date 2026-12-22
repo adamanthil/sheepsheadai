@@ -2569,6 +2569,61 @@ Files: `runs/label_audit_202612/` (`heldout_delta.py`,
 `heldout_iter4*.txt`, `replay_fit.py`, `weight_regret.py`, `run_RP.sh`,
 `RP/`, `RG/`, `RPG/`).
 
+**Results** (2026-12-22; `run_RP.log`, `fit_RP{0,2}.txt`,
+`heldout_iter4_RP{0,2}.txt`, `report_calledtrick_RP.txt`,
+`report_standard_RP.txt`, `h2h_RP*_vs_L0e10.json`). The batteries and head
+to head are in score per 100 deals, and head to head is against L0e10.
+
+| Arm | Δ (fit check) | Held-out Δ, retilt | Called-trick battery | Point fail | Head to head |
+|---|---|---|---|---|---|
+| θ₀ | 7.24 | 8.19 | 0.96 | 0.22 | — |
+| L0e10 | — | 6.47 | 1.58 | 0.57 | 0 |
+| RP0e10 | 4.10 | 5.84 | **1.42** | **0.47** | +3.19 ± 0.27 |
+| RP0h | 4.16 | 5.79 | 1.56 | 0.55 | +2.88 ± 0.26 |
+| RP2e10 | 3.81 | 5.04 | 1.67 | 0.56 | **+3.82 ± 0.27** |
+| RP2h | 4.38 | 5.80 | 1.68 | 0.60 | +3.69 ± 0.26 |
+
+Held-out score missed (×1000) on iteration 4's classes:
+
+| Arm | Defender behind | Last defender | Teammate untrumped | Picker's side untrumped |
+|---|---|---|---|---|
+| θ₀ | 8.42 | 5.76 | 15.28 | 11.94 |
+| L0e6 | 8.37 | 6.24 | 14.78 | 11.86 |
+| L0e10 | 9.57 | 6.92 | 14.37 | 11.55 |
+| RP0e10 | 8.84 | 6.66 | 14.09 | 11.32 |
+| RP0h | 9.28 | 7.09 | 13.98 | 11.26 |
+| RP2e10 | 9.11 | 6.89 | 13.85 | 11.14 |
+| RP2h | 9.06 | 6.93 | 13.85 | 11.10 |
+
+The standard battery (score missed per 100 deals; θ₀ / L0e10 / RP0h /
+RP2h):
+
+| Family | θ₀ | L0e10 | RP0h | RP2h |
+|---|---|---|---|---|
+| Over-trump | 1.94 | 1.63 | 1.57 | 1.53 |
+| Schmear | 0.40 | 0.35 | 0.32 | 0.32 |
+| Speculative schmear | 1.22 | 1.18 | 1.01 | 0.98 |
+| Over-take | 1.15 | 1.11 | 1.09 | 1.10 |
+| Trump lead | 0.50 | 0.35 | 0.18 | 0.20 |
+| Called-suit lead | 0.70 | 0.55 | 0.34 | 0.34 |
+
+- **Replay is a large general gain.** Every arm beats L0e10 head to head
+  by 2.9–3.8 per 100 deals (11–14σ), and every standard family improves
+  on L0e10. The largest moves are trump leads (0.35 → 0.18–0.20) and
+  called-suit leads (0.55 → 0.34).
+- **The called trick improves only a little, and misses the bar.** RP0e10
+  is 0.17 ± 0.02 better than L0e10 (1.42), and the averages and RP2 sit
+  at L0e10's level (1.56–1.68), all short of 1.1. Held out, every arm
+  improves the neighbours over L0e10 and θ₀, but stays worse than θ₀ on
+  the called trick (8.84–9.28 against 8.42).
+- **Training the whole play path in the head phase (RP2) buys head to
+  head (+0.6 over RP0) and the neighbours, not the called trick.**
+- **Averaging does not help here.** The head-phase averages read at or
+  below e10 on the called trick and head to head.
+- The gain head to head may partly be iterations 2–3's newer labels,
+  which come from better policies (review caveat, §12.20.8).
+- QP0 and QP2 add the expected-Q term to this (§12.20.10).
+
 #### 12.20.4 Step 4 screened: a play Q head does not help
 
 Step 4 was screened ahead of the real arms, in the replica (`q_fit.py`,
