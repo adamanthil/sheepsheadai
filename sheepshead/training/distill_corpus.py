@@ -363,6 +363,9 @@ def _search_node(
         valid_actions,
         shrink_nu=float(init_args["shrink_nu"]),
         shrink_s2_global=float(init_args["shrink_s2_global"]),
+        # A one-replicate committee labels from its single search; a larger
+        # one still needs two opinions, so its replicate variance exists.
+        min_usable=min(2, int(init_args["replicates"])),
     )
     return summary, _replicate_top_pair_diffs(replicates, valid_actions)
 

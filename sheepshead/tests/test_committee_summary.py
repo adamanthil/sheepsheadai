@@ -237,3 +237,23 @@ def test_fewer_than_two_usable_replicates_is_none():
     ]
     assert summarize_committee(reps, valid, **SHRINK) is None
     assert build_ce_search_target(reps, valid, **SHRINK, **GUMBEL) is None
+
+
+def test_one_replicate_committee_labels_from_its_single_search():
+    valid = [1, 2, 3]
+    rep = {
+        "ok": True,
+        "root_q": {1: 0.0, 2: 0.1, 3: -0.05},
+        "root_n": {1: 5.0, 2: 9.0, 3: 2.0},
+        "root_prior": {1: 0.3, 2: 0.5, 3: 0.2},
+    }
+    assert summarize_committee([rep], valid, **SHRINK) is None
+    s = summarize_committee([rep], valid, **SHRINK, min_usable=1)
+    assert s is not None
+    np.testing.assert_allclose(s.q_mean, [0.0, 0.1, -0.05])
+    # n_obs = 1: the hierarchical blend is the prior variance alone.
+    np.testing.assert_allclose(s.q_var, SHRINK["shrink_s2_global"])
+    assert s.noise_var == pytest.approx(SHRINK["shrink_s2_global"])
+    assert np.isnan(s.q_s2_centered).all()
+    np.testing.assert_array_equal(s.q_n_obs, [1, 1, 1])
+    assert s.gap == pytest.approx(0.1)
