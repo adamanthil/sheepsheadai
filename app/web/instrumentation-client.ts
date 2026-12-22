@@ -21,9 +21,10 @@ Sentry.init({
   // fetch (host)", for every catch in the app to see. Keep errors as the
   // browser threw them; the host is still added to what Sentry receives.
   enhanceFetchErrorMessages: "report-only",
-  // Firefox and Brave on iOS run their own reader-mode and metadata commands
-  // in the page, which throw when their __firefox__ helper is missing.
-  ignoreErrors: [/__firefox__/],
+  // Errors from scripts the browser puts in the page, not ours: Brave and
+  // Firefox on iOS (__firefox__), Brave's night mode (DarkReader) and crypto
+  // wallets (window.ethereum).
+  ignoreErrors: [/__firefox__/, /\bDarkReader\b/, /window\.ethereum/],
 });
 
 export const onRouterTransitionStart = Sentry.captureRouterTransitionStart;
