@@ -2622,7 +2622,8 @@ RP2h):
   below e10 on the called trick and head to head.
 - The gain head to head may partly be iterations 2–3's newer labels,
   which come from better policies (review caveat, §12.20.8).
-- QP0 and QP2 add the expected-Q term to this (§12.20.10).
+- QP0 and QP2 add the expected-Q term to this (§12.20.10). Their results
+  are in §12.20.11.
 
 #### 12.20.4 Step 4 screened: a play Q head does not help
 
@@ -3151,3 +3152,129 @@ never be retained at an earlier iteration's values.
     with Q0 as the full-size reference.
   - It waits for the user to launch it after `run_W.sh`.
 - **A second seed for the winning Q arm**, once the Q arms are read.
+
+#### 12.20.11 The expected-Q arms: the separation is fixed, the level oscillates (2026-12-22)
+
+`run_Q.sh` (code `7159c3a4` on `distill-qloss`, 01:57–09:52) ran two arms
+from θ₀ with the pinned recipe, `--q-weight 1` and iterations 2–3
+replayed by `--replay-dirs`:
+- QP0, which pairs with RP0;
+- QP2, which pairs with RP2: the head phase trains the whole play path at
+  2e-4.
+
+They share the trunk phase, so QP0e6 = QP2e6. Each is read at e10 and by
+the average of its four head epochs (h, `AVG/QP{0,2}h.pt`), with the same
+reads as RP.
+
+Files: `run_Q.log`, `fit_QP{0,2}.txt`, `heldout_iter4_QP{0,2}.txt`,
+`report_calledtrick_Q.txt`, `report_standard_Q.txt`,
+`h2h_QP*_vs_L0e10.json`.
+
+The batteries and head to head are in score per 100 deals, and head to
+head is against L0e10. Δ is the fit check's separation gap on training
+rows.
+
+| Arm | Δ (fit check) | Held-out Δ, retilt | Called-trick battery | Point fail | Head to head |
+|---|---|---|---|---|---|
+| θ₀ | 7.24 | 8.19 | 0.96 | 0.22 | — |
+| L0e10 | — | 6.47 | 1.58 | 0.57 | 0 |
+| RP0e10 | 4.10 | 5.84 | 1.42 | 0.47 | +3.19 ± 0.27 |
+| RP2e10 | 3.81 | 5.04 | 1.67 | 0.56 | +3.82 ± 0.27 |
+| QP0e10 | 0.21 | 2.63 | 1.35 | 0.43 | +2.90 ± 0.27 |
+| QP0h | 1.98 | 3.99 | 1.67 | 0.61 | +3.01 ± 0.27 |
+| QP2e10 | 1.67 | 4.20 | **1.06** | **0.33** | **+3.99 ± 0.27** |
+| QP2h | 1.78 | 3.89 | 1.71 | 0.62 | +3.87 ± 0.27 |
+
+The battery's deployed fail-off rates (%) for the called trick:
+
+| Arm | Last defender | Defender behind | Point fail, last defender | Point fail, defender behind |
+|---|---|---|---|---|
+| θ₀ | 1.6 | 2.6 | 0.5 | 0.9 |
+| L0e10 | 2.9 | 4.1 | 1.5 | 2.2 |
+| QP0e10 | 2.5 | 3.4 | 1.0 | 1.7 |
+| QP0h | 3.0 | 4.3 | 1.5 | 2.4 |
+| QP2e10 | 2.2 | 2.5 | 0.8 | 1.4 |
+| QP2h | 3.2 | 4.3 | 1.5 | 2.4 |
+
+Held-out score missed (×1000) on iteration 4's classes:
+
+| Arm | Defender behind | Last defender | Teammate untrumped | Picker's side untrumped |
+|---|---|---|---|---|
+| θ₀ | 8.42 | 5.76 | 15.28 | 11.94 |
+| L0e10 | 9.57 | 6.92 | 14.37 | 11.55 |
+| RP0e10 | 8.84 | 6.66 | 14.09 | 11.32 |
+| RP2e10 | 9.11 | 6.89 | 13.85 | 11.14 |
+| QP0/QP2e6 | 7.41 | 5.61 | 13.71 | 11.15 |
+| QP0e10 | 7.03 | 5.88 | 13.50 | 10.70 |
+| QP0h | 7.32 | 6.11 | 13.38 | 10.53 |
+| QP2e10 | **6.37** | 5.76 | 13.76 | 11.15 |
+| QP2h | 7.26 | 6.35 | 13.26 | 10.54 |
+
+The standard battery (score missed per 100 deals):
+
+| Family | θ₀ | L0e10 | RP0h | RP2h | QP0h | QP2h |
+|---|---|---|---|---|---|---|
+| Over-trump | 1.94 | 1.63 | 1.57 | 1.53 | 1.46 | 1.47 |
+| Schmear | 0.40 | 0.35 | 0.32 | 0.32 | 0.36 | 0.34 |
+| Speculative schmear | 1.22 | 1.18 | 1.01 | 0.98 | 0.79 | 0.81 |
+| Over-take | 1.15 | 1.11 | 1.09 | 1.10 | 1.14 | 1.11 |
+| Trump lead | 0.50 | 0.35 | 0.18 | 0.20 | 0.17 | 0.18 |
+| Called-suit lead | 0.70 | 0.55 | 0.34 | 0.34 | 0.23 | 0.23 |
+
+The fit check's training-row fail-off rates (%) through the head phase,
+with the separation gap Δ = (defender behind − 3.51) − (teammate
+untrumped − 12.65):
+
+| Epoch | QP0 DB | QP0 TM | QP0 Δ | QP2 DB | QP2 TM | QP2 Δ | RP0 Δ |
+|---|---|---|---|---|---|---|---|
+| e6 | 4.86 | 12.63 | 1.37 | 4.86 | 12.63 | 1.37 | 4.47 |
+| e7 | 10.71 | 16.70 | 3.15 | 9.51 | 16.51 | 2.14 | 4.25 |
+| e8 | 9.91 | 16.73 | 2.32 | 11.58 | 18.56 | 2.16 | 3.84 |
+| e9 | 4.65 | 11.12 | 2.67 | 5.63 | 12.86 | 1.91 | 4.34 |
+| e10 | 5.76 | 14.69 | 0.21 | 4.66 | 12.13 | 1.67 | 4.10 |
+| h | 7.05 | 14.21 | 1.98 | 7.24 | 14.60 | 1.78 | 4.16 |
+
+Readings:
+- **The expected-Q term fixes the separation.** Through the head phase,
+  Δ falls from RP0's 3.8–4.5 to 0.2–3.2, and the reads (e10, h) from RP's
+  3.8–4.4 to 0.2–2.0. The best before was the replica's adapter
+  (2.2–2.8, §12.19), and it overfitted. The held-out retilted Δ falls from
+  RP's 5.0–5.8 to 2.6–4.2.
+- **Held out, the called trick beats θ₀ for the first time.** Defender
+  behind misses 6.37–7.41 against θ₀'s 8.42 and RP's 8.84–9.28. Last
+  defender is level with θ₀ (5.61–6.35 against 5.76). The neighbours stay
+  at or better than RP's.
+  - This grades by the search's Q, the Q the term optimises. §12.20.9's
+    play-outs back that grading as real score.
+- **What remains is the common fail-off level, and it oscillates through
+  the head phase.** Defender behind and teammate untrumped swing together
+  by 5–7 points from epoch to epoch (QP2: 9.51, 11.58, 5.63, 4.66), while
+  Δ stays near 2. This is §12.19.7's oscillation.
+  - The battery reads the deployed level, so it follows the swing.
+    QP2e10 is at a trough and passes the bar (1.06 ≤ 1.1). Its average
+    sits at the trajectory's middle and misses (1.71). QP0e10 reads 1.35
+    and QP0h 1.67.
+  - So QP2e10's pass is one draw from an oscillating trajectory. It is not
+    yet a result. The averages are the robust read, and they miss.
+- **Head to head the term costs nothing and adds nothing beyond replay.**
+  QP0 is level with RP0 (−0.29 and +0.13), and QP2 with RP2 (+0.17 and
+  +0.18). The unpaired differences have an SE of about 0.38. Every arm
+  clears the −0.49 bar by 12σ or more.
+- **On the standard battery the term helps several families beyond
+  replay:**
+  - speculative schmear 1.01 → 0.79;
+  - called-suit lead 0.34 → 0.23;
+  - over-trump 1.57 → 1.46.
+
+  Schmear and over-take are flat (within 0.04).
+- **The neighbours' bar.** On training rows, teammate untrumped is within
+  1.5 of its target (12.65) at QP2e10 (12.13). It is 1.6–2.0 over for
+  QP0e10 and the averages, and that excess is the same common level.
+  Held out (target 10.86), QP0h reads 10.37 and QP2h 11.45.
+
+**What follows.** The term fixed what it targets. The remaining failure is
+the head phase's oscillation, the orthogonal problem §12.20 set aside to
+fold in after the fit. W0 tests exactly that: the whole network, no head
+phase, and the rate annealed to zero. It is running now (`run_W.sh`,
+started 09:52), then Q0. The second seed (review item c) waits for W0's
+read, which decides between QP2 and W0.
