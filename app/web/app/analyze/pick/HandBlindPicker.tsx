@@ -102,19 +102,21 @@ export default function HandBlindPicker({
 
   const clear = (which: CardTarget) => set(which, [], null);
 
-  const targetButton = (which: CardTarget, label: string) => {
+  const targetBox = (which: CardTarget, label: string) => {
     const cards = display[which];
     const zoneLocked = locked[which];
+    // The whole box selects the target. Clicks on the header button (the
+    // keyboard and screen reader control), cards and Clear bubble up to it.
     return (
       <div
         className={`${styles.targetGroup} ${
           target === which ? styles.targetActive : ""
         }`}
+        onClick={() => setTarget(which)}
       >
         <button
           type="button"
           className={styles.targetButton}
-          onClick={() => setTarget(which)}
           aria-pressed={target === which}
         >
           <span className={styles.targetLabel}>{label}</span>
@@ -198,8 +200,8 @@ export default function HandBlindPicker({
   return (
     <div className={styles.picker}>
       <div className={styles.targets}>
-        {targetButton("hand", "Hand")}
-        {targetButton("blind", "Blind")}
+        {targetBox("hand", "Hand")}
+        {targetBox("blind", "Blind")}
       </div>
 
       <div className={styles.grid}>

@@ -24,12 +24,17 @@
   background: var(--an-sunk);
   border: 1px solid var(--an-rule);
   border-radius: 10px;
+  cursor: pointer;
   transition:
     border-color 0.15s ease,
     box-shadow 0.15s ease;
 }
 
-.targetActive {
+.targetGroup:hover {
+  border-color: var(--an-rule-strong);
+}
+
+.targetGroup.targetActive {
   border-color: var(--an-accent);
   box-shadow: 0 0 0 3px color-mix(in oklab, var(--an-accent) 14%, transparent);
 }
