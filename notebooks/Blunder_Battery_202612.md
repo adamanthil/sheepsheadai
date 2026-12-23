@@ -3450,3 +3450,73 @@ Readings:
   - the dose: a higher `--q-weight`, or a lower η with the term, on W0's
     recipe;
   - a second seed of W0, now the candidate recipe (review item c).
+
+#### 12.20.13 W0's second seed: the recipe reproduces (2026-12-22/23)
+
+`run_W1.sh` (code `e4f1cc63`, 19:54–23:59) ran W0s1: W0's flags with
+`--seed 1`, which also reseeds the holdout split, as L1 did. The user
+asked for both launches from this session. `run_1R.sh` (PID 39400) waited
+on it, and its generator has been running since 23:59 at about 0.08
+games a second, so about 24 hours for 7,000 games.
+
+Files: `run_W1.log`, `W1/arms.txt`, `fit_W0s1.txt`,
+`heldout_iter4_W0s1.txt`, `report_calledtrick_W1.txt`,
+`report_standard_W1.txt`, `h2h_W0s1*_vs_L0e10.json`.
+
+| Arm | Called-trick battery | Point fail | Head to head vs L0e10 |
+|---|---|---|---|
+| θ₀ | 0.96 | 0.22 | — |
+| W0e10 | 1.36 | 0.48 | +3.96 ± 0.27 |
+| W0h | 1.48 | 0.52 | +4.14 ± 0.27 |
+| W0s1e10 | 1.44 | 0.49 | +4.24 ± 0.27 |
+| W0s1h | 1.48 | 0.50 | +4.08 ± 0.27 |
+
+The battery's deployed rates (%), last defender / defender behind:
+- W0s1e10: fail 2.8 / 3.5, point fail 1.2 / 2.0;
+- W0s1h: fail 2.9 / 3.6, point fail 1.2 / 2.0;
+- for comparison, W0e10: fail 2.5 / 3.4, point fail 1.1 / 2.0.
+
+Held out on iteration 4 (fail-off %, then score missed ×1000, for
+defender behind / last defender / teammate untrumped / picker's side
+untrumped):
+
+| Arm | Fail-off | Score missed | Δ retilt |
+|---|---|---|---|
+| W0e10 | 4.42 / 4.51 / 13.41 / 22.12 | 6.67 / 5.92 / 13.12 / 10.57 | 3.02 |
+| W0s1e10 | 4.45 / 4.69 / 13.53 / 22.27 | 6.78 / 6.02 / 13.14 / 10.43 | 2.93 |
+| W0s1h | 4.53 / 4.88 / 13.81 / 22.78 | 6.66 / 6.03 / 13.17 / 10.42 | 2.73 |
+
+The standard battery (score missed per 100 deals; θ₀ / L0e10 / W0h /
+W0s1h):
+
+| Family | θ₀ | L0e10 | W0h | W0s1h |
+|---|---|---|---|---|
+| Over-trump | 1.94 | 1.63 | 1.34 | 1.38 |
+| Schmear | 0.40 | 0.35 | 0.30 | 0.28 |
+| Speculative schmear | 1.22 | 1.18 | 0.77 | 0.70 |
+| Over-take | 1.15 | 1.11 | 1.14 | 1.11 |
+| Trump lead | 0.50 | 0.35 | 0.15 | 0.14 |
+| Called-suit lead | 0.70 | 0.55 | 0.19 | 0.17 |
+
+Fit-check training rows (iteration 1's targets): defender behind
+7.63, 5.12, 6.10, 5.26, 6.17, 5.74 at e5–e10 (h 5.81); teammate untrumped
+14.59, 14.45, 15.29, 14.09, 15.06, 14.29 (h 14.68). Δ is 0.59 at e10 and
+0.27 for h, against iteration 1's targets only (§12.20.11's caveat holds).
+
+Readings:
+- **W0 reproduces.** Across the two seeds the called-trick battery spans
+  1.36–1.48 (e10 differs by 0.08, the averages by 0.00). Head to head
+  spans +3.96 to +4.24, and every standard family agrees within 0.07. The
+  seed spread under the annealed recipe is far below §12.7's 0.39 under
+  the pinned one.
+- **So W0's called-trick miss is real.** It is 0.40–0.52 over θ₀'s
+  0.96, about 1 point more fail-off at each seat. The restated bar fails
+  on both seeds.
+- **Everything else is a clear gain over L0e10 and θ₀:**
+  - +4.1 per 100 deals head to head (15σ);
+  - every standard family improves;
+  - the held-out neighbours are the best of any arm;
+  - held-out called-trick score missed is 6.7–6.8 against θ₀'s 8.42,
+    mostly through the choice of trump.
+- R1 against R3 (more examples at equal search cost) is the next read, in
+  about a day.
