@@ -737,9 +737,7 @@ class TreeSearch:
             self.network_rounds += 1
             self.network_states += len(group_states)
 
-            encoded = ctrl.encoder.encode_batch(
-                group_states, memory_in=memory_in, device=self._models.device
-            )
+            encoded = self._models.encode_rows(ctrl, group_states, memory_in)
             memory_out = encoded["memory_out"].detach()
             probs = masked_actor_probs(
                 ctrl,
@@ -1056,9 +1054,7 @@ class TreeSearch:
                 for sim in completers
             ]
             memory_in = torch.stack([sim.mem[seat - 1] for sim in completers])
-            encoded = ctrl.encoder.encode_batch(
-                states, memory_in=memory_in, device=self._models.device
-            )
+            encoded = self._models.encode_rows(ctrl, states, memory_in)
             memory_out = encoded["memory_out"].detach()
             for i, sim in enumerate(completers):
                 sim.mem[seat - 1] = memory_out[i]
@@ -1088,9 +1084,7 @@ class TreeSearch:
                     )
                 )
                 memory_rows.append(sim.mem[seat - 1])
-        encoded = ctrl.encoder.encode_batch(
-            states, memory_in=torch.stack(memory_rows), device=self._models.device
-        )
+        encoded = self._models.encode_rows(ctrl, states, torch.stack(memory_rows))
         memory_out = encoded["memory_out"].detach()
         n = len(completers)
         for seat in range(1, 6):
