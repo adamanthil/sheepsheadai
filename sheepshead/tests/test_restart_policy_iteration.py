@@ -84,10 +84,13 @@ def test_the_state_keeps_everything_but_the_policy_iteration():
 
 def test_the_config_gets_this_codes_policy_iteration_section():
     old = json.loads(ProgramConfig(run_name="r").to_json())
+    old["recipe"] = "2.0"  # the paused run's
     old["policy_iteration"] = {"games": 8000, "trunk_epochs": 6, "theta_0": None}
     old["league"]["max_generations"] = 7
     after = rpi.new_config(old)
     assert after["league"]["max_generations"] == 7  # other sections untouched
+    assert after["recipe"] == "2.1"
+    assert '+  "recipe": "2.1",' in rpi._diff(old, after, "config.json")
     pi = after["policy_iteration"]
     assert "games" not in pi and "trunk_epochs" not in pi
     assert pi["update_games"] == 7000 and pi["replicates"] == 1
@@ -118,6 +121,7 @@ def _fake_run(tmp_path, research=True):
     }
     (run / "program" / "state.json").write_text(json.dumps(state))
     config = json.loads(ProgramConfig(run_name="adopt_test_run").to_json())
+    config["recipe"] = "2.0"  # as the paused run's
     (run / "program" / "config.json").write_text(json.dumps(config))
     experiment = runs / "experiment"
     experiment.mkdir()
@@ -143,7 +147,7 @@ def _fake_run(tmp_path, research=True):
 
 
 def _adopted(run, runs):
-    archive = run / "pi_archive_202612"
+    archive = run / "pi_archive_2.0"
     assert (archive / "pi" / "iter1" / "targeted" / "corpus_0000.pt").exists()
     assert (archive / "program" / "pi_iter1.log").exists()
     assert not (run / "program" / "pi_iter1.log").exists()
@@ -161,6 +165,12 @@ def _adopted(run, runs):
     assert set(state["tripwires"]) == {"handoff"}
     config = json.loads((run / "program" / "config.json").read_text())
     assert config["policy_iteration"]["update_games"] == 7000
+    assert config["recipe"] == "2.1"
+    assert (
+        json.loads((archive / "program" / "config.json").read_text())["recipe"] == "2.0"
+    )
+    adopted = json.loads((update / "ADOPTED.json").read_text())
+    assert adopted["recipes"] == {"through_handoff": "2.0", "policy_iteration": "2.1"}
     journal = json.loads((archive / "journal.json").read_text())
     assert journal["done"] == list(rpi.STEPS)
     assert journal["links"][0][0] == str(link)

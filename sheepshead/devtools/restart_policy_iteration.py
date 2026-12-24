@@ -19,10 +19,11 @@ of 2026-12-24, section 5).
             fresh game would. Selecting games by their hand is upstream of
             that draw. The source corpus is not touched.
   adopt     Archive the run's policy iteration (pi/, its logs and panel
-            reads, state.json and config.json) into pi_archive_<tag>/,
+            reads, state.json and config.json) into pi_archive_2.0/,
             clear the policy-iteration part of state.json and its
             iteration tripwires, rewrite config.json's policy_iteration
-            section to this code's defaults, and install the researched
+            section to this code's defaults and its recipe to this
+            code's (2.1), and install the researched
             corpus as pi/iter1/update1/corpus with the record the
             orchestrator checks it by. Prints the plan and the diffs and
             changes nothing without --apply. Refuses while any process has
@@ -63,10 +64,13 @@ from sheepshead.rl.corpus_rows import load_shard, shard_paths
 from sheepshead.search.decisions import infer_head
 from sheepshead.training import distill_corpus
 from sheepshead.training.distill_corpus import file_sha16
-from sheepshead.training.program_config import PolicyIterationConfig
+from sheepshead.training.program_config import RECIPE, PolicyIterationConfig
 from sheepshead.training.run_training_program import SEARCH_SETTINGS
 
-PI_ARCHIVE_TAG = "202612"
+# The recipe the archived policy iteration ran under; everything before
+# the handoff (bootstrap, oracle, league, theta_0) is shared with it.
+ARCHIVED_RECIPE = "2.0"
+PI_ARCHIVE = f"pi_archive_{ARCHIVED_RECIPE}"
 
 
 # --------------------------------------------------------------------------- #
@@ -266,8 +270,10 @@ def cleared_state(state: dict) -> dict:
 
 def new_config(config: dict) -> dict:
     """``config`` with its policy_iteration section set to this code's
-    defaults, keeping the fields that start the phase."""
+    defaults, keeping the fields that start the phase, and naming this
+    code's recipe (the relaunch refuses the archived one's)."""
     out = json.loads(json.dumps(config))
+    out["recipe"] = RECIPE
     defaults = asdict(PolicyIterationConfig())
     old = config.get("policy_iteration", {})
     for key in ("theta_0", "league_dir", "bidding_first"):
@@ -358,7 +364,7 @@ def _plan_adoption(
     the problems that block it."""
     pi_dir = os.path.join(run_dir, "pi")
     program = os.path.join(run_dir, "program")
-    archive = os.path.join(run_dir, f"pi_archive_{PI_ARCHIVE_TAG}")
+    archive = os.path.join(run_dir, PI_ARCHIVE)
     with open(os.path.join(program, "state.json")) as f:
         state = json.load(f)
     theta0 = state["league"]["handoff"]["checkpoint"]
@@ -421,9 +427,7 @@ def _plan_adoption(
 
 def _describe(journal: dict) -> list[str]:
     program = os.path.join(journal["run"], "program")
-    archive_program = os.path.join(
-        journal["run"], f"pi_archive_{PI_ARCHIVE_TAG}", "program"
-    )
+    archive_program = os.path.join(journal["run"], PI_ARCHIVE, "program")
     with open(os.path.join(program, "state.json")) as f:
         state = json.load(f)
     with open(os.path.join(program, "config.json")) as f:
@@ -460,7 +464,7 @@ def _run_step(step: str, journal: dict) -> None:
     finishes what is left."""
     run = journal["run"]
     program = os.path.join(run, "program")
-    archive_program = os.path.join(run, f"pi_archive_{PI_ARCHIVE_TAG}", "program")
+    archive_program = os.path.join(run, PI_ARCHIVE, "program")
     if step == "copies":
         for src, dst in journal["copies"]:
             if not os.path.exists(dst):
@@ -508,6 +512,14 @@ def _run_step(step: str, journal: dict) -> None:
                 "theta_0": theta0,
                 "theta_0_sha16": file_sha16(theta0),
                 "research": journal["research"],
+                "recipes": {
+                    "through_handoff": ARCHIVED_RECIPE,
+                    "policy_iteration": RECIPE,
+                },
+                "recipes_note": f"bootstrap, oracle, league and theta_0 ran under "
+                f"recipe {ARCHIVED_RECIPE} and are shared; the policy iteration "
+                f"from this corpus runs under {RECIPE}. {ARCHIVED_RECIPE}'s own "
+                f"policy iteration is in {PI_ARCHIVE}/",
                 "note": "equal in distribution, not draw-identical, to what this "
                 "code would search from scratch: the action table's widening "
                 "changes torch's sampled plays; every search along the stored "
@@ -532,7 +544,7 @@ def adopt(
     """Plan or carry out the adoption (see the module docstring). Its journal
     is written into the archive before anything moves, and --apply finishes
     an adoption an earlier --apply left part done."""
-    archive = os.path.join(run_dir, f"pi_archive_{PI_ARCHIVE_TAG}")
+    archive = os.path.join(run_dir, PI_ARCHIVE)
     journal_path = os.path.join(archive, "journal.json")
     runs_root = runs_root or os.path.dirname(os.path.realpath(run_dir))
     if os.path.exists(journal_path):
