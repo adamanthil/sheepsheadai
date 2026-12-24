@@ -1307,3 +1307,53 @@ def test_each_update_records_its_check_and_sharpness(tmp_path, monkeypatch):
     urec = rec["updates"]["1"]
     assert urec["check"]["all"]["in"] == 0.1 and urec["check"]["all"]["prev"] == 0.1
     assert urec["sharpness"]["bidding_kl_out_in"] == {"pick": 0.001}
+
+
+def _through_iteration_two(p):
+    """Every update of iterations 1 and 2 through the fake stages."""
+    _touch("theta.pt")
+    p._run = FakeStages(p)
+    _earlier_updates(p, 3)
+    return p.state["policy_iteration"]["iterations"]
+
+
+def test_a_finished_update_is_checked_against_the_window_it_trained_on(
+    tmp_path, monkeypatch, capsys
+):
+    """Cutting window_games after iteration 2: its finished updates keep
+    their windows (their files still checked), and the change is logged."""
+    p = _program(tmp_path, monkeypatch)
+    iterations = _through_iteration_two(p)
+    capsys.readouterr()
+    p.cfg.policy_iteration.window_games = p.cfg.policy_iteration.update_games
+    p._run = fake = FakeStages(p)
+    p.run_update(2, 3, iterations["2"]["updates"]["3"]["policy_in"], iterations["2"])
+    assert fake.calls == []
+    assert "iter 2 update 3 distill ran with window 3 entries; config now 0" in (
+        capsys.readouterr().out
+    )
+    # A window chunk changed under a finished update is still a review.
+    _touch(
+        os.path.join(p.paths.update_dir(2, 1), "targeted", "manifest.json"), "edited"
+    )
+    with pytest.raises(
+        NeedsReview, match="distill was built from other inputs .*window"
+    ):
+        p.run_update(
+            2, 3, iterations["2"]["updates"]["3"]["policy_in"], iterations["2"]
+        )
+
+
+def test_a_window_changed_inside_an_update_is_a_review(tmp_path, monkeypatch):
+    p = _program(tmp_path, monkeypatch)
+    iterations = _through_iteration_two(p)
+    up_dir = p.paths.update_dir(2, 3)
+    for done in ("distill_best.json", "sharpness.json"):
+        os.remove(os.path.join(up_dir, done))
+    p.cfg.policy_iteration.window_games = p.cfg.policy_iteration.update_games
+    with pytest.raises(
+        NeedsReview, match="distill was started with other settings .*window"
+    ):
+        p.run_update(
+            2, 3, iterations["2"]["updates"]["3"]["policy_in"], iterations["2"]
+        )

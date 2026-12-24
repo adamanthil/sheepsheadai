@@ -778,7 +778,16 @@ class Program(ProgramRun):
 
         best_path = os.path.join(up_dir, "distill_best.json")
         window = self._window(k, j)
-        for d in window.replay + window.retention:
+        now = window.replay + window.retention
+        # The data hashes are of the window the distill recorded (its files
+        # must not have changed); its settings hold the window too, so a
+        # finished update keeps the one it trained on when window_games
+        # changes, and one still in progress must have the config's.
+        recorded = self._recorded_settings(up_dir, "distill")
+        ran = recorded if recorded and "window" in recorded else None
+        window_dirs = ran["window"] if ran else now
+        exclude = ran["exclude"] if ran else window.exclude
+        for d in window_dirs:
             if not os.path.exists(os.path.join(d, "manifest.json")):
                 raise NeedsReview(f"{name}: its window's {d} has no targets")
         distill_cmd = stages.distill(self.cfg, u, policy, corpus_dir, up_dir, window)
@@ -786,17 +795,20 @@ class Program(ProgramRun):
             "policy": policy_sha,
             "targets": file_sha16(targeted),
             "window": [
-                file_sha16(os.path.join(d, "manifest.json"))
-                for d in window.replay + window.retention
+                file_sha16(os.path.join(d, "manifest.json")) for d in window_dirs
             ],
-            "exclude": [file_sha16(path) for path in window.exclude],
+            "exclude": [file_sha16(path) for path in exclude],
+        }
+        distill_settings = _flag_settings(distill_cmd[3:]) | {
+            "window": now,
+            "exclude": window.exclude,
         }
         if self._step_done(
             name,
             up_dir,
             "distill",
             distill_data,
-            _flag_settings(distill_cmd[3:]),
+            distill_settings,
             best_path,
             finished,
         )[0]:
@@ -918,6 +930,14 @@ class Program(ProgramRun):
         if problems:
             raise NeedsReview(f"{name}: {manifest}: " + "; ".join(problems))
 
+    def _recorded_settings(self, up_dir: str, step: str) -> dict | None:
+        """The settings ``step`` of the update in ``up_dir`` recorded."""
+        path = os.path.join(up_dir, f"{step}.inputs.json")
+        if not os.path.exists(path):
+            return None
+        with open(path) as f:
+            return json.load(f)["settings"]
+
     def _step_done(
         self,
         name: str,
@@ -972,10 +992,12 @@ class Program(ProgramRun):
                     + " (an update keeps its settings until it finishes)"
                 )
             for key in changed:
-                self.log(
-                    f"{name} {step} ran with {key} {ran.get(key)!r}; config now "
-                    f"{settings.get(key)!r}"
-                )
+                was, now = ran.get(key), settings.get(key)
+                if isinstance(was, list) and isinstance(now, list):
+                    was, now = f"{len(was)} entries", f"{len(now)}"
+                else:
+                    was, now = repr(was), repr(now)
+                self.log(f"{name} {step} ran with {key} {was}; config now {now}")
         if os.path.exists(done_path):
             if recorded is None:
                 raise NeedsReview(f"{done_path} exists with no record of its inputs")
