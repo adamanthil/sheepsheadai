@@ -62,6 +62,25 @@ echo $! > runs/202611_recall_v2/orchestrator.pid
 Do not `uv sync` while a run is live: the stages are started from the same
 environment for weeks.
 
+A long run therefore gets a worktree of its own, on a branch of the same
+name, with its own `.venv` and model files; only `runs/` is shared, linked
+to the main clone's so every run directory stays in one place. A worktree
+that links the main clone's `.venv` is not enough: a `uv sync` in the main
+clone would change the live run. For the 2.1 run, from the main clone
+once the code is merged:
+
+```bash
+git worktree add -b sheepsheadai-2.1-run ../sheepsheadai-2.1-run main
+cd ../sheepsheadai-2.1-run
+ln -s ../sheepsheadai/runs runs
+uv sync --frozen --extra dev                          # its own .venv, from uv.lock
+cp ../sheepsheadai/models/*.pt models/                # or: uv run python -m sheepshead.eval.fetch_models
+uv run --frozen pytest sheepshead/tests -m "not slow" # the tree it will run
+```
+
+Then launch from that worktree as above. Paths the orchestrator records are
+relative to it (`runs/...`), so they resolve the same from the main clone.
+
 ### Watching a run
 
 ```bash
