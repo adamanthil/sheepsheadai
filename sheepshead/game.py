@@ -269,6 +269,17 @@ def get_callable_cards(hand):
     return [k for k in CALLED_KINGS if k not in hand]
 
 
+def cards_a_call_proves_held(called_card):
+    """The cards the picker must have held to call ``called_card``
+    (``get_callable_cards``): every fail ace for a 10, every fail ace and
+    10 for a King, nothing for an ace."""
+    if called_card in CALLED_10S:
+        return list(CALLED_ACES)
+    if called_card in CALLED_KINGS:
+        return CALLED_ACES + CALLED_10S
+    return []
+
+
 def get_trick_points(trick):
     points = 0
     for card in trick:

@@ -35,6 +35,7 @@ from sheepshead.game import (
     UNDER_CARD_ID,
     UNDER_TOKEN,
     called_card_takes_suit,
+    cards_a_call_proves_held,
     filter_by_suit,
     get_callable_cards,
     get_card_points,
@@ -249,6 +250,24 @@ class TestCallableCards:
             hand = [*aces, *five]
             calls = get_callable_cards(hand)
             assert calls and not set(calls) & set(hand)
+
+    def test_a_call_proves_only_cards_its_hand_held(self):
+        """What a call proves the picker held (used to deal search worlds) is
+        in every hand that can make it, and nothing for an ace call."""
+        rng = random.Random(0)
+        aces = ["AC", "AS", "AH"]
+        tens = ["10C", "10S", "10H"]
+        rest = [c for c in DECK if c not in aces + tens]
+        for _ in range(3000):
+            hand = rng.sample(DECK, 8)
+            if rng.random() < 0.5:  # many three-ace hands, some with the 10s
+                extra = tens if rng.random() < 0.3 else []
+                hand = aces + extra + rng.sample(rest, 5 - len(extra))
+            for call in get_callable_cards(hand):
+                card = call.split()[0]
+                proven = cards_a_call_proves_held(card)
+                assert set(proven) <= set(hand)
+                assert bool(proven) == (card not in CALLED_ACES)
 
     def test_pure_trump_hand_gets_all_unders(self):
         hand = ["QC", "QS", "QH", "QD", "JC", "JS", "JH", "JD"]

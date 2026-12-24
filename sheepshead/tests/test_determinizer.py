@@ -9,16 +9,19 @@ import pytest
 from sheepshead.game import (
     ACTION_IDS,
     ACTIONS,
+    DECK,
     PARTNER_BY_CALLED_ACE,
     PARTNER_BY_JD,
     UNDER_TOKEN,
     Game,
+    cards_a_call_proves_held,
     get_card_suit,
     turns,
 )
 from sheepshead.search.decisions import is_private_decision
 from sheepshead.search.determinizer import Determinizer
 from sheepshead.search.world_pool import deal_world, hand_steps
+from sheepshead.tests.game_test_utils import make_game
 
 
 def _play_nodes(mode, seeds):
@@ -118,3 +121,60 @@ def test_discard_options_fit_the_record():
             unders += game.is_called_under
             voids += bool(void_suits)
     assert unders and voids
+
+
+def _three_ace_nodes(seeds, tens):
+    """Play decisions of random hands whose seat 1 holds every fail ace
+    (and every fail 10 too when ``tens``), picks, and so calls a 10 or a
+    King: (rng, game, observer, public record)."""
+    held = ["AC", "AS", "AH"] + (["10C", "10S", "10H"] if tens else [])
+    rest = [card for card in DECK if card not in held]
+    for seed in range(seeds):
+        rng = random.Random(seed)
+        cards = rest[:]
+        rng.shuffle(cards)
+        six = held + cards[: 6 - len(held)]
+        cards = cards[6 - len(held) :]
+        game = make_game(
+            [six] + [cards[6 * i : 6 * i + 6] for i in range(4)], cards[24:]
+        )
+        public: list[tuple[int, int]] = []
+        for player, valid in turns(game):
+            names = {ACTIONS[action_id - 1] for action_id in valid}
+            if any(name.startswith("PLAY ") for name in names) and game.called_card:
+                yield rng, game, player.position, public
+            action_id = (
+                ACTION_IDS["PICK"] if "PICK" in names else rng.choice(sorted(valid))
+            )
+            if "ALONE" in names:
+                action_id = rng.choice(sorted(set(valid) - {ACTION_IDS["ALONE"]}))
+            if not is_private_decision(valid):
+                public.append((player.position, action_id))
+            player.act(action_id)
+
+
+@pytest.mark.parametrize("tens", [False, True], ids=["called-10", "called-King"])
+def test_a_10_or_king_call_deals_the_picker_what_it_proves(tens):
+    """Every deal fits the record and gives the picker's eight the cards its
+    call proves it held (cards_a_call_proves_held), in its hand or its
+    discards. Rejection alone found a deal after a King call in about one
+    attempt of ten."""
+    nodes = buried = 0
+    calls = set()
+    for rng, game, observer, public in _three_ace_nodes(60, tens):
+        if observer == game.picker:
+            continue
+        proven = cards_a_call_proves_held(game.called_card)
+        # The blind can complete the 10s, and then seat 1 calls a King.
+        assert len(proven) in ((6,) if tens else (3, 6))
+        calls.add(len(proven))
+        determinizer = Determinizer(game, observer, max_tries=50)
+        for _ in range(3):
+            deal = determinizer.deal(rng)
+            assert _illegal_step(game, deal, public, observer) is None
+            eight = deal["initial_hands"][game.picker] + deal["blind"]
+            assert set(proven) <= set(eight)
+            buried += bool(set(proven) & set(deal["bury"]))
+        nodes += 1
+    assert nodes > 300 and buried
+    assert 6 in calls if tens else 3 in calls

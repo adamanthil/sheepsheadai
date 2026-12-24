@@ -18,6 +18,7 @@ from sheepshead.game import (
     PARTNER_BY_CALLED_ACE,
     UNDER_TOKEN,
     Game,
+    cards_a_call_proves_held,
     filter_by_suit,
     get_callable_cards,
     get_card_suit,
@@ -48,7 +49,9 @@ class Determinizer:
     * the called card's holder must play it when its suit is led, and may lead
       no other card of that suit;
     * the picker may not throw off its last card of the called suit before
-      that suit is led."""
+      that suit is led;
+    * a 10 or King call proves the picker held every fail ace (and, for a
+      King, every fail 10)."""
 
     def __init__(self, game: Game, observer: int, max_tries: int = 2000):
         self._game = game
@@ -71,6 +74,18 @@ class Determinizer:
             and not game.partner
             and game.called_card in self._unseen
             else None
+        )
+        # The unseen cards the call proves were among the picker's eight.
+        self._picker_proven = (
+            [
+                card
+                for card in cards_a_call_proves_held(game.called_card)
+                if card in self._unseen
+            ]
+            if game.partner_mode_flag == PARTNER_BY_CALLED_ACE
+            and game.picker
+            and game.picker != observer
+            else []
         )
 
     def deal(self, rng) -> Deal:
@@ -265,9 +280,22 @@ class Determinizer:
             forced[rng.choice(candidates)] = called
             pool.remove(called)
 
+        # Cards the call proves the picker held sit out the other seats'
+        # draws, then join the picker's: its hand or its discards. Waiting
+        # for rejection to put them there fails nearly every try after a
+        # King call (all six aces and 10s).
+        proven = self._picker_proven
+        seats = self._seats
+        if proven:
+            pool = [card for card in pool if card not in proven]
+            seats = [seat for seat in seats if seat != picker] + [picker]
+
         # Deal each hidden seat its current hand, respecting voids.
         dealt = {}
-        for seat in self._seats:
+        for seat in seats:
+            if proven and seat == picker:
+                pool = pool + proven
+                rng.shuffle(pool)
             seeded = [forced[seat]] if seat in forced else []
             drawn, pool = self._draw_avoiding(
                 pool, self._counts[seat] - len(seeded), self.voids[seat]
