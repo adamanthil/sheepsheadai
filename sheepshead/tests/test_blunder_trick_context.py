@@ -6,6 +6,7 @@ import random
 from sheepshead.eval.blunder_battery.trick_context import trick_context
 from sheepshead.game import (
     ACTION_LOOKUP,
+    DECK,
     PARTNER_BY_CALLED_ACE,
     PARTNER_BY_JD,
     TRUMP,
@@ -17,8 +18,10 @@ from sheepshead.tests.game_test_utils import act, make_game, run_script
 from sheepshead.tests.test_game_scenarios import (
     BLIND_A,
     BLIND_B,
+    BLIND_K,
     HANDS_A,
     HANDS_B,
+    HANDS_K,
     TRICKS_A,
     play_trick,
 )
@@ -140,3 +143,41 @@ def test_the_winner_agrees_with_the_engine_on_random_play():
                     assert wins == won, (mode, seed, trick, ctx)
                     checked += 1
     assert checked > 500
+
+
+def test_a_called_king_takes_its_suit_the_first_time():
+    game = make_game(HANDS_K, BLIND_K)
+    run_script(game, [(1, "PICK"), (1, "CALL KH"), (1, "BURY AC"), (1, "BURY AS")])
+    run_script(game, [(1, "PLAY 10H"), (2, "PLAY KH")])
+    ctx = trick_context(game, game.players[2])
+    assert ctx is not None
+    assert (ctx.led_suit, ctx.winner, ctx.winning_card) == ("H", 2, "KH")
+    assert not ctx.would_win("8H")
+
+
+def test_the_winner_agrees_with_the_engine_after_a_king_call():
+    """Random play from deals that give seat 1 every fail ace and 10, so
+    that it calls a King (test_game_rules.TestKingCallGames)."""
+    held = HANDS_K[0]
+    rest = [c for c in DECK if c not in held]
+    checked = 0
+    for seed in range(150):
+        rng = random.Random(seed)
+        cards = rest[:]
+        rng.shuffle(cards)
+        game = make_game(
+            [held] + [cards[6 * i : 6 * i + 6] for i in range(4)], cards[24:]
+        )
+        act(game, 1, "PICK")
+        for player, valid in turns(game):
+            ctx = trick_context(game, player)
+            action = rng.choice(sorted(valid))
+            trick = game.current_trick
+            card = ACTION_LOOKUP[action][5:]
+            wins = ctx.would_win(card) if ctx is not None and ctx.plays else None
+            last = ctx is not None and not ctx.seats_after
+            player.act(action)
+            if last and wins is not None:
+                assert wins == (game.trick_winners[trick] == player.position), seed
+                checked += 1
+    assert checked > 400
