@@ -6,7 +6,7 @@ import type {
   TableStateMsg,
   TableView,
 } from "../../../../lib/types";
-import { parseCard } from "../../../../lib/ds";
+import { cardName } from "../../../../lib/ds";
 import { gameModeLabel, scoringModeLabel } from "../../../../lib/rules";
 import { nameForSeat } from "../utils/seatMath";
 import { relSeat } from "./seatLayout";
@@ -17,13 +17,6 @@ import { listNames, livePlaces, placeAtSeat } from "../../../../lib/places";
 
 export type PhaseLabelKind =
   "pick" | "bury" | "call" | "under" | "setup" | "play" | "done";
-
-const SUIT_NAME: Record<string, string> = {
-  C: "Clubs",
-  S: "Spades",
-  H: "Hearts",
-  D: "Diamonds",
-};
 
 export function rulesBadgeText(
   rules: Record<string, unknown> | undefined,
@@ -49,11 +42,8 @@ export function buildCallOptions(
     if (label.startsWith("CALL ")) {
       const rest = label.slice(5); // e.g. "AC" or "AC UNDER"
       const [code, ...mods] = rest.split(" ");
-      const { rank, suit } = parseCard(code);
       const under = mods.includes("UNDER");
-      const display = suit
-        ? `${rank === "A" ? "Ace" : rank} of ${SUIT_NAME[suit] ?? suit}${under ? " (under)" : ""}`
-        : label;
+      const display = `${cardName(code)}${under ? " (under)" : ""}`;
       out.push({ actionId: aid, label, code, display });
     } else if (label === "ALONE") {
       out.push({ actionId: aid, label, code: null, display: "Go alone" });
