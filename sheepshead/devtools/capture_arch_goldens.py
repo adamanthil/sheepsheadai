@@ -224,9 +224,27 @@ def compare_arch(golden: dict, current: dict) -> list:
         elif name not in c_out:
             problems.append(f"output {name}: gone (in golden only)")
         elif not torch.equal(g_out[name], c_out[name]):
-            diff = (g_out[name].double() - c_out[name].double()).abs().max().item()
-            problems.append(f"output {name}: values drifted (max abs diff {diff:g})")
+            problems.append(f"output {name}: {_drift(g_out[name], c_out[name])}")
     return problems
+
+
+def _drift(golden: torch.Tensor, current: torch.Tensor) -> str:
+    """How two unequal outputs differ. A changed shape is reported with how
+    the part both shapes share compares (an action table that grows at its
+    end leaves the old columns to check)."""
+
+    def gap(a: torch.Tensor, b: torch.Tensor) -> str:
+        if torch.equal(a, b):
+            return "bit-identical"
+        return f"max abs diff {(a.double() - b.double()).abs().max().item():g}"
+
+    if golden.shape == current.shape:
+        return f"values drifted ({gap(golden, current)})"
+    shapes = f"shape {tuple(golden.shape)} -> {tuple(current.shape)}"
+    if golden.dim() != current.dim():
+        return shapes
+    shared = tuple(slice(0, min(g, c)) for g, c in zip(golden.shape, current.shape))
+    return f"{shapes}; the shared part is {gap(golden[shared], current[shared])}"
 
 
 def main() -> int:
