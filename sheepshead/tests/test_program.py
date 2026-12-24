@@ -950,9 +950,9 @@ def test_the_final_phase_reads_the_release_under_the_reference_sampling(
 
 def test_a_config_file_must_be_for_this_recipe(tmp_path):
     good = json.loads(ProgramConfig(run_name="x").to_json())
-    assert good["recipe"] == "2.0"
+    assert good["recipe"] == "2.1"
     # Fields left out take their defaults.
-    partial = ProgramConfig.from_dict({"recipe": "2.0", "league": {"h2h_deals": 7}})
+    partial = ProgramConfig.from_dict({"recipe": "2.1", "league": {"h2h_deals": 7}})
     assert partial.league.h2h_deals == 7 and partial.oracle.shadow_until == 200_000
     # 1.0's saved config names no recipe: it must not be filled in with
     # this recipe's defaults.
@@ -960,15 +960,19 @@ def test_a_config_file_must_be_for_this_recipe(tmp_path):
         ProgramConfig.from_dict(
             {"run_name": "202609_recall_rc", "arch": "perceiver-recall"}
         )
+    # 2.0's config (the paused run's, before its policy iteration was
+    # restarted) names the tag of the code that ran it.
+    with pytest.raises(ValueError, match=r"recipe '2.0'.*pipeline-2.0"):
+        ProgramConfig.from_dict({**good, "recipe": "2.0"})
     with pytest.raises(ValueError, match="recipe '3.0'"):
         ProgramConfig.from_dict({**good, "recipe": "3.0"})
     # A knob this recipe dropped, or a typo, at any depth.
     with pytest.raises(ValueError, match="policy_iteration.committee_act_frac"):
         ProgramConfig.from_dict(
-            {"recipe": "2.0", "policy_iteration": {"committee_act_frac": 1.0}}
+            {"recipe": "2.1", "policy_iteration": {"committee_act_frac": 1.0}}
         )
     with pytest.raises(ValueError, match="unknown config field.*leauge"):
-        ProgramConfig.from_dict({"recipe": "2.0", "leauge": {}})
+        ProgramConfig.from_dict({"recipe": "2.1", "leauge": {}})
     path = tmp_path / "old.json"
     path.write_text(json.dumps({"run_name": "old"}))
     with pytest.raises(SystemExit, match="pipeline-1.0"):

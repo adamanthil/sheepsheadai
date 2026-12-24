@@ -29,11 +29,13 @@ to start while a file named in `final.references`, `league.panel` or
 
 `uv run training-program` runs the whole program from one configuration tree
 (`sheepshead/training/program_config.py`). The defaults are the
-pre-registered run: since November 2026 the 2.0 retrain on
-`perceiver-recall-v2` (Sheepshead 2.0 Plan notebook). The code that ran
-1.0 is at the tag `pipeline-1.0`; its configuration,
-`runs/202609_recall_rc/program/config.json`, loads there and is refused
-here.
+pre-registered run: the 2.0 retrain on `perceiver-recall-v2` (Sheepshead
+2.0 Plan notebook), its policy iteration restarted in December 2026 on
+rolling updates as recipe 2.1 (Sheepshead 2.1 Plan notebook). Bootstrap,
+oracle and league are 2.0's and shared; "2.0" alone now means the paused
+run's policy iteration (θ₁ to θ₄). The code that ran 2.0 is at the tag
+`pipeline-2.0`, and the code that ran 1.0 at `pipeline-1.0`. Each run's
+configuration loads at its tag and is refused here.
 
 ```bash
 uv run training-program --run-name 202611_recall_v2             # the pre-registered run
@@ -42,7 +44,7 @@ uv run training-program --dry-run --run-name 202611_recall_v2   # print the conf
 ```
 
 `--config` takes JSON shaped like `ProgramConfig`. It must name the recipe
-this tree runs (`"recipe": "2.0"`); fields it leaves out keep their
+this tree runs (`"recipe": "2.1"`); fields it leaves out keep their
 defaults, and a field that does not exist is an error. `--stop-after bootstrap`, `--stop-after oracle`, `--stop-after
 iter<k>.update<j>.<corpus|targets|distill>` or `--stop-after
 iter<k>.<cert|bidding>` pauses at that boundary; re-run without it to
@@ -486,6 +488,8 @@ In `notebooks/`:
 - [Sheepshead_2.0_Plan_202611.md](../notebooks/Sheepshead_2.0_Plan_202611.md):
   the 2.0 run. The four changes in §1–§4, gates, tripwires and the release
   criterion in §5, the launch runbook in §8.
+- [Sheepshead_2.1_Plan_202612.md](../notebooks/Sheepshead_2.1_Plan_202612.md):
+  2.1, the policy iteration restarted on rolling updates.
 - [Training_Program_Redesign_202609.md](../notebooks/Training_Program_Redesign_202609.md):
   the program. Phases in §4, stop rules and gates in §5, decision log in §0.
 - [CE_Teacher_Design_202608.md](../notebooks/CE_Teacher_Design_202608.md):

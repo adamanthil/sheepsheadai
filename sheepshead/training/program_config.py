@@ -5,13 +5,16 @@ orchestrator runs and the pre-registration artifact it writes next to its
 state.
 
 Every number here is a decision recorded in the notebooks; the defaults ARE
-the pre-registered run, which since 2026-11 is the 2.0 retrain on
-``perceiver-recall-v2``. The 1.0 run's own configuration is the
+the pre-registered run: the 2.0 retrain on ``perceiver-recall-v2``, its
+policy iteration restarted in 2026-12 on rolling updates as recipe 2.1
+(Sheepshead_2.1_Plan_202612; bootstrap, oracle and league are 2.0's,
+shared). The 1.0 run's own configuration is the
 ``config.json`` beside its state (``runs/202609_recall_rc/program``); a
 config file written before a field existed takes the field's default here,
 and the recipe code 1.0 ran that 2.0 dropped (committee acting, the
 advantage model and its blend) is gone from the tree: 1.0 is reproduced
-from the tag ``pipeline-1.0``. ``ProgramConfig.smoke_config()`` scales everything to a
+from the tag ``pipeline-1.0``, and 2.0's policy iteration from
+``pipeline-2.0``. ``ProgramConfig.smoke_config()`` scales everything to a
 minutes-long end-to-end check of the same code paths.
 """
 
@@ -25,10 +28,10 @@ from sheepshead.training.stop_rules import AuxReadinessConfig
 
 # The recipe this tree runs. A config file must name it: the fields of a
 # file written for another recipe do not mean here what they meant there
-# (1.0's file would otherwise be filled in with 2.0's defaults), and the
-# code that ran the other recipe is at its tag.
-RECIPE = "2.0"
-RECIPE_TAGS = {"1.0": "pipeline-1.0"}
+# (1.0's file would otherwise be filled in with this tree's defaults), and
+# the code that ran the other recipe is at its tag.
+RECIPE = "2.1"
+RECIPE_TAGS = {"1.0": "pipeline-1.0", "2.0": "pipeline-2.0"}
 
 
 @dataclass
