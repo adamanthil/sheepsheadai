@@ -6,6 +6,7 @@ Model-free: uses freshly initialized agents and tiny pools."""
 from __future__ import annotations
 
 import random
+import zlib
 
 import numpy as np
 import pytest
@@ -495,3 +496,30 @@ def test_a_grown_pool_leaves_the_iterations_alone(monkeypatch):
     assert result["n_iter"] == 64
     assert sum(result["root_n"].values()) <= 32
     assert not missing
+
+
+def test_a_world_holds_each_hand_in_deck_order_seeded_as_dealt():
+    """Shuffling a dealt hand gives the same world: every hand is held in
+    deck order, so the seats' observations repeat across worlds. The world's
+    random numbers are still seeded from the hands as dealt."""
+    from sheepshead.game import DECK
+    from sheepshead.search.determinizer import Deal
+
+    game = Game(seed=11)
+    cards = DECK[:]
+    random.Random(3).shuffle(cards)
+    hands = {seat: cards[6 * (seat - 1) : 6 * seat] for seat in range(1, 6)}
+    deal = Deal(initial_hands=hands, blind=cards[30:], bury=[], under_card=None)
+    rng = random.Random(4)
+    shuffled = {seat: rng.sample(hand, len(hand)) for seat, hand in hands.items()}
+    world = deal_world(game, deal)
+    again = deal_world(game, Deal(**{**deal, "initial_hands": shuffled}))
+    for seat in range(1, 6):
+        held = world.players[seat - 1].hand
+        assert held == sorted(hands[seat], key=DECK.index)
+        assert again.players[seat - 1].hand == held
+        assert world.players[seat - 1].initial_hand == held
+    as_dealt = [hands[seat] for seat in range(1, 6)]
+    seed = zlib.crc32(repr((as_dealt, deal["blind"])).encode())
+    reference = Game(partner_selection_mode=game.partner_mode_flag, seed=seed)
+    assert world.rng.random() == reference.rng.random()
