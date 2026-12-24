@@ -48,6 +48,15 @@ There are a total of 120 points in the deck.
 
 Partners are determined either by the person who has the Jack of Diamonds in their hand in Jack of Diamonds partner mode or by the person who has the called card in their hand in called ace mode. In the called ace variant, the picker _must_ have another fail card of the same suit as the called card in hand after burying the blind.
 
+In called ace mode the picker calls, after taking the blind, the first of these it can:
+
+1. A fail ace it does not hold, of a suit it holds a fail card of.
+2. A fail ace it does not hold, of a suit it is void in, with an under: the picker sets one card face down to play for that suit when it is led.
+3. Holding all three fail aces, a fail 10 it does not hold.
+4. Holding all three fail aces and 10s, a fail King it does not hold. At least one always is.
+
+A card in the picker's hand is never callable. The first time the called suit is led, the called card takes the trick over every other card of that suit unless it is trumped, so a called 10 or King beats the picker's ace. After that it ranks as usual.
+
 The picker always has the option to call "Alone" instead of a partner, meaning they play by themselves 1 vs 4 against the other players.
 
 
