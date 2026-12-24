@@ -235,6 +235,16 @@ class RunTable:
             return None
         return json.loads(config.read_text()).get("recipe")
 
+    def handoff_episodes(self) -> int | None:
+        """The league episodes behind the run's policy iteration: its
+        handoff generation's, as a league generation row counts them. The
+        iteration and release rows carry it, as the fresh run's do."""
+        state = self.directory / "state.json"
+        if not state.exists():
+            return None
+        handoff = json.loads(state.read_text()).get("league", {}).get("handoff")
+        return None if not handoff else int(handoff["generation"]) * 1_000_000
+
 
 V2_RUN = Path("runs/202611_recall_v2/program")
 V2_ARCHIVE = Path("runs/202611_recall_v2/pi_archive_2.0/program")
@@ -288,11 +298,13 @@ def _describe(point: str, recipe: str | None = None) -> tuple[str | None, int | 
 
 def table_rows(t: RunTable) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
-    recipe = t.recipe()
+    recipe, handoff = t.recipe(), t.handoff_episodes()
     for r in read_panel_reads(t.directory / TABLE_NAME):
         if t.phases is not None and _phase(r["point"]) not in t.phases:
             continue
         suffix, episodes = _describe(r["point"], recipe)
+        if _phase(r["point"]) in ("iter", "final"):
+            episodes = handoff
         if suffix is None or not t.agent_prefix:
             agent, episodes = r["point"], None
         else:

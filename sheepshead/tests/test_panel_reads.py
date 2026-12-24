@@ -101,6 +101,7 @@ def test_reference_rows_name_program_points_and_keep_both_seatings(tmp_path):
     got = {(r["agent"], r["deal_hash"]): r for r in rows}
     assert got[("r league gen 3", "a" * 12)]["league_episodes"] == 3_000_000
     assert got[("r league gen 3", "z" * 12)]["mean"] == "0.2100"
+    # No state.json to read the handoff from: unknown.
     assert got[("r iteration 2 (theta_2)", "a" * 12)]["league_episodes"] == ""
     assert got[("r bootstrap 400k", "a" * 12)]["league_episodes"] == 0
     ref = got[("sheepsheadai-1.1", "a" * 12)]
@@ -119,6 +120,9 @@ def test_two_recipes_theta_1_in_one_run_get_distinct_labels(tmp_path):
     _save(run / "panel_gen3.npz", 0.22, _composite(3), "a")
     _save(run / "panel_iter1.npz", 0.31, ["new.pt"] * 3, "a")
     (run / "config.json").write_text(json.dumps({"recipe": "2.1"}))
+    (run / "state.json").write_text(
+        json.dumps({"league": {"handoff": {"generation": 8}}})
+    )
     write_panel_reads(run)
     archive = tmp_path / "pi_archive_2.0" / "program"
     archive.mkdir(parents=True)
@@ -139,3 +143,6 @@ def test_two_recipes_theta_1_in_one_run_get_distinct_labels(tmp_path):
         "r league gen 3",
     ]
     assert got["r league gen 3"]["source"] == str(run / "panel_gen3.npz")
+    # Iterates carry the league episodes behind them, from the handoff.
+    assert got["r 2.1 iteration 1 (theta_1)"]["league_episodes"] == 8_000_000
+    assert got["r 2.0 iteration 1 (theta_1)"]["league_episodes"] == ""  # no state
