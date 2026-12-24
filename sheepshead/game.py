@@ -78,6 +78,7 @@ PARTNER_BY_CALLED_ACE = 1
 CALLED_ACES = ["AC", "AS", "AH"]
 CALLED_10S = ["10C", "10S", "10H"]
 CALLED_PARTNER_CARDS = CALLED_ACES + CALLED_10S
+CALLED_KINGS = ["KC", "KS", "KH"]
 
 # Special token for a face-down “under” card when using called-ace variant
 UNDER_TOKEN = "UNDER"
@@ -125,6 +126,12 @@ ACTIONS.extend(BURY_ACTIONS)
 PLAY_ACTIONS = [f"PLAY {c}" for c in DECK]
 PLAY_ACTIONS.append(f"PLAY {UNDER_TOKEN}")
 ACTIONS.extend(PLAY_ACTIONS)
+
+# King calls come last, so every earlier action keeps its id: checkpoints
+# and stored corpora name actions by id.
+KING_CALL_ACTIONS = [f"CALL {c}" for c in CALLED_KINGS]
+CALL_ACTIONS.extend(KING_CALL_ACTIONS)
+ACTIONS.extend(KING_CALL_ACTIONS)
 
 # Define dics for quick action lookup
 ACTION_LOOKUP = {i + 1: a for i, a in enumerate(ACTIONS)}

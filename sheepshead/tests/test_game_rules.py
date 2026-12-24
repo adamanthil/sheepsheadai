@@ -24,6 +24,7 @@ from sheepshead.game import (
     ACTIONS,
     CALLED_10S,
     CALLED_ACES,
+    CALLED_KINGS,
     CALLED_PARTNER_CARDS,
     DECK,
     DECK_IDS,
@@ -73,7 +74,8 @@ class TestFrozenContracts:
 
     def test_action_space_frozen(self):
         # 4 fixed + 9 calls + 32 UNDER + 32 BURY + 33 PLAY (incl. PLAY UNDER)
-        assert len(ACTIONS) == 110
+        # + 3 King calls, added last (test_action_table_pin)
+        assert len(ACTIONS) == 113
         assert ACTIONS[:4] == ["PICK", "PASS", "ALONE", "JD PARTNER"]
         assert ACTIONS[4:10] == [f"CALL {c}" for c in CALLED_PARTNER_CARDS]
         assert ACTIONS[10:13] == [f"CALL {c} UNDER" for c in ["AC", "AS", "AH"]]
@@ -81,6 +83,7 @@ class TestFrozenContracts:
         assert ACTIONS[45:77] == [f"BURY {c}" for c in DECK]
         assert ACTIONS[77:109] == [f"PLAY {c}" for c in DECK]
         assert ACTIONS[109] == f"PLAY {UNDER_TOKEN}"
+        assert ACTIONS[110:] == [f"CALL {c}" for c in CALLED_KINGS]
 
     def test_action_id_bijection(self):
         assert ACTION_IDS["PICK"] == 1
