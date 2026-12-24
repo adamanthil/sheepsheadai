@@ -96,6 +96,10 @@ class RunPaths:
     def iter_dir(self, k: int) -> str:
         return os.path.join(self.run_dir, "pi", f"iter{k}")
 
+    def update_dir(self, k: int, j: int) -> str:
+        """Update ``j`` of iteration ``k``: its corpus, targets and training."""
+        return os.path.join(self.iter_dir(k), f"update{j}")
+
     def gate_fit(self, role: str) -> str:
         """The offline gate's first-seed fit of ``role`` (candidate/control)."""
         return os.path.join(

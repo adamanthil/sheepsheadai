@@ -126,20 +126,26 @@ def _iteration_lines(run_dir: str, cfg: dict, state: dict) -> list[str]:
         )
     current = max(done, default=0) + 1
     it_dir = os.path.join(run_dir, "pi", f"iter{current}")
-    manifest = os.path.join(it_dir, "corpus", "manifest.json")
-    if os.path.exists(manifest) and str(current) in iterations:
-        with open(manifest) as f:
-            kept = int(json.load(f).get("kept_games", 0))
-        games = int(cfg["policy_iteration"]["games"])
+    updates = iterations.get(str(current), {}).get("updates", {})
+    if updates:
+        j = max(int(x) for x in updates)
+        up_dir = os.path.join(it_dir, f"update{j}")
+        manifest = os.path.join(up_dir, "corpus", "manifest.json")
+        games = int(cfg["policy_iteration"]["update_games"])
+        kept = 0
+        if os.path.exists(manifest):
+            with open(manifest) as f:
+                kept = int(json.load(f).get("kept_games", 0))
         stage = f"corpus {kept:,}/{games:,} games"
         if kept >= games:
-            epochs = len(glob.glob(os.path.join(it_dir, "distill_epoch*.pt")))
-            stage = (
-                "cert / bidding phase"
-                if os.path.exists(os.path.join(it_dir, "distill_best.json"))
-                else f"distill, {epochs} epochs saved"
-            )
-        lines.append(f"  iter {current} in progress: {stage}")
+            epochs = len(glob.glob(os.path.join(up_dir, "distill_epoch*.pt")))
+            if os.path.exists(os.path.join(up_dir, "distill_best.json")):
+                stage = "trained"
+            elif os.path.exists(os.path.join(up_dir, "targeted", "manifest.json")):
+                stage = f"distill, {epochs} passes saved"
+            else:
+                stage = "targets"
+        lines.append(f"  iter {current} update {j} in progress: {stage}")
         bidding = os.path.join(it_dir, "bidding", "checkpoints")
         if os.path.isdir(bidding) and not os.path.exists(
             os.path.join(it_dir, "bidding", "final.pt")

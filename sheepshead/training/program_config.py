@@ -135,9 +135,34 @@ class PolicyIterationConfig:
     compounding recipe of CE_Teacher_Design §20.14, pinned 2026-09-12, as
     amended for 2.0 in Sheepshead_2.0_Plan_202611 section 5: leasters
     searched, the policy sampled at every corpus node, targets from the
-    search labels alone)."""
+    search labels alone; and in Blunder_Battery_202612 section 12.20 and
+    the restart plan of 2026-12-24: one replicate, the expected-Q term,
+    and a rolling window of updates).
 
-    games: int = 8_000
+    An iteration is the unit that is certified, gets a bidding phase and
+    feeds the stop rule. Inside it run updates: search a chunk of games
+    with the current policy, then train on the window of the most recent
+    chunks. Iteration 1 is one update from theta_0; each later iteration is
+    ``updates_per_iteration`` updates, each searched by the policy the last
+    one produced."""
+
+    # Games searched per update. 7,000 at one replicate costs about what
+    # 2,600 cost at three (Blunder_Battery_202612 section 12.20.14).
+    update_games: int = 7_000
+    first_iteration_updates: int = 1
+    updates_per_iteration: int = 4
+    # The training window: the most recent updates' chunks, whole updates
+    # in run order (a multiple of update_games).
+    window_games: int = 84_000
+    # Training dose. The first update trains on its own chunk alone for
+    # this many passes (C1's ten epochs). Each later update draws
+    # passes_per_new_game x update_games episodes' worth from the whole
+    # window, in full shuffles, the last cut short.
+    first_update_passes: int = 10
+    passes_per_new_game: int = 10
+    # Held-out share of the first update's games, kept out of every later
+    # update's training too: the fixed positions of the sharpening read.
+    first_update_holdout: float = 0.1
     p_base: float = 1.0
     boost_lead: float = 1.0
     boost_cs: float = 1.5
@@ -150,7 +175,9 @@ class PolicyIterationConfig:
     # Trick-indexed lead budget (§20.13 add. 29b): t0 leads 1024, t1 leads
     # 512, everything else at ``iters`` (~+22% search time over all-256).
     iters_schedule: str | None = "t0-lead:1024,t1-lead:512"
-    replicates: int = 3
+    # One replicate on 2.7x the games beat three at equal search cost
+    # (section 12.20.14).
+    replicates: int = 1
     # The search weights its worlds by the plays as well as the bids, each
     # play's probability to this power, and grows its world pool to an
     # effective sample size of this share of the iterations
@@ -165,12 +192,14 @@ class PolicyIterationConfig:
     # keeps them on CPU, which measured 13-20% faster on perceiver-recall-v2
     # with history-oracle leaves (2026-11-29, M1 Max; identical nodes).
     routed_encoder: str | None = None
+    # Update u's corpus seed is corpus_seed_base + u, u counted across the
+    # run from 1 (iteration 1's update keeps 20260903).
     corpus_seed_base: int = 20260902
-    # Distill schedule (§20.14 step 4): six trunk epochs at 3e-5, then
-    # bilinear-only head epochs at 1e-3; retention KL x10.
-    trunk_epochs: int = 6
-    lr: float = 3e-5
-    head_epochs_default: int = 4
+    # Distill: the whole network at lr, one cosine to zero per update, the
+    # expected-Q term at q_weight (section 12.20.6), retention KL x10.
+    lr: float = 1e-4
+    lr_schedule: str = "cosine"
+    q_weight: float = 1.0
     lambda_ret: float = 10.0
     max_iterations: int = 10
     stop_se_multiple: float = 2.0
@@ -192,8 +221,6 @@ class PolicyIterationConfig:
     # adopted checkpoint.
     bidding_first: bool = True
     # Smoke-only knobs for the distill stage (None = module defaults).
-    head_epochs: int | None = None
-    holdout_frac: float | None = None
     buffer_episodes: int | None = None
     batch_segments: int | None = None
     probe_games: int | None = None
@@ -204,6 +231,18 @@ class PolicyIterationConfig:
     # 0.014 matches the label-only step to the 1.0 blend's at its 0.0097.
     # The operator may replace it with an eta tuned per iteration.
     eta: float = 0.014
+
+    def updates_in(self, k: int) -> int:
+        """How many updates iteration ``k`` runs."""
+        return self.first_iteration_updates if k == 1 else self.updates_per_iteration
+
+    def update_number(self, k: int, j: int) -> int:
+        """Update ``j`` of iteration ``k``, counted across the run from 1."""
+        return sum(self.updates_in(i) for i in range(1, k)) + j
+
+    def update_passes(self, u: int) -> int:
+        """Run-wide update ``u``'s training dose, in passes per new game."""
+        return self.first_update_passes if u == 1 else self.passes_per_new_game
 
 
 @dataclass
@@ -328,8 +367,8 @@ class ProgramConfig:
     # existing lineage).
     start_phase: str = "bootstrap"
     # Pause the program after a boundary — "bootstrap", "oracle" (after
-    # pretraining and the offline gate), or a phase-3 stage "iter<k>.corpus",
-    # "iter<k>.distill", "iter<k>.cert", "iter<k>.bidding" — for operator
+    # pretraining and the offline gate), an update's "iter<k>.update<j>.corpus",
+    # ".targets" or ".distill", or "iter<k>.cert", "iter<k>.bidding" — for operator
     # work on what the run has produced (a look at the gate's fits, an
     # ablation on an iteration's corpus, a recipe change). The state is
     # saved as "paused"; relaunching without the knob resumes at the next
@@ -419,24 +458,25 @@ class ProgramConfig:
             ),
         )
         cfg.policy_iteration = PolicyIterationConfig(
-            games=12,
+            update_games=12,
+            updates_per_iteration=2,
+            window_games=24,
+            first_update_passes=1,
+            passes_per_new_game=1,
+            first_update_holdout=0.34,
             p_base=1.0,
             boost_lead=1.0,
             p_max=1.0,
             iters=8,
             iters_schedule=None,
-            replicates=2,
-            trunk_epochs=1,
-            lr=1e-4,
+            replicates=1,
             routed_reads=False,
             routed_encoder=None,
-            max_iterations=1,
+            max_iterations=2,
             bidding_episodes=20,
             cert_games=3,
             cert_seeds=1,
             cert_h2h_deals=3,
-            head_epochs=1,
-            holdout_frac=0.34,
             buffer_episodes=10,
             batch_segments=4,
             probe_games=0,

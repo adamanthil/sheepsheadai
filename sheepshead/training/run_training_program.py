@@ -64,6 +64,7 @@ from sheepshead.eval.league_progress_eval import (
     load_endpoint,
 )
 from sheepshead.eval.panel_reads import write_panel_reads
+from sheepshead.rl.corpus_rows import TARGETED_SUBDIR
 from sheepshead.rl.entropy_controller import EntropyTargetController
 from sheepshead.training import program_stages as stages
 from sheepshead.training.policy_iteration import CERT_BARS
@@ -674,45 +675,78 @@ class Program(ProgramRun):
     # ------------------------------------------------------------------ #
     # Phase 3: policy iteration
     # ------------------------------------------------------------------ #
+    def run_update(self, k: int, j: int, policy: str, rec: dict) -> str:
+        """Update ``j`` of iteration ``k`` from ``policy``: search a chunk of
+        games with it, build the chunk's targets, then train. Returns the
+        trained policy, the next update's player."""
+        pi = self.cfg.policy_iteration
+        u = pi.update_number(k, j)
+        up_dir = self.paths.update_dir(k, j)
+        corpus_dir = os.path.join(up_dir, "corpus")
+        os.makedirs(up_dir, exist_ok=True)
+        urec = rec.setdefault("updates", {}).setdefault(str(j), {})
+        urec.update(u=u, seed=pi.corpus_seed_base + u, policy_in=policy)
+        name = f"iter {k} update {j}"
+        log_name = f"pi_iter{k}.log"
+        if not os.path.exists(os.path.join(corpus_dir, "manifest.json")) or (
+            self._corpus_incomplete(corpus_dir, pi.update_games)
+        ):
+            self._run(
+                f"{name} corpus",
+                stages.corpus(self.cfg, u, policy, corpus_dir),
+                log_name,
+            )
+        else:
+            self.skip(f"{name} corpus", os.path.join(corpus_dir, "manifest.json"))
+        self._check_stop(k, f"update{j}.corpus")
+        targeted = os.path.join(up_dir, TARGETED_SUBDIR, "manifest.json")
+        if os.path.exists(targeted):
+            self.skip(f"{name} targets", targeted)
+        else:
+            self._run(
+                f"{name} targets",
+                stages.targets(self.cfg, policy, corpus_dir, up_dir),
+                log_name,
+            )
+        self._check_stop(k, f"update{j}.targets")
+        best_path = os.path.join(up_dir, "distill_best.json")
+        if os.path.exists(best_path):
+            self.skip(f"{name} distill", best_path)
+        else:
+            self._run(
+                f"{name} distill",
+                stages.distill(self.cfg, u, policy, corpus_dir, up_dir),
+                log_name,
+            )
+        with open(best_path) as f:
+            urec["policy_out"] = json.load(f)["checkpoint"]
+        self._save_state()
+        self._check_stop(k, f"update{j}.distill")
+        return urec["policy_out"]
+
     def run_iteration(self, k: int, theta_k: str) -> tuple[str, dict]:
-        """One iteration from theta_k; returns (theta_{k+1}, record)."""
+        """One iteration from theta_k: its updates, then the cert of the last
+        update's policy against theta_k and the bidding phase; returns
+        (theta_{k+1}, record)."""
         pi = self.cfg.policy_iteration
         it_dir = self.paths.iter_dir(k)
-        corpus_dir = os.path.join(it_dir, "corpus")
         os.makedirs(it_dir, exist_ok=True)
         rec = self.state["policy_iteration"]["iterations"].setdefault(str(k), {})
         rec["theta_k"] = theta_k
         self.section(f"policy iteration {k}: theta_{k - 1} = {theta_k}")
-        if not os.path.exists(os.path.join(corpus_dir, "manifest.json")) or (
-            self._corpus_incomplete(corpus_dir, pi.games)
-        ):
-            self._run(
-                f"iter {k} corpus",
-                stages.corpus(self.cfg, k, theta_k, corpus_dir),
-                f"pi_iter{k}.log",
-            )
-        else:
-            self.skip(f"iter {k} corpus", os.path.join(corpus_dir, "manifest.json"))
-        self._check_stop(k, "corpus")
-        if os.path.exists(os.path.join(it_dir, "distill_best.json")):
-            self.skip(
-                f"iter {k} target/distill",
-                os.path.join(it_dir, "distill_best.json"),
-            )
-        else:
-            self._run(
-                f"iter {k} target/distill",
-                stages.distill(self.cfg, theta_k, corpus_dir, it_dir),
-                f"pi_iter{k}.log",
-            )
-        self._check_stop(k, "distill")
+        policy = theta_k
+        for j in range(1, pi.updates_in(k) + 1):
+            policy = self.run_update(k, j, policy, rec)
+        candidate = policy
         cert_path = os.path.join(it_dir, "cert.json")
         if os.path.exists(cert_path):
             self.skip(f"iter {k} cert", cert_path)
         else:
             self._run(
                 f"iter {k} cert",
-                stages.cert(self.cfg, theta_k, it_dir, routed=True),
+                stages.cert(
+                    self.cfg, theta_k, it_dir, candidate=candidate, routed=True
+                ),
                 f"pi_iter{k}.log",
             )
         with open(cert_path) as f:
@@ -760,7 +794,6 @@ class Program(ProgramRun):
                 "iteration-1 play-only gain",
             )
         self._check_stop(k, "cert")
-        candidate = cert["candidate"]
         theta_next = self.run_bidding_phase(k, candidate, it_dir, rec)
         self._save_state()
         self._check_stop(k, "bidding")
@@ -1119,7 +1152,9 @@ class Program(ProgramRun):
             self.begin_phase(
                 "policy_iteration",
                 f"theta_0 = {theta_0}",
-                f"{pi.games:,} policy-sampled games/iteration ("
+                f"{pi.update_games:,} policy-sampled games per update, "
+                f"{pi.updates_per_iteration} updates per iteration after the first, "
+                f"window {pi.window_games:,} games ("
                 + (
                     "leasters searched"
                     if pi.search_leasters
@@ -1127,7 +1162,9 @@ class Program(ProgramRun):
                 )
                 + f", eta {pi.eta:g}) at {pi.iters} iters"
                 + (f" ({pi.iters_schedule})" if pi.iters_schedule else "")
-                + f", {pi.trunk_epochs} trunk epochs @ {pi.lr:g}, lambda_ret {pi.lambda_ret:g}",
+                + f", {pi.replicates} replicate(s); {pi.passes_per_new_game} passes per "
+                f"new game ({pi.first_update_passes} for the first update) @ {pi.lr:g} "
+                f"{pi.lr_schedule}, q_weight {pi.q_weight:g}, lambda_ret {pi.lambda_ret:g}",
                 f"stop: play-only gain < {pi.stop_se_multiple:g} SE for "
                 f"{pi.stop_flat_iterations} iterations, cap {pi.max_iterations}",
             )
@@ -1183,26 +1220,43 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument(
         "--stop-after",
         default=None,
-        metavar="bootstrap|oracle|iter<k>.<stage>",
+        metavar="bootstrap|oracle|iter<k>.<stage>|iter<k>.update<j>.<stage>",
         help="pause after the bootstrap, after oracle pretraining and its "
-        "offline gate, or after a phase-3 boundary (corpus, distill, cert, "
-        "bidding) for operator work; re-run without it to resume",
+        "offline gate, after an iteration's cert or bidding phase, or after "
+        "an update's corpus, targets or distill, for operator work; re-run "
+        "without it to resume",
     )
     return p.parse_args(argv)
 
 
-STOP_STAGES = ("corpus", "distill", "cert", "bidding")
+STOP_STAGES = ("cert", "bidding")
+UPDATE_STOP_STAGES = ("corpus", "targets", "distill")
 STOP_PHASES = ("bootstrap", "oracle")
 
 
 def _validate_stop_after(value: str | None) -> str | None:
     if value is None or value in STOP_PHASES:
         return value
-    head, _, stage = value.partition(".")
-    if not (head.startswith("iter") and head[4:].isdigit() and stage in STOP_STAGES):
+    parts = value.split(".")
+    head = parts[0]
+    ok = head.startswith("iter") and head[4:].isdigit()
+    if len(parts) == 2:
+        ok = ok and parts[1] in STOP_STAGES
+    elif len(parts) == 3:
+        update = parts[1]
+        ok = (
+            ok
+            and update.startswith("update")
+            and update[6:].isdigit()
+            and parts[2] in UPDATE_STOP_STAGES
+        )
+    else:
+        ok = False
+    if not ok:
         raise SystemExit(
-            f"--stop-after must be {'|'.join(STOP_PHASES)} or "
-            f"iter<k>.<{'|'.join(STOP_STAGES)}>, got {value!r}"
+            f"--stop-after must be {'|'.join(STOP_PHASES)}, "
+            f"iter<k>.<{'|'.join(STOP_STAGES)}> or "
+            f"iter<k>.update<j>.<{'|'.join(UPDATE_STOP_STAGES)}>, got {value!r}"
         )
     return value
 

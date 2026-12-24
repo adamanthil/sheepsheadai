@@ -27,12 +27,12 @@ def _program(tmp_path, monkeypatch, cfg=None):
 def test_config_round_trips(tmp_path):
     cfg = ProgramConfig(run_name="x")
     cfg.league.max_generations = 5
-    cfg.policy_iteration.games = 123
+    cfg.policy_iteration.update_games = 123
     path = tmp_path / "cfg.json"
     path.write_text(cfg.to_json())
     back = ProgramConfig.load(str(path))
     assert back.league.max_generations == 5
-    assert back.policy_iteration.games == 123
+    assert back.policy_iteration.update_games == 123
     assert back.gates.gen2_composite_min == cfg.gates.gen2_composite_min
     assert back.oracle.gate_seeds == cfg.oracle.gate_seeds
     assert json.loads(back.to_json()) == json.loads(cfg.to_json())
@@ -41,7 +41,7 @@ def test_config_round_trips(tmp_path):
 def test_smoke_preset_is_small_and_complete():
     cfg = ProgramConfig.smoke_config("s")
     assert cfg.smoke and cfg.bootstrap.episodes < 100
-    assert cfg.league.max_generations <= 3 and cfg.policy_iteration.games <= 12
+    assert cfg.league.max_generations <= 3 and cfg.policy_iteration.update_games <= 12
     assert cfg.policy_iteration.bidding_episodes > 0  # the bidding phase runs
     assert cfg.final.exploit_episodes > 0  # and so does the audit
 
@@ -389,31 +389,43 @@ def test_stop_after_pauses_at_the_named_boundary(tmp_path, monkeypatch):
 
 
 def test_stop_after_cli_validation():
-    args = rtp.parse_args(["--run-name", "x", "--stop-after", "iter3.distill"])
-    assert rtp.build_config(args).stop_after == "iter3.distill"
+    for stop in ("iter3.update2.distill", "iter1.update1.targets", "iter3.cert"):
+        args = rtp.parse_args(["--run-name", "x", "--stop-after", stop])
+        assert rtp.build_config(args).stop_after == stop
     assert rtp.build_config(rtp.parse_args(["--run-name", "x"])).stop_after is None
     for phase in ("bootstrap", "oracle"):
         args = rtp.parse_args(["--run-name", "x", "--stop-after", phase])
         assert rtp.build_config(args).stop_after == phase
     with pytest.raises(SystemExit):
         rtp.build_config(rtp.parse_args(["--run-name", "x", "--stop-after", "cert"]))
-    with pytest.raises(SystemExit):
-        rtp.build_config(
-            rtp.parse_args(["--run-name", "x", "--stop-after", "iter1.fit"])
-        )
+    for bad in (
+        "iter1.fit",
+        "iter3.distill",
+        "iter2.update1.cert",
+        "iter2.updateX.corpus",
+    ):
+        with pytest.raises(SystemExit):
+            rtp.build_config(rtp.parse_args(["--run-name", "x", "--stop-after", bad]))
 
 
 def test_recipe_ablation_knobs_pass_through_to_the_stages(tmp_path, monkeypatch):
     p = _program(tmp_path, monkeypatch)
-    flags = stages.distill(p.cfg, "theta.pt", "corpus", "out")
-    # The pinned recipe's target temperature; smoke knobs override the
-    # stage's own default only when set.
-    assert flags[flags.index("--eta") + 1] == "0.014"
-    assert flags[flags.index("--holdout-frac") + 1] == "0.1"
+    flags = stages.distill(p.cfg, 1, "theta.pt", "corpus", "out")
+
+    def value(flag):
+        return flags[flags.index(flag) + 1]
+
+    # The target temperature, the expected-Q term and the cosine; the first
+    # update holds games out and trains for its own passes.
+    assert value("--eta") == "0.014" and value("--q-weight") == "1.0"
+    assert value("--lr-schedule") == "cosine" and value("--lr") == "0.0001"
+    assert value("--holdout-frac") == "0.1"
+    assert value("--trunk-epochs") == "10" and value("--head-epochs") == "0"
     assert "--blend" not in flags
-    p.cfg.policy_iteration.holdout_frac = 0.02
-    flags = stages.distill(p.cfg, "theta.pt", "corpus", "out")
-    assert flags[flags.index("--holdout-frac") + 1] == "0.02"
+    p.cfg.policy_iteration.passes_per_new_game = 20
+    flags = stages.distill(p.cfg, 2, "theta.pt", "corpus", "out")
+    assert value("--holdout-frac") == "0.0" and value("--trunk-epochs") == "20"
+    assert value("--seed") == str(p.cfg.seed + 2)
 
 
 def test_a_second_orchestrator_is_refused_while_the_first_runs(tmp_path, monkeypatch):
@@ -457,10 +469,10 @@ def test_an_orphaned_stage_keeps_the_lock(tmp_path, monkeypatch):
 
 def test_a_partial_corpus_is_resumed_not_restarted(tmp_path, monkeypatch):
     p = _program(tmp_path, monkeypatch)
-    corpus_dir = os.path.join(p.paths.iter_dir(1), "corpus")
+    corpus_dir = os.path.join(p.paths.update_dir(1, 1), "corpus")
     os.makedirs(corpus_dir)
     with open(os.path.join(corpus_dir, "manifest.json"), "w") as f:
-        json.dump({"kept_games": p.cfg.policy_iteration.games - 1}, f)
+        json.dump({"kept_games": p.cfg.policy_iteration.update_games - 1}, f)
     cmds = []
 
     def fake_run(label, cmd, log_name):
@@ -468,7 +480,7 @@ def test_a_partial_corpus_is_resumed_not_restarted(tmp_path, monkeypatch):
         raise StopAfter(label)
 
     p._run = fake_run
-    with pytest.raises(StopAfter, match="iter 1 corpus"):
+    with pytest.raises(StopAfter, match="iter 1 update 1 corpus"):
         p.run_iteration(1, "theta.pt")
     assert "sheepshead.training.distill_corpus" in cmds[0]
     assert "--resume" in cmds[0]
@@ -719,13 +731,18 @@ def _cert_json(it_dir, leaster_edge, play_only):
 
 
 def _iteration_ready_for_cert(p, k):
-    it_dir = p.paths.iter_dir(k)
-    os.makedirs(os.path.join(it_dir, "corpus"), exist_ok=True)
-    with open(os.path.join(it_dir, "corpus", "manifest.json"), "w") as f:
-        json.dump({"kept_games": p.cfg.policy_iteration.games}, f)
-    open(os.path.join(it_dir, "distill_best.json"), "w").close()
+    pi = p.cfg.policy_iteration
+    for j in range(1, pi.updates_in(k) + 1):
+        up_dir = p.paths.update_dir(k, j)
+        for sub in ("corpus", "targeted"):
+            os.makedirs(os.path.join(up_dir, sub), exist_ok=True)
+        with open(os.path.join(up_dir, "corpus", "manifest.json"), "w") as f:
+            json.dump({"kept_games": pi.update_games}, f)
+        open(os.path.join(up_dir, "targeted", "manifest.json"), "w").close()
+        with open(os.path.join(up_dir, "distill_best.json"), "w") as f:
+            json.dump({"checkpoint": "cand.pt"}, f)
     p.run_bidding_phase = lambda k, candidate, it_dir, rec: candidate
-    return it_dir
+    return p.paths.iter_dir(k)
 
 
 def test_a_leaster_edge_two_se_negative_halts_the_iteration(tmp_path, monkeypatch):
@@ -908,7 +925,9 @@ def test_every_stage_command_parses(smoke):
         "oracle_gate": [stages.oracle_offline_gate(cfg, paths)],
         "distill_corpus": [stages.corpus(cfg, 1, "theta.pt", "corpus")],
         "policy_iteration": [
-            stages.distill(cfg, "theta.pt", "corpus", "out"),
+            stages.targets(cfg, "theta.pt", "corpus", "out"),
+            stages.distill(cfg, 1, "theta.pt", "corpus", "out"),
+            stages.distill(cfg, 2, "theta.pt", "corpus", "out"),
             stages.cert(cfg, "theta.pt", "out", routed=True),
             stages.cert(cfg, "theta.pt", "out", candidate="cand.pt", routed=False),
         ],
@@ -917,3 +936,64 @@ def test_every_stage_command_parses(smoke):
     for module, built in cmds.items():
         for cmd in built:
             assert cmd[:3] == [sys.executable, "-m", f"sheepshead.training.{module}"]
+
+
+def test_an_iteration_runs_its_updates_each_from_the_last(tmp_path, monkeypatch):
+    """Iteration 2's four updates: each corpus is played and each update
+    trained from the policy the previous update produced, under the
+    update's run-wide seed (iteration 1 had one update), and the cert reads
+    the last update's policy against theta_k."""
+    p = _program(tmp_path, monkeypatch)
+    pi = p.cfg.policy_iteration
+    calls = []
+
+    def fake_run(label, cmd, log_name):
+        calls.append((label, cmd))
+        j = int(label.split()[3]) if "update" in label else 0
+        if label.endswith("corpus"):
+            corpus_dir = cmd[cmd.index("--out-dir") + 1]
+            os.makedirs(corpus_dir, exist_ok=True)
+            with open(os.path.join(corpus_dir, "manifest.json"), "w") as f:
+                json.dump({"kept_games": pi.update_games}, f)
+        elif label.endswith("targets"):
+            out = cmd[cmd.index("--out-dir") + 1]
+            os.makedirs(os.path.join(out, "targeted"), exist_ok=True)
+            open(os.path.join(out, "targeted", "manifest.json"), "w").close()
+        elif label.endswith("distill"):
+            out = cmd[cmd.index("--out-dir") + 1]
+            with open(os.path.join(out, "distill_best.json"), "w") as f:
+                json.dump({"checkpoint": f"u{j}.pt"}, f)
+        elif label.endswith("cert"):
+            raise StopAfter(cmd[cmd.index("--candidate") + 1])
+
+    p._run = fake_run
+    with pytest.raises(StopAfter, match="u4.pt"):
+        p.run_iteration(2, "theta2.pt")
+
+    def flag(cmd, name):
+        return cmd[cmd.index(name) + 1]
+
+    corpora = [cmd for label, cmd in calls if label.endswith("corpus")]
+    distills = [cmd for label, cmd in calls if label.endswith("distill")]
+    assert [flag(c, "--ckpt") for c in corpora] == [
+        "theta2.pt",
+        "u1.pt",
+        "u2.pt",
+        "u3.pt",
+    ]
+    assert [flag(c, "--ckpt") for c in distills] == [
+        "theta2.pt",
+        "u1.pt",
+        "u2.pt",
+        "u3.pt",
+    ]
+    assert [int(flag(c, "--seed")) for c in corpora] == [
+        pi.corpus_seed_base + u for u in (2, 3, 4, 5)
+    ]
+    assert all(flag(c, "--holdout-frac") == "0.0" for c in distills)
+    assert flag(distills[0], "--corpus-dir").endswith(
+        os.path.join("iter2", "update1", "corpus")
+    )
+    rec = p.state["policy_iteration"]["iterations"]["2"]["updates"]
+    assert [rec[str(j)]["u"] for j in (1, 2, 3, 4)] == [2, 3, 4, 5]
+    assert rec["4"]["policy_in"] == "u3.pt" and rec["4"]["policy_out"] == "u4.pt"
