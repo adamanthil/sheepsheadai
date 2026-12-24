@@ -3520,3 +3520,147 @@ Readings:
     mostly through the choice of trump.
 - R1 against R3 (more examples at equal search cost) is the next read, in
   about a day.
+
+#### 12.20.14 One replicate on more games wins at equal search cost (2026-12-24)
+
+The arms are §12.20.8's suggestion (b): more games at one replicate, at
+the search cost of fewer games at three. They were renamed and retrained
+on W0's schedule before training began. The rename was needed because
+`run_1R.sh` would have destroyed data:
+- Its arm R1 was already taken by the Dec 21 retention arm (§12.19.7).
+- That arm's `R1/targeted` is a symlink to 2.0's `pi/iter1/targeted`, so
+  the target stage would have overwritten 35 of iteration 1's 41 shards.
+  Those shards are L0, Q0 and W0's training data.
+- R3 linked to the same files, so it too would have trained on the
+  one-replicate rows.
+
+The review session found this on Dec 23. It also relayed the user's
+decision to train both arms on W0's schedule without replay.
+
+What was done:
+- Only the wrapper (PID 39400) was stopped. The generator kept running.
+- `run_C.sh` waited for the generator and then ran these guards:
+  1. it requires 35 shards;
+  2. each arm gets a real `targeted/` directory, not a symlink;
+  3. a checksum of `ls -lT pi/iter1/targeted`, taken before and after the
+     target stage, must not change.
+
+All three passed.
+
+| Arm | Corpus | Search | Training |
+|---|---|---|---|
+| C1 | 7,000 games of θ₀ at 1 replicate (`onerep/corpus`; branch `committee-one-replicate`, `fdaa4313`; iteration 1's config and seed, so the same deals) | the same cost as C3, at 0.372 of a 3-replicate game | 10 epochs (about 2.7× C3's steps) |
+| C3 | iteration 1's first 2,600 games (shards 0000–0012) at 3 replicates | as C1 | 10 epochs |
+
+Both arms are distilled from θ₀ with W0's flags without replay:
+`--q-weight 1 --trunk-epochs 10 --head-epochs 0 --lr 1e-4 --lr-schedule
+cosine --seed 0` (code `e4f1cc63`, `distill-anneal`). The generator
+finished at 00:02 Dec 24 with 7,000 games, 35,000 episodes and 305 failed
+searches (0.24%). C1 trained at 00:04–00:56, C3 at 00:56–01:21, and the
+reads ended at 04:46.
+
+Files: `run_C.sh`, `run_C.log`, `onerep/corpus.out`, `C1/`, `C3/`,
+`AVG/C{1,3}h.pt`, `fit_C{1,3}.txt`, `heldout_iter4_C{1,3}.txt`,
+`report_calledtrick_C.txt`, `report_standard_C.txt`,
+`h2h_C1*_vs_C3*.json`, `h2h_C{1,3}*_vs_L0e10.json`.
+
+Head to head (score per 100 deals, 16,000 deals each):
+
+| Match | e10 | h (epochs 7–10 averaged) |
+|---|---|---|
+| C1 vs C3 | +1.26 ± 0.22 | +1.28 ± 0.22 |
+| C1 vs L0e10 | +0.90 ± 0.25 | +0.95 ± 0.25 |
+| C3 vs L0e10 | −0.14 ± 0.24 | −0.28 ± 0.24 |
+| *Q0 vs L0e10 (8,000 games at 3 replicates, pinned recipe)* | *+0.37* | *+0.47* |
+| *W0 vs L0e10 (replay)* | *+3.96* | *+4.14* |
+
+In the C1 vs C3 match, called-ace and JD games are equal: +1.29/+1.24
+at e10, +1.28/+1.27 for the average.
+
+The called-trick battery (score missed per 100 deals; deployed fail-off
+%, last defender / defender behind):
+
+| Arm | Called trick | Point fail | Fail-off | Point fail-off |
+|---|---|---|---|---|
+| θ₀ | 0.96 | 0.22 | 1.6 / 2.6 | 0.5 / 0.9 |
+| L0e10 | 1.58 | 0.57 | 2.9 / 4.1 | 1.5 / 2.2 |
+| Q0e10 | 2.03 | 0.94 | 3.9 / 5.0 | 2.7 / 3.3 |
+| Q0h | 1.30 | 0.53 | 2.6 / 3.1 | 1.6 / 1.8 |
+| W0e10 | 1.36 | 0.48 | 2.5 / 3.4 | 1.1 / 2.0 |
+| W0h | 1.48 | 0.52 | 2.8 / 3.7 | 1.2 / 2.1 |
+| C1e10 | 1.36 | 0.45 | 2.7 / 3.3 | 1.2 / 1.6 |
+| **C1h** | **1.19** | **0.39** | 2.3 / 2.9 | 1.1 / 1.4 |
+| C3e10 | 1.54 | 0.50 | 2.7 / 4.0 | 1.2 / 2.0 |
+| C3h | 1.52 | 0.48 | 2.7 / 4.0 | 1.2 / 1.9 |
+
+The report's paired changes: C1h to C3e10 is −0.35 ± 0.02 on the called
+trick, worse; C1e10 to C1h is +0.17 ± 0.01, better.
+
+The standard battery (score missed per 100 deals):
+
+| Family | θ₀ | L0e10 | Q0h | W0h | C1h | C3h |
+|---|---|---|---|---|---|---|
+| Over-trump | 1.94 | 1.63 | 1.67 | 1.34 | 1.54 | 1.67 |
+| Schmear | 0.40 | 0.35 | 0.36 | 0.30 | 0.36 | 0.33 |
+| Speculative schmear | 1.22 | 1.18 | 1.12 | 0.77 | 0.87 | 0.99 |
+| Over-take | 1.15 | 1.11 | 1.13 | 1.14 | 1.14 | 1.07 |
+| Trump lead | 0.50 | 0.35 | 0.24 | 0.15 | 0.19 | 0.22 |
+| Called-suit lead | 0.70 | 0.55 | 0.44 | 0.19 | 0.42 | 0.49 |
+
+Held out on iteration 4 (fail-off %, then score missed ×1000, for
+defender behind / last defender / teammate untrumped / picker's side
+untrumped). θ₀'s defender-behind score missed is 8.42.
+
+| Arm | Fail-off | Score missed | Δ retilt |
+|---|---|---|---|
+| Q0e10 | 6.52 / 6.39 / 12.60 / 23.73 | 8.70 / 7.17 / 13.81 / 11.05 | 5.93 |
+| Q0h | 4.05 / 4.54 / 9.64 / 18.64 | 7.54 / 5.96 / 14.25 / 11.33 | 6.42 |
+| W0e10 | 4.42 / 4.51 / 13.41 / 22.12 | 6.67 / 5.92 / 13.12 / 10.57 | 3.02 |
+| C1e10 | 4.55 / 4.33 / 11.39 / 20.83 | 7.90 / 5.85 / 14.06 / 11.28 | 5.18 |
+| C1h | 4.23 / 3.83 / 11.06 / 20.49 | 7.83 / 5.61 / 14.13 / 11.37 | 5.18 |
+| C3e10 | 5.28 / 4.58 / 10.56 / 21.19 | 8.17 / 6.11 / 14.01 / 10.81 | 6.72 |
+| C3h | 5.20 / 4.58 / 10.69 / 21.12 | 8.14 / 6.12 / 14.01 / 10.82 | 6.53 |
+
+Fit-check training rows, each arm against its own targets (student /
+target fail-off %):
+- Defender behind:
+  - C1: 665 rows, target 4.57. By epoch, e1–e10: 14.00, 6.47, 9.36, 7.97,
+    7.40, 5.72, 6.36, 5.76, 6.51, 6.65; h 6.29.
+  - C3: 240 rows, target 3.71. By epoch, e1–e10: 4.89, 3.73, 9.72, 12.65,
+    5.93, 3.87, 5.69, 5.06, 5.26, 5.31; h 5.30.
+- Teammate untrumped:
+  - C1: 852 rows, target 12.87; h 11.32.
+  - C3: 344 rows, target 11.07; h 10.53.
+
+C1 has 2.8× C3's defender-behind rows. Its per-row targets are noisier
+(one replicate): 4.57 against 3.71 for defender behind, on overlapping
+deals.
+
+Readings:
+- **One replicate wins.** At equal search cost, C1 beats C3 head to head
+  by +1.27 per 100 deals (about 5.7σ), the same in both modes and at e10
+  and h. C1 also beats L0e10 (+0.9), which C3 does not. It even beats Q0,
+  which had about 3× C1's search on 8,000 games, though Q0's recipe
+  differs.
+- **More examples help the called trick.** C1h reads 1.19, the best of
+  any arm in §12 and below both W0 seeds (1.36–1.48). C3 reads 1.52–1.54.
+  The 0.33 gap is about 4× W0's seed spread. C1 is better at every seat,
+  in fail-off and point fail-off. Held out, C1's defender-behind score
+  missed (7.83–7.90) beats C3's (8.14–8.17) and θ₀'s 8.42. W0's replay
+  still does better there (6.67).
+- **It still misses θ₀'s 0.96** by 0.23 at its best. The fit check
+  explains part of this: C1's students sit 1.7–2.1 points above their own
+  defender-behind target.
+- **The noisier targets cost less than the extra examples gain.** This is
+  §12.20.8's screen result in the real code path.
+- **Some of the gain comes from more training steps.** C1 also takes
+  2.7× C3's steps, which is part of what "more games" means here.
+  Training C3 longer would not separate the two causes, because its
+  extra epochs would revisit the same rows.
+- **Against the working bar** (a clear head-to-head gain over θ₀, and a
+  called trick no worse than W0's): C1's recipe without replay already
+  meets the called-trick half. Its head-to-head gain is smaller than
+  W0's, as expected without replay. The natural recipe for the restart
+  combines the two: one replicate on more games per iteration, with W0's
+  annealed replay. Whether that combination keeps C1's called trick
+  needs a run, since replay brought in iterations 2–3's targets.
