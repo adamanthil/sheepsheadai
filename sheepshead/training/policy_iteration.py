@@ -56,6 +56,7 @@ import random
 import sys
 import time
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import numpy as np
 import torch
@@ -369,9 +370,9 @@ def densify(probs, valid_actions, action_size: int) -> list:
 def store_episodes(agent, episodes: list) -> None:
     """Store corpus episodes into the agent's event buffer and annotate the
     stored action records with the distill channels (partition code, CE
-    weight, act-time anchor, telemetry class) and the supervised value
-    targets: return = final_score / RETURN_SCALE at every action row (MC
-    target, terminal gamma = 1)."""
+    weight, act-time anchor, search Q, telemetry class) and the supervised
+    value targets: return = final_score / RETURN_SCALE at every action row
+    (MC target, terminal gamma = 1)."""
     for ep in episodes:
         start = len(agent.events)
         agent.store_episode_events(ep)
@@ -387,6 +388,9 @@ def store_episodes(agent, episodes: list) -> None:
             rec["anchor_probs"] = densify(
                 src.get("anchor_probs"), src["valid_actions"], agent.action_size
             )
+            rec["search_q"] = densify(
+                src.get("search_q"), src["valid_actions"], agent.action_size
+            )
             ret = rec["final_return"] / RETURN_SCALE
             rec["return"] = ret
             rec["advantage"] = 0.0
@@ -394,17 +398,32 @@ def store_episodes(agent, episodes: list) -> None:
             rec["value_oracle"] = 0.0
 
 
-def flat_channels(agent, batch, kinds):
-    """(set_flat, weight_flat, anchor_flat) aligned with the agent's
-    ``_flatten_action_steps`` row order (same per-segment padding, same
-    is-action selection). Rows without an explicit weight get 1."""
+class DistillChannels(NamedTuple):
+    """The per-row distill channels, aligned with ``_flatten_action_steps``.
+
+    set: partition code; weight: the row's CE weight (``search_weight``, 1
+    if absent); anchor: theta_k's act-time policy, dense; search_q: the
+    committee's pooled Q, dense (zero off the legal set and on unsearched
+    rows)."""
+
+    set: torch.Tensor
+    weight: torch.Tensor
+    anchor: torch.Tensor
+    search_q: torch.Tensor
+
+
+def flat_channels(agent, batch, kinds) -> DistillChannels:
+    """The distill channels aligned with the agent's ``_flatten_action_steps``
+    row order (same per-segment padding, same is-action selection). Rows
+    without an explicit weight get 1."""
     device = ppo_module.device
+    zeros = [0.0] * agent.action_size
     lengths = []
-    set_list, weight_list, anchor_list, is_act_list = [], [], [], []
+    set_list, weight_list, anchor_list, q_list, is_act_list = [], [], [], [], []
     for seg_start, seg_end in batch:
         ev_range = range(seg_start, seg_end + 1)
         lengths.append(seg_end - seg_start + 1)
-        sets, weights, anchors, is_act = [], [], [], []
+        sets, weights, anchors, qs, is_act = [], [], [], [], []
         for i in ev_range:
             ev = agent.events[i]
             action = kinds[i] == "action"
@@ -414,23 +433,41 @@ def flat_channels(agent, batch, kinds):
             weights.append(float(w) if w is not None else 1.0)
             anchor = ev.get("anchor_probs") if action else None
             anchors.append(
-                torch.tensor(
-                    anchor or [0.0] * agent.action_size,
-                    dtype=torch.float32,
-                    device=device,
-                )
+                torch.tensor(anchor or zeros, dtype=torch.float32, device=device)
             )
+            q = ev.get("search_q") if action else None
+            qs.append(torch.tensor(q or zeros, dtype=torch.float32, device=device))
         set_list.append(torch.tensor(sets, dtype=torch.float32, device=device))
         weight_list.append(torch.tensor(weights, dtype=torch.float32, device=device))
         anchor_list.append(torch.stack(anchors, dim=0))
+        q_list.append(torch.stack(qs, dim=0))
         is_act_list.append(torch.tensor(is_act, dtype=torch.bool, device=device))
     pad = agent._pad_to_bt
     flat_mask = pad(is_act_list, lengths, False).view(-1)
-    set_flat = pad(set_list, lengths, 0.0).view(-1)[flat_mask]
-    weight_flat = pad(weight_list, lengths, 1.0).view(-1)[flat_mask]
-    anchor_bt = pad(anchor_list, lengths, 0.0)
-    anchor_flat = anchor_bt.view(-1, anchor_bt.size(-1))[flat_mask]
-    return set_flat, weight_flat, anchor_flat
+
+    def per_row(tensors: list, fill: float) -> torch.Tensor:
+        bt = pad(tensors, lengths, fill)
+        if bt.dim() == 3:
+            return bt.view(-1, bt.size(-1))[flat_mask]
+        return bt.view(-1)[flat_mask]
+
+    return DistillChannels(
+        set=per_row(set_list, 0.0),
+        weight=per_row(weight_list, 1.0),
+        anchor=per_row(anchor_list, 0.0),
+        search_q=per_row(q_list, 0.0),
+    )
+
+
+def student_regret(logits_flat: torch.Tensor, q_flat: torch.Tensor) -> torch.Tensor:
+    """Per row, the score the student's own policy expects to miss,
+    sum_a pi(a) (Q_max - Q(a)) over the legal set, read off the masked
+    logits: illegal actions sit at -1e8, so pi gives them nothing and they
+    never set Q_max."""
+    legal = logits_flat > -1e7
+    pi = F.softmax(logits_flat, dim=-1)
+    q_max = q_flat.masked_fill(~legal, float("-inf")).amax(dim=-1, keepdim=True)
+    return (pi * (q_max - q_flat)).masked_fill(~legal, 0.0).sum(dim=-1)
 
 
 _IS_PLAY = [name.startswith("PLAY ") for name in ACTIONS]
@@ -526,7 +563,7 @@ def distill_losses(agent, minibatch, forward, flat, dchan, args: PolicyIteration
     """Total loss + telemetry for one minibatch: weighted CE on targeted
     rows, retention KL on retention rows, value / aux / oracle regression
     on every row."""
-    set_flat, weight_flat, anchor_flat = dchan
+    set_flat, weight_flat, anchor_flat, q_flat = dchan
     stats = {}
     logp = F.log_softmax(flat.logits_flat, dim=-1)
     zero = flat.logits_flat.new_zeros(())
@@ -535,7 +572,25 @@ def distill_losses(agent, minibatch, forward, flat, dchan, args: PolicyIteration
     if tg.any():
         target = flat.search_target_flat[tg]
         ce = -(target * logp[tg]).sum(dim=-1)
-        target_loss = (weight_flat[tg] * ce).mean()
+        row_loss = ce
+        if args.q_weight:
+            # The expected score missed under the search's Q, at the target's
+            # own temperature (Blunder_Battery_202612 §12.20.6). Cross-entropy
+            # toward the tilt is forward KL(t || pi): its logit gradient pi - t
+            # weighs a probability error alike whether the card costs nothing
+            # or a point, so what the student cannot fit is left by
+            # probability. This term, E_pi[Q_max - Q] / eta, is the expected-Q
+            # part of the reverse KL(pi || t) and places that error by score
+            # instead, with the target as the regulariser beside it (Muesli's
+            # shape, Hessel et al. 2021). The sum's minimiser is not the tilt
+            # but t(a) / (mu + (q_weight / eta) (Q_max - Q(a))), sharper
+            # toward the best card; CE toward a sharper target does not do
+            # the same (§12.20.7). Each student is the next prior, so watch
+            # the entropy and the KL to the prior across updates.
+            miss = student_regret(flat.logits_flat[tg], q_flat[tg])
+            row_loss = ce + (args.q_weight / args.eta) * miss
+            stats["expected_miss"] = float(miss.detach().mean())
+        target_loss = (weight_flat[tg] * row_loss).mean()
         with torch.no_grad():
             ent = -(target.clamp(min=1e-12) * target.clamp(min=1e-12).log()).sum(-1)
             stats["target_ce"] = float(ce.mean())
@@ -679,12 +734,14 @@ def run_epoch(agent, episodes, args: PolicyIterationArgs, train: bool):
                 "target_ce": stats["target_rows"],
                 "target_kl": stats["target_rows"],
                 "target_weight": stats["target_rows"],
+                "expected_miss": stats["target_rows"],
                 "retention_kl": stats["retention_rows"],
             }
             for key in (
                 "target_ce",
                 "target_kl",
                 "target_weight",
+                "expected_miss",
                 "retention_kl",
                 "value_mse",
                 "oracle_loss",
@@ -709,6 +766,7 @@ def fmt_stats(stats: dict) -> str:
         "target_ce",
         "target_kl",
         "target_weight",
+        "expected_miss",
         "retention_kl",
         "value_mse",
         "oracle_loss",
@@ -1012,6 +1070,7 @@ class PolicyIterationArgs:
     head_lr: float = 1e-3
     lambda_ce: float = 1.0
     lambda_ret: float = 10.0
+    q_weight: float = 0.0
     train_oracle: bool = True
     probe_games: int = 500
     candidate: str | None = None
@@ -1091,6 +1150,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--lambda-ret",
         type=float,
         default=default_of(PolicyIterationArgs, "lambda_ret"),
+    )
+    dst.add_argument(
+        "--q-weight",
+        type=float,
+        default=default_of(PolicyIterationArgs, "q_weight"),
+        help="add q_weight * E_pi[Q_max - Q] / eta to each targeted row's CE: "
+        "the student's expected score missed under the search's Q, at the "
+        "target's temperature (0 = off, 1 = the target's own)",
     )
     dst.add_argument(
         "--no-oracle",

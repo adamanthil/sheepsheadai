@@ -34,6 +34,7 @@ from sheepshead.training.policy_iteration import (
     flat_channels,
     kd_kl,
     store_episodes,
+    student_regret,
 )
 
 
@@ -192,7 +193,7 @@ def test_channel_alignment_and_loss_masking():
     as_targeted(res["episodes"])
     with torch.no_grad():
         minibatch, forward, flat, dchan = _store_and_batch(agent, res["episodes"])
-        set_flat, weight_flat, anchor_flat = dchan
+        set_flat, weight_flat, anchor_flat, _ = dchan
 
         src = [e for ep in res["episodes"] for e in ep if e["kind"] == "action"]
         # Row counts per partition match the source events exactly.
@@ -235,6 +236,56 @@ def test_channel_alignment_and_loss_masking():
         # from THIS agent's own act() calls, and the replayed unroll
         # reproduces them — the retention KL starts ~0.
         assert stats["retention_kl"] < 1e-3
+
+
+def test_student_regret_reads_only_the_legal_set():
+    """sum_a pi(a) (Q_max - Q(a)): an illegal action neither takes mass
+    nor sets Q_max, however high its Q."""
+    logits = torch.tensor([[0.0, 0.0, -1e8], [50.0, 0.0, -1e8]])
+    q = torch.tensor([[1.0, 0.0, 5.0], [1.0, 0.0, 5.0]])
+    regret = student_regret(logits, q)
+    assert regret[0].item() == pytest.approx(0.5)
+    assert regret[1].item() == pytest.approx(0.0, abs=1e-6)
+
+
+def test_search_q_channel_carries_the_legal_q():
+    """Targeted rows carry their search Q on the legal set, in order."""
+    agent = fresh_agent()
+    res = generate_game(agent, game_idx=3)
+    as_targeted(res["episodes"])
+    with torch.no_grad():
+        _, _, _, dchan = _store_and_batch(agent, res["episodes"])
+    tg = dchan.set == SET_CODES["targeted"]
+    src = [
+        e
+        for ep in res["episodes"]
+        for e in ep
+        if e["kind"] == "action" and e.get("distill_set") == "targeted"
+    ]
+    assert src
+    for row, ev in zip(dchan.search_q[tg], src, strict=True):
+        valid = sorted(ev["valid_actions"])
+        assert row[[a - 1 for a in valid]].tolist() == pytest.approx(ev["search_q"])
+
+
+def test_expected_q_term():
+    """--q-weight adds q_weight * E_pi[Q_max - Q] / eta per targeted row to
+    the CE, leaving the CE itself unchanged."""
+    agent = fresh_agent()
+    res = generate_game(agent, game_idx=3)
+    as_targeted(res["episodes"])
+    with torch.no_grad():
+        minibatch, forward, flat, dchan = _store_and_batch(agent, res["episodes"])
+        tg = dchan.set == SET_CODES["targeted"]
+        args = _trainer_args(q_weight=0.5)
+        plain = distill_losses(agent, minibatch, forward, flat, dchan, _trainer_args())
+        with_q = distill_losses(agent, minibatch, forward, flat, dchan, args)
+        miss = student_regret(flat.logits_flat[tg], dchan.search_q[tg])
+    assert "expected_miss" not in plain[1]
+    assert with_q[1]["expected_miss"] == pytest.approx(float(miss.mean()))
+    assert with_q[1]["target_ce"] == pytest.approx(plain[1]["target_ce"])
+    extra = args.lambda_ce * 0.5 / args.eta * float(miss.mean())
+    assert float(with_q[0]) - float(plain[0]) == pytest.approx(extra, rel=1e-4)
 
 
 def test_convention_telemetry_rates():
