@@ -78,7 +78,23 @@ cp ../sheepsheadai/models/*.pt models/                # or: uv run python -m she
 uv run --frozen pytest sheepshead/tests -m "not slow" # the tree it will run
 ```
 
-Then launch from that worktree as above. Paths the orchestrator records are
+Before launching, check from the worktree's root that its `.venv` is its
+own and imports its own code, run there and from another directory (a
+script run by path does not get the working directory on its path, so only
+the venv's editable install decides what it imports):
+
+```bash
+W=$(pwd -P)
+test -d .venv && ! test -L .venv || echo ".venv is not a directory of its own"
+for d in "$W" /; do
+  (cd "$d" && "$W/.venv/bin/python" -c "import os, sys, sheepshead
+f = os.path.realpath(sheepshead.__file__); print(f)
+sys.exit(0 if f.startswith(sys.argv[1] + os.sep) else f'imports {f}')" "$W")
+done
+```
+
+Both lines must name a file under the worktree. Then launch from that
+worktree as above. Paths the orchestrator records are
 relative to it (`runs/...`), so they resolve the same from the main clone.
 
 ### Watching a run
