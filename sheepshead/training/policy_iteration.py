@@ -10,7 +10,11 @@ theta_k corpus to a certified candidate.
              target_report.json.
     distill  PG-off supervised projection: --trunk-epochs at --lr
              (everything trains), then --head-epochs bilinear-only epochs
-             at --head-lr with the encoder frozen. Retention KL to theta_k
+             at --head-lr with the encoder frozen. An epoch is a pass over
+             the current corpus's training episodes; with --replay-dirs
+             each phase draws that many episodes from the whole window,
+             in full shuffles back to back, the last cut short
+             (``pass_slices``). Retention KL to theta_k
              on the rows search did not label (the bidding heads); value /
              aux / oracle regression on every row. Checkpoints + greedy
              probes per epoch; the candidate is the LAST epoch of the
@@ -678,17 +682,30 @@ def cosine_scale(progress: float) -> float:
     return 0.5 * (1.0 + math.cos(math.pi * min(max(progress, 0.0), 1.0)))
 
 
+def pass_slices(budget: int, window: int) -> list[int]:
+    """Episodes per training pass to draw ``budget`` episodes from a
+    ``window`` of them: full shuffles back to back, the last one cut short.
+    Without replay the budget is whole passes over the window, so every
+    slice is a full one."""
+    if window <= 0:
+        raise ValueError("an empty window has nothing to draw")
+    full, rest = divmod(budget, window)
+    return [window] * full + ([rest] if rest else [])
+
+
 def run_epoch(
     agent,
     episodes,
     args: PolicyIterationArgs,
     train: bool,
     lr_at: Callable[[float], None] | None = None,
+    limit: int | None = None,
 ):
     """One pass over ``episodes`` in buffer-sized chunks; returns the
     row-weighted mean telemetry and the step count. ``lr_at``, when given,
-    is called before every optimizer step with the fraction of the epoch's
-    episodes already passed, in [0, 1)."""
+    is called before every optimizer step with the fraction of the pass's
+    episodes already passed, in [0, 1). ``limit`` cuts a training pass to
+    the first ``limit`` episodes of its shuffle."""
     totals: dict[str, float] = {}
     weights: dict[str, float] = {}
     conv_counts: dict = {}
@@ -696,6 +713,8 @@ def run_epoch(
     order = list(range(len(episodes)))
     if train:
         random.shuffle(order)
+        if limit is not None:
+            order = order[:limit]
     for chunk_start in range(0, len(order), args.buffer_episodes):
         chunk = [
             episodes[i] for i in order[chunk_start : chunk_start + args.buffer_episodes]
@@ -843,6 +862,7 @@ def stage_distill(args: PolicyIterationArgs) -> list[str]:
         f"(holdout {100 * frac:.1f}%; the held-out target KL is a fidelity read, "
         "it selects nothing)"
     )
+    n_new = len(train_eps)
     for replay_dir in filter(None, args.replay_dirs.split(os.pathsep)):
         # Earlier corpora train their targeted rows only, and all of them:
         # the holdout stays the current corpus's, against this prior.
@@ -864,14 +884,30 @@ def stage_distill(args: PolicyIterationArgs) -> list[str]:
             best_kl = float(init_stats.get("target_kl", float("inf")))
             log(f"[distill epoch 0] holdout: {fmt_stats(init_stats)}")
             log_row({"kind": "holdout", "epoch": 0, **init_stats})
-        n_epochs = args.trunk_epochs + args.head_epochs
-        for epoch in range(1, n_epochs + 1):
+        # Each phase draws its epochs' worth of the current corpus's
+        # episodes from the whole window (the corpus and any replay), so a
+        # replayed corpus adds variety, not steps. Progress is counted in
+        # passes over the window: without replay every slice is one, and
+        # the schedule is the plain epoch loop.
+        window = len(train_eps)
+        plan = [
+            (head_phase, n)
+            for head_phase, epochs in (
+                (False, args.trunk_epochs),
+                (True, args.head_epochs),
+            )
+            for n in pass_slices(epochs * n_new, window)
+        ]
+        n_epochs = len(plan)
+        total_passes = sum(n for _, n in plan) / window
+        passes_before = 0.0
+        for epoch, (head_phase, n_draw) in enumerate(plan, start=1):
             # Trunk epochs: everything trains at --lr. Head epochs: encoder
             # frozen and only the bilinear pointer tensors train, at
             # --head-lr (the §20.9 recipe: EV from the trunk pass, the
             # target realization from the head phase, in that order so
             # nothing erodes the head's work).
-            head_phase = epoch > args.trunk_epochs
+            share = n_draw / window
             for prm in agent.encoder.parameters():
                 prm.requires_grad_(not head_phase)
             for name, prm in agent.actor.named_parameters():
@@ -884,8 +920,10 @@ def stage_distill(args: PolicyIterationArgs) -> list[str]:
             if args.lr_schedule == "cosine":
                 # One cosine over the whole distillation, scaling each
                 # phase's rates, stepped at every optimizer step.
-                def cosine_step(frac: float, epoch=epoch, actor_lr=actor_lr) -> None:
-                    scale = cosine_scale((epoch - 1 + frac) / n_epochs)
+                def cosine_step(
+                    frac: float, before=passes_before, share=share, actor_lr=actor_lr
+                ) -> None:
+                    scale = cosine_scale((before + frac * share) / total_passes)
                     agent.set_learning_rates(
                         actor_lr=actor_lr * scale, critic_lr=args.lr * scale
                     )
@@ -899,11 +937,18 @@ def stage_distill(args: PolicyIterationArgs) -> list[str]:
                     if head_phase
                     else f"trunk, lr {args.lr}"
                 )
+                + ("" if n_draw == window else f", {n_draw} of {window} episodes")
             )
             t0 = time.time()
             train_stats, steps = run_epoch(
-                agent, train_eps, args, train=True, lr_at=lr_at
+                agent,
+                train_eps,
+                args,
+                train=True,
+                lr_at=lr_at,
+                limit=None if n_draw == window else n_draw,
             )
+            passes_before += share
             log(
                 f"[distill epoch {epoch}] train ({steps} steps, "
                 f"{(time.time() - t0) / 60:.1f} min): {fmt_stats(train_stats)}"
@@ -1188,11 +1233,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--trunk-epochs",
         type=int,
         default=default_of(PolicyIterationArgs, "trunk_epochs"),
+        help="trunk-phase passes over the current corpus's training episodes, "
+        "drawn from the whole window when corpora are replayed",
     )
     dst.add_argument(
         "--head-epochs",
         type=int,
         default=default_of(PolicyIterationArgs, "head_epochs"),
+        help="head-phase passes, counted as --trunk-epochs",
     )
     dst.add_argument("--lr", type=float, default=default_of(PolicyIterationArgs, "lr"))
     dst.add_argument(

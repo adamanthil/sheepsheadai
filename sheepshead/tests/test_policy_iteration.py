@@ -313,3 +313,67 @@ def test_fmt_probe_handles_the_per_trick_lists():
         {"pick_rate": 35.25, "seen_trump_recall_by_trick": [100.0, 99.5, 0.0]}
     )
     assert line == "pick_rate 35.2  seen_trump_recall_by_trick 100/100/0"
+
+
+def test_pass_slices_draw_the_budget_in_full_shuffles():
+    assert tpi.pass_slices(30, 10) == [10, 10, 10]  # no replay: plain epochs
+    assert tpi.pass_slices(10, 25) == [10]  # one update's games, a bigger window
+    assert tpi.pass_slices(60, 25) == [25, 25, 10]
+    assert tpi.pass_slices(0, 25) == []
+    with pytest.raises(ValueError):
+        tpi.pass_slices(10, 0)
+
+
+def test_replay_draws_the_epochs_budget_from_the_whole_window(tmp_path):
+    """With a replayed corpus each epoch's worth of the current corpus's
+    episodes comes from the whole window: here two trunk epochs are one
+    pass, cut short of the whole window."""
+    agent = fresh_agent()
+    _, corpus_dir, ckpt = _write_corpus(tmp_path, agent, [3, 4])
+    replay = tmp_path / "replay"
+    replay.mkdir()
+    torch.save(_corpus(agent, [5, 6, 7]), replay / "corpus_0000.pt")
+    out_dir = tmp_path / "iter"
+    targeted = out_dir / TARGETED_SUBDIR
+    targeted.mkdir(parents=True)
+    torch.save(
+        torch.load(corpus_dir / "corpus_0000.pt", weights_only=False),
+        targeted / "corpus_0000.pt",
+    )
+    rc = tpi.main(
+        [
+            "distill",
+            "--corpus-dir",
+            str(corpus_dir),
+            "--ckpt",
+            str(ckpt),
+            "--out-dir",
+            str(out_dir),
+            "--buffer-episodes",
+            "10",
+            "--batch-segments",
+            "4",
+            "--holdout-frac",
+            "0",
+            "--probe-games",
+            "0",
+            "--no-oracle",
+            "--trunk-epochs",
+            "2",
+            "--head-epochs",
+            "0",
+            "--replay-dirs",
+            str(replay),
+            "--lr-schedule",
+            "cosine",
+        ]
+    )
+    assert rc == 0
+    log_text = (out_dir / "policy_iteration.log").read_text()
+    # 2 games (10 episodes) current, 3 replayed: a window of 25, and a
+    # budget of 2 x 10 = 20 episodes, so one pass cut to 20.
+    assert "[distill epoch 1] trunk, lr 3e-05, 20 of 25 episodes" in log_text
+    assert "[distill epoch 2]" not in log_text
+    best = json.loads((out_dir / "distill_best.json").read_text())
+    assert best["best_epoch"] == 1
+    assert best["checkpoint"].endswith("distill_epoch1.pt")
