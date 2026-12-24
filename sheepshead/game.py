@@ -184,19 +184,39 @@ def get_card_suit(card):
     return suit if suit is not None else card[-1]
 
 
-def get_trick_winner(trick, suit, is_called_10_suit=False):
+def get_trick_winner(trick, suit, suit_taker=None):
+    """The 1-based position in ``trick`` of the card that takes it, ``suit``
+    led. ``suit_taker`` (``called_card_takes_suit``) out-ranks every other
+    card of the led suit, but not trump."""
     power_list = []
     for card in trick:
         try:
             power = 100 * TRUMP_POWER[card]
         except KeyError:
-            if is_called_10_suit and card == f"10{suit}":
-                # Called 10s always take the suit if not trumped
+            if get_card_suit(card) != suit:
+                power = 0
+            elif card == suit_taker:
                 power = len(FAIL_POWER) + 1
             else:
-                power = FAIL_POWER[card] if get_card_suit(card) == suit else 0
+                power = FAIL_POWER[card]
         power_list.append(power)
     return power_list.index(max(power_list)) + 1
+
+
+def called_card_takes_suit(called_card, called_suit_played, led_suit):
+    """The called card when it takes this trick's suit, else None.
+
+    The first time the called suit is led, the called card takes it over
+    the suit's other cards unless trumped: a called 10 or King beats the
+    ace the picker holds. Afterwards it ranks as usual. For a called ace
+    the rule changes nothing, since the ace already tops its suit."""
+    if (
+        called_card
+        and not called_suit_played
+        and led_suit == get_card_suit(called_card)
+    ):
+        return called_card
+    return None
 
 
 def get_card_points(card):
@@ -503,13 +523,13 @@ class Game:
 
             trick = self.history[self.current_trick]
 
-            is_called_10_suit = bool(
-                self.called_card
-                and self.called_card in CALLED_10S
-                and not self.was_called_suit_played
-                and self.current_suit == self.called_suit
+            winner = get_trick_winner(
+                trick,
+                self.current_suit,
+                called_card_takes_suit(
+                    self.called_card, self.was_called_suit_played, self.current_suit
+                ),
             )
-            winner = get_trick_winner(trick, self.current_suit, is_called_10_suit)
             winner_index = winner - 1
             trick_points = get_trick_points(trick)
 

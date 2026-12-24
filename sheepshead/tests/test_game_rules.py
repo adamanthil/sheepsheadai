@@ -33,6 +33,7 @@ from sheepshead.game import (
     TRUMP,
     UNDER_CARD_ID,
     UNDER_TOKEN,
+    called_card_takes_suit,
     filter_by_suit,
     get_callable_cards,
     get_card_points,
@@ -162,12 +163,35 @@ class TestTrickWinner:
 
     def test_called_10_takes_suit_over_ace(self):
         trick = ["AH", "10H", "9H", "8H", "7H"]
-        assert get_trick_winner(trick, "H", is_called_10_suit=True) == 2
-        # Without the called-10 rule the ace wins.
-        assert get_trick_winner(trick, "H", is_called_10_suit=False) == 1
+        assert get_trick_winner(trick, "H", suit_taker="10H") == 2
+        # Without the called-card rule the ace wins.
+        assert get_trick_winner(trick, "H") == 1
 
     def test_trump_still_beats_called_10(self):
-        assert get_trick_winner(["AH", "10H", "7D", "8H", "9H"], "H", True) == 3
+        assert get_trick_winner(["AH", "10H", "7D", "8H", "9H"], "H", "10H") == 3
+
+    def test_suit_taker_only_counts_in_its_own_suit(self):
+        # A taker of another suit is just an off-suit fail card.
+        assert get_trick_winner(["7H", "10S", "8H", "9S", "KS"], "H", "10S") == 3
+
+
+class TestCalledCardTakesSuit:
+    def test_the_first_time_its_suit_is_led(self):
+        assert called_card_takes_suit("10H", False, "H") == "10H"
+        assert called_card_takes_suit("KC", False, "C") == "KC"
+
+    def test_not_once_the_suit_has_been_played(self):
+        assert called_card_takes_suit("10H", True, "H") is None
+
+    def test_not_on_another_suit_or_trump(self):
+        assert called_card_takes_suit("10H", False, "S") is None
+        assert called_card_takes_suit("10H", False, "T") is None
+        assert called_card_takes_suit(None, False, "H") is None
+
+    def test_a_called_ace_wins_its_suit_either_way(self):
+        trick = ["9C", "AC", "10C", "KC", "7C"]
+        taker = called_card_takes_suit("AC", False, "C")
+        assert get_trick_winner(trick, "C", taker) == get_trick_winner(trick, "C") == 2
 
 
 # ---------------------------------------------------------------------------

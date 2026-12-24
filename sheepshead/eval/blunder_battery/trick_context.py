@@ -112,7 +112,8 @@ class TrickContext:
     def would_win(self, card: str) -> bool:
         """Playing ``card`` now would put the seat ahead in the trick."""
         cards = [*_ranked_cards(self.plays, self.led_suit or ""), card]
-        return get_trick_winner(cards, self.led_suit, self._called_10) == len(cards)
+        taker = self.called_card if self._called_10 else None
+        return get_trick_winner(cards, self.led_suit, taker) == len(cards)
 
     @property
     def _called_10(self) -> bool:
@@ -145,7 +146,8 @@ def trick_context(game: Game, player: Player) -> TrickContext | None:
         led_suit = get_card_suit(called) if led == UNDER_TOKEN else get_card_suit(led)
         called_10 = _called_10_takes_suit(called, game.was_called_suit_played, led_suit)
         ranked = _ranked_cards(plays, led_suit)
-        winner = plays[get_trick_winner(ranked, led_suit, called_10) - 1]
+        taker = called if called_10 else None
+        winner = plays[get_trick_winner(ranked, led_suit, taker) - 1]
     return TrickContext(
         mode=int(game.partner_mode_flag),
         trick=trick,

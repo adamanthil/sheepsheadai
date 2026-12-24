@@ -106,13 +106,15 @@ def _record(ad: Decision, seed: int, mode: int, sampler: DeploySampling) -> Row 
         ("7S" if suit == "C" else "7C") if trick[s - 1] == UNDER_TOKEN else trick[s - 1]
         for s in played
     ]
-    called10 = bool(
+    taker = (
         called
+        if called
         and called.startswith("10")
         and suit == get_card_suit(called)
         and not partner
+        else None
     )
-    winner = played[get_trick_winner(seq, suit, called10) - 1]
+    winner = played[get_trick_winner(seq, suit, taker) - 1]
     inf = ad.inference
     legal_ids = sorted(inf.valid_actions)
     probs = {
@@ -137,7 +139,7 @@ def _record(ad: Decision, seed: int, mode: int, sampler: DeploySampling) -> Row 
     ):
         kind = "called_suit"
     elif n_after == 0 and (winner == picker or (partner and winner == partner)):
-        if any(get_trick_winner([*seq, c], suit, called10) == 5 for c in legal):
+        if any(get_trick_winner([*seq, c], suit, taker) == 5 for c in legal):
             return None
         kind = "visible_loss"
     else:
