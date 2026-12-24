@@ -156,6 +156,22 @@ def test_unsearched_play_is_no_loss_not_retention():
     assert all(e["anchor_probs"] is not None for e in play_rows)
 
 
+def test_replayed_corpus_drops_retention_only():
+    """A replayed corpus keeps its searched rows and loses its retention
+    rows: those anchor an earlier iteration's bidding policy."""
+    agent = fresh_agent()
+    episodes = as_targeted(generate_game(agent)["episodes"])
+    before = [e["distill_set"] for ep in episodes for e in ep if e["kind"] == "action"]
+    assert "retention" in before and "targeted" in before
+    policy_iteration.drop_retention(episodes)
+    after = [e["distill_set"] for ep in episodes for e in ep if e["kind"] == "action"]
+    assert after == ["none" if s == "retention" else s for s in before]
+    agent.reset_storage()
+    store_episodes(agent, episodes)
+    codes = {r["distill_set"] for r in agent.events if r["kind"] == "action"}
+    assert SET_CODES["retention"] not in codes and SET_CODES["targeted"] in codes
+
+
 # --------------------------------------------------------------------------- #
 # Trainer: channel alignment, loss masking, zero-gradient anchors
 # --------------------------------------------------------------------------- #

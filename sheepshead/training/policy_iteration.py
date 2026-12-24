@@ -154,6 +154,20 @@ def load_episodes(corpus_dir: str) -> list:
     return episodes
 
 
+def drop_retention(episodes: list) -> list:
+    """``episodes`` with their retention rows made no-loss rows, in place.
+    Retention anchors the heads search cannot speak to (pick, partner and
+    bury, and leaster play when the corpus did not search leasters) to the
+    act-time policy of the iteration that made the corpus.
+    In a replayed earlier corpus that is an earlier policy, and those heads
+    have since moved on under PPO, so its anchors would pull them back."""
+    for ep in episodes:
+        for ev in ep:
+            if ev.get("distill_set") == "retention":
+                ev["distill_set"] = "none"
+    return episodes
+
+
 def split_by_game(episodes: list, holdout_frac: float, seed: int) -> tuple[list, list]:
     """(train, holdout) split at GAME granularity: every corpus game
     contributes five per-seat episodes (contiguous in shard order) that
@@ -809,6 +823,12 @@ def stage_distill(args: PolicyIterationArgs) -> list[str]:
         f"(holdout {100 * frac:.1f}%; the held-out target KL is a fidelity read, "
         "it selects nothing)"
     )
+    for replay_dir in filter(None, args.replay_dirs.split(os.pathsep)):
+        # Earlier corpora train their targeted rows only, and all of them:
+        # the holdout stays the current corpus's, against this prior.
+        replayed = drop_retention(load_episodes(replay_dir))
+        train_eps = train_eps + replayed
+        log(f"[distill] replay {replay_dir}: {len(replayed)} train episodes")
     log_path = os.path.join(args.out_dir, "distill_log.jsonl")
     saved = []
     with open(log_path, "a") as log_f:
@@ -1071,6 +1091,7 @@ class PolicyIterationArgs:
     lambda_ce: float = 1.0
     lambda_ret: float = 10.0
     q_weight: float = 0.0
+    replay_dirs: str = ""
     train_oracle: bool = True
     probe_games: int = 500
     candidate: str | None = None
@@ -1158,6 +1179,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="add q_weight * E_pi[Q_max - Q] / eta to each targeted row's CE: "
         "the student's expected score missed under the search's Q, at the "
         "target's temperature (0 = off, 1 = the target's own)",
+    )
+    dst.add_argument(
+        "--replay-dirs",
+        default=default_of(PolicyIterationArgs, "replay_dirs"),
+        help="earlier targeted corpora to train on beside this one, separated "
+        "like PATH: their targeted rows train, their retention rows do not "
+        "(those anchor an earlier policy's bidding), and the holdout stays "
+        "this corpus's",
     )
     dst.add_argument(
         "--no-oracle",
