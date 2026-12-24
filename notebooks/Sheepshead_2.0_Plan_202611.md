@@ -15,6 +15,12 @@ the first policy iteration:** it now draws more realistic hidden worlds, after t
 blunder battery showed the old ones taught two mistakes (§5, "The search's hidden
 worlds"; evidence in [`Blunder_Battery_202612.md`](Blunder_Battery_202612.md)).
 
+**Update (2026-12-24): 2.0's policy iteration will not resume.** It stays paused in
+iteration 5's corpus. Policy iteration restarts from this run's θ₀ with a new recipe,
+as **2.1**: [`Sheepshead_2.1_Plan_202612.md`](Sheepshead_2.1_Plan_202612.md). Everything
+here up to the league handoff also holds for 2.1, and 2.0's θ₁–θ₄ are kept as reference
+networks.
+
 ## Open before launch
 
 Nothing is left to build. Two items are the operator's:

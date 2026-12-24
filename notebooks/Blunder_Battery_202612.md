@@ -48,6 +48,9 @@ sharpness (§12.20.6). It is not a sharper target in disguise: CE toward
 the term's own optimum, or toward targets at a lower η, worsens the called
 trick (§12.20.7). Real distillations with it are queued.**
 
+**Update (2026-12-24): §12.20.9–14 give those results, and the recipe they settled is
+2.1's policy iteration: [`Sheepshead_2.1_Plan_202612.md`](Sheepshead_2.1_Plan_202612.md).**
+
 A match score cannot see corner-case mistakes: each moves the
 score by a few thousandths per deal, below what a head-to-head read resolves.
 The battery reads how often a policy makes a few named mistakes on a
