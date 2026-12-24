@@ -540,14 +540,10 @@ class TreeSearch:
                 self._streams.record_trick(
                     sim.oracle_seq, sim.world.players[self.observer - 1]
                 )
-            # End-of-trick observes are per-sim state — safe to batch across
-            # replicates (and, single-controller, across seats) in one call.
-            # A search of its own keeps one call per seat, which the goldens
-            # pin.
-            if len(trees) == 1:
-                self._observe_completers_batched(completers)
-            else:
-                self._observe_completers_merged(completers)
+            # End-of-trick observes are per-sim state, safe to batch across
+            # replicates and, with one controller, across seats in one call,
+            # a lone replicate included.
+            self._observe_completers_merged(completers)
         return [self._finalize(tree) for tree in trees]
 
     def _plant(self, rng) -> SearchTree:
@@ -1060,14 +1056,13 @@ class TreeSearch:
                 sim.mem[seat - 1] = memory_out[i]
 
     def _observe_completers_merged(self, completers):
-        """Committee-path variant of ``_observe_completers_batched``: when a
-        single controller models every seat (no seat_policies), the five
-        per-seat encode calls merge into ONE (5 x completers rows) — the
-        observes are ~30% of committee runtime at small per-round completer
-        counts. Row semantics are identical; only batch composition (and so
-        GEMM tiling) differs, which is why the serial path keeps the per-seat
-        version (its outputs are pinned bit-exact by the search goldens).
-        Falls back to the per-seat path under population grounding."""
+        """``_observe_completers_batched`` in one call: when a single
+        controller models every seat (no seat_policies), the five per-seat
+        encode calls merge into ONE (5 x completers rows); the observes are
+        ~30% of search runtime at small per-round completer counts. Row
+        semantics are identical; only batch composition (and so GEMM tiling)
+        differs, which moves values in the last bits. Falls back to the
+        per-seat path under population grounding."""
         if not completers:
             return
         if not self._models.one_agent:
