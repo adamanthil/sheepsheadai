@@ -51,10 +51,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import random
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -669,9 +671,24 @@ def oracle_loss_for_batch(agent, batch, kinds, minibatch):
     return loss
 
 
-def run_epoch(agent, episodes, args: PolicyIterationArgs, train: bool):
+def cosine_scale(progress: float) -> float:
+    """The cosine schedule's multiplier on the learning rate, 1 at the start
+    of the distillation and 0 at its end (Loshchilov & Hutter 2017, without
+    restarts)."""
+    return 0.5 * (1.0 + math.cos(math.pi * min(max(progress, 0.0), 1.0)))
+
+
+def run_epoch(
+    agent,
+    episodes,
+    args: PolicyIterationArgs,
+    train: bool,
+    lr_at: Callable[[float], None] | None = None,
+):
     """One pass over ``episodes`` in buffer-sized chunks; returns the
-    row-weighted mean telemetry and the step count."""
+    row-weighted mean telemetry and the step count. ``lr_at``, when given,
+    is called before every optimizer step with the fraction of the epoch's
+    episodes already passed, in [0, 1)."""
     totals: dict[str, float] = {}
     weights: dict[str, float] = {}
     conv_counts: dict = {}
@@ -721,6 +738,9 @@ def run_epoch(agent, episodes, args: PolicyIterationArgs, train: bool):
                     total = total + agent.oracle_value_loss_coeff * o_loss
                     stats["oracle_loss"] = float(o_loss.detach())
             if train:
+                if lr_at is not None:
+                    done = mb_start / max(len(seg_order), 1) * len(chunk)
+                    lr_at((chunk_start + done) / len(order))
                 agent.actor_optimizer.zero_grad()
                 agent.critic_optimizer.zero_grad()
                 if agent.oracle_optimizer is not None:
@@ -858,9 +878,20 @@ def stage_distill(args: PolicyIterationArgs) -> list[str]:
                 prm.requires_grad_(
                     (not head_phase) or name.startswith(("pointer_U", "pointer_V"))
                 )
-            agent.set_learning_rates(
-                actor_lr=args.head_lr if head_phase else args.lr, critic_lr=args.lr
-            )
+            actor_lr = args.head_lr if head_phase else args.lr
+            agent.set_learning_rates(actor_lr=actor_lr, critic_lr=args.lr)
+            lr_at: Callable[[float], None] | None = None
+            if args.lr_schedule == "cosine":
+                # One cosine over the whole distillation, scaling each
+                # phase's rates, stepped at every optimizer step.
+                def cosine_step(frac: float, epoch=epoch, actor_lr=actor_lr) -> None:
+                    scale = cosine_scale((epoch - 1 + frac) / n_epochs)
+                    agent.set_learning_rates(
+                        actor_lr=actor_lr * scale, critic_lr=args.lr * scale
+                    )
+
+                lr_at = cosine_step
+
             log(
                 f"[distill epoch {epoch}] "
                 + (
@@ -870,7 +901,9 @@ def stage_distill(args: PolicyIterationArgs) -> list[str]:
                 )
             )
             t0 = time.time()
-            train_stats, steps = run_epoch(agent, train_eps, args, train=True)
+            train_stats, steps = run_epoch(
+                agent, train_eps, args, train=True, lr_at=lr_at
+            )
             log(
                 f"[distill epoch {epoch}] train ({steps} steps, "
                 f"{(time.time() - t0) / 60:.1f} min): {fmt_stats(train_stats)}"
@@ -1088,6 +1121,7 @@ class PolicyIterationArgs:
     head_epochs: int = 4
     lr: float = 3e-5
     head_lr: float = 1e-3
+    lr_schedule: str = "constant"
     lambda_ce: float = 1.0
     lambda_ret: float = 10.0
     q_weight: float = 0.0
@@ -1161,6 +1195,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=default_of(PolicyIterationArgs, "head_epochs"),
     )
     dst.add_argument("--lr", type=float, default=default_of(PolicyIterationArgs, "lr"))
+    dst.add_argument(
+        "--lr-schedule",
+        choices=("constant", "cosine"),
+        default=default_of(PolicyIterationArgs, "lr_schedule"),
+        help="constant: each phase at its rate; cosine: both phases' rates "
+        "scaled by one cosine from 1 to 0 over the whole distillation, "
+        "stepped at every optimizer step",
+    )
     dst.add_argument(
         "--head-lr", type=float, default=default_of(PolicyIterationArgs, "head_lr")
     )

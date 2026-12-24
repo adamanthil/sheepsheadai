@@ -304,6 +304,29 @@ def test_expected_q_term():
     assert float(with_q[0]) - float(plain[0]) == pytest.approx(extra, rel=1e-4)
 
 
+def test_cosine_schedule_steps_the_rate():
+    assert policy_iteration.cosine_scale(0.0) == 1.0
+    assert policy_iteration.cosine_scale(0.5) == pytest.approx(0.5)
+    assert policy_iteration.cosine_scale(1.0) == pytest.approx(0.0)
+    agent = fresh_agent()
+    episodes = []
+    for g in range(10, 14):
+        episodes.extend(as_targeted(generate_game(agent, game_idx=g)["episodes"]))
+    args = _trainer_args(batch_segments=4, buffer_episodes=8)
+    seen = []
+
+    def lr_at(frac):
+        seen.append(frac)
+        agent.set_learning_rates(actor_lr=1e-3 * policy_iteration.cosine_scale(frac))
+
+    _, steps = policy_iteration.run_epoch(agent, episodes, args, True, lr_at=lr_at)
+    assert len(seen) == steps > 1
+    assert seen[0] == 0.0 and all(0.0 <= f < 1.0 for f in seen)
+    assert seen == sorted(seen)
+    lr = agent.actor_optimizer.param_groups[0]["lr"]
+    assert lr == pytest.approx(1e-3 * policy_iteration.cosine_scale(seen[-1]))
+
+
 def test_convention_telemetry_rates():
     """convention_rows + accumulate + report on hand-built rows: a defender
     lead holding both classes (also called-suit eligible), a partner lead,
