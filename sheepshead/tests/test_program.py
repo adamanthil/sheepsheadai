@@ -70,8 +70,39 @@ class FakeStages:
             out = flag("--out-dir")
             ckpt = _touch(self.checkpoint(k, j))
             _touch(os.path.join(out, "distill_epoch1.pt"))
+            if flag("--holdout-frac") != "0.0":
+                with open(os.path.join(out, "holdout_games.json"), "w") as f:
+                    json.dump({"targeted": out, "games": [1]}, f)
             with open(os.path.join(out, "distill_best.json"), "w") as f:
                 json.dump({"checkpoint": ckpt}, f)
+        elif label.endswith(" check"):
+            stats = {"mean": 0.1, "se": 0.01, "rows": 5, "games": 2}
+            group = {"in": stats} | ({"prev": stats} if "--previous" in cmd else {})
+            with open(flag("--out"), "w") as f:
+                json.dump({"rows": 5, "all": group, "called_trick": group}, f)
+        elif label.endswith(" sharpness"):
+            group = {
+                "rows": 5,
+                "entropy_out": 0.5,
+                "entropy_target": 0.6,
+                "kl_out_in": 0.01,
+            }
+            with open(flag("--out"), "w") as f:
+                json.dump(
+                    {
+                        "all": group,
+                        "called_trick": group,
+                        "bidding_kl_out_in": {"pick": {"rows": 3, "mean": 0.001}},
+                        "fixed": {
+                            "all": {
+                                "rows": 2,
+                                "entropy_out": 0.4,
+                                "kl_out_theta0": 0.02,
+                            }
+                        },
+                    },
+                    f,
+                )
         elif label.endswith(" cert"):
             raise StopAfter(flag("--candidate"))
 
@@ -1125,6 +1156,9 @@ def test_a_missing_window_chunk_is_a_review(tmp_path, monkeypatch):
     p = _program(tmp_path, monkeypatch)
     _touch("theta.pt")
     p._run = FakeStages(p)
+    # Iteration 1's update is on record, but its chunk is not on disk.
+    iterations = p.state["policy_iteration"]["iterations"]
+    iterations["1"] = {"updates": {"1": {"policy_in": "theta.pt"}}}
     with pytest.raises(NeedsReview, match="window's .*update1/targeted has no targets"):
         p.run_update(2, 1, "theta.pt", {})
 
@@ -1197,3 +1231,25 @@ def test_a_training_cut_short_restarts_the_update_from_its_start(tmp_path, monke
     # The stale passes and log are gone; the inputs record stays.
     assert [c for c in seen[0] if c.startswith("distill_")] == []
     assert "distill.inputs.json" in seen[0]
+
+
+def test_each_update_records_its_check_and_sharpness(tmp_path, monkeypatch):
+    """The check reads the chunk's player and the one before; the
+    sharpness read takes theta_0 and the first update's held-out games."""
+    p = _program(tmp_path, monkeypatch)
+    _touch("theta.pt")
+    p._run = fake = FakeStages(p)
+    _earlier_updates(p, 2)
+    rec = p.state["policy_iteration"]["iterations"].setdefault("2", {})
+    p.run_update(2, 1, "u1.pt", rec)
+    checks, sharps = fake.of("check"), fake.of("sharpness")
+    assert "--previous" not in checks[0]  # the run's first update
+    assert checks[1][checks[1].index("--previous") + 1] == "theta.pt"
+    assert sharps[1][sharps[1].index("--theta0") + 1] == "theta.pt"
+    first = p.paths.update_dir(1, 1)
+    assert sharps[1][sharps[1].index("--fixed-games") + 1] == os.path.join(
+        first, "holdout_games.json"
+    )
+    urec = rec["updates"]["1"]
+    assert urec["check"]["all"]["in"] == 0.1 and urec["check"]["all"]["prev"] == 0.1
+    assert urec["sharpness"]["bidding_kl_out_in"] == {"pick": 0.001}

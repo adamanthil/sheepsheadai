@@ -6,6 +6,7 @@ operator to run. One function per stage; nothing here runs anything.
 from __future__ import annotations
 
 import os
+import sys
 from typing import NamedTuple, TypedDict
 
 from sheepshead.training.distill_corpus import CorpusArgs
@@ -269,6 +270,49 @@ def distill(
     if pi.probe_games is not None:
         args.probe_games = pi.probe_games
     return command("sheepshead.training.policy_iteration", iteration_parser(), args)
+
+
+def update_check(
+    targeted: str, policy: str, previous: str | None, out: str
+) -> list[str]:
+    """Phase 3: before an update trains, its chunk read by the policy that
+    played it and the one before (update_reads check). Gates nothing."""
+    cmd = [sys.executable, "-m", "sheepshead.training.update_reads", "check"]
+    cmd += ["--targeted", targeted, "--policy", policy, "--out", out]
+    return cmd + (["--previous", previous] if previous else [])
+
+
+def update_sharpness(
+    targeted: str,
+    policy_in: str,
+    policy_out: str,
+    theta0: str,
+    fixed: str,
+    fixed_games: str,
+    out: str,
+) -> list[str]:
+    """Phase 3: after an update, how far it moved and how sharp it is
+    (update_reads sharpness). Gates nothing."""
+    return [
+        sys.executable,
+        "-m",
+        "sheepshead.training.update_reads",
+        "sharpness",
+        "--targeted",
+        targeted,
+        "--policy-in",
+        policy_in,
+        "--policy-out",
+        policy_out,
+        "--theta0",
+        theta0,
+        "--fixed",
+        fixed,
+        "--fixed-games",
+        fixed_games,
+        "--out",
+        out,
+    ]
 
 
 def cert(

@@ -35,8 +35,12 @@ _CARD = {i + 1: card for i, card in enumerate(DECK)}
 
 
 def void_follow_class(event: dict) -> str | None:
-    """The row's class, or None when it is not such a void follow."""
-    s, oracle = event["state"], event["oracle_state"]
+    """The row's class, or None when it is not such a void follow. A row
+    without an oracle state (a corpus collected without one) has no class:
+    who holds the called card is hidden in the observation."""
+    s, oracle = event["state"], event.get("oracle_state")
+    if oracle is None:
+        return None
     if (
         int(s["partner_mode"]) != PARTNER_BY_CALLED_ACE
         or int(s["is_leaster"])

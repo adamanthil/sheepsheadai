@@ -732,6 +732,25 @@ class Program(ProgramRun):
             )
         self._check_stop(k, f"update{j}.targets")
 
+        check_path = os.path.join(up_dir, "check.json")
+        targeted_dir = os.path.join(up_dir, TARGETED_SUBDIR)
+        previous = self._previous_player(k, j)
+        check_inputs = {
+            "policy": policy_sha,
+            "previous": file_sha16(previous) if previous else None,
+            "targets": file_sha16(targeted),
+        }
+        if self._step_done(up_dir, "check", check_inputs, check_path):
+            self.skip(f"{name} check", check_path)
+        else:
+            self._run(
+                f"{name} check",
+                stages.update_check(targeted_dir, policy, previous, check_path),
+                log_name,
+            )
+        with open(check_path) as f:
+            urec["check"] = _check_summary(json.load(f))
+
         best_path = os.path.join(up_dir, "distill_best.json")
         window = self._window(k, j)
         for d in window.replay + window.retention:
@@ -764,7 +783,58 @@ class Program(ProgramRun):
             urec["policy_out"] = json.load(f)["checkpoint"]
         self._save_state()
         self._check_stop(k, f"update{j}.distill")
+
+        sharp_path = os.path.join(up_dir, "sharpness.json")
+        # theta_0 is the first update's player.
+        theta0 = policy if (k, j) == (1, 1) else self._player(1, 1)
+        first = self.paths.update_dir(1, 1)
+        fixed = os.path.join(first, TARGETED_SUBDIR)
+        fixed_games = os.path.join(first, "holdout_games.json")
+        sharp_inputs = {
+            "policy_in": policy_sha,
+            "policy_out": file_sha16(urec["policy_out"]),
+            "theta0": file_sha16(theta0),
+            "targets": file_sha16(targeted),
+            "fixed": file_sha16(os.path.join(fixed, "manifest.json")),
+            "fixed_games": file_sha16(fixed_games),
+        }
+        if self._step_done(up_dir, "sharpness", sharp_inputs, sharp_path):
+            self.skip(f"{name} sharpness", sharp_path)
+        else:
+            self._run(
+                f"{name} sharpness",
+                stages.update_sharpness(
+                    targeted_dir,
+                    policy,
+                    urec["policy_out"],
+                    theta0,
+                    fixed,
+                    fixed_games,
+                    sharp_path,
+                ),
+                log_name,
+            )
+        with open(sharp_path) as f:
+            urec["sharpness"] = _sharpness_summary(json.load(f))
+        self._save_state()
         return urec["policy_out"]
+
+    def _previous_player(self, k: int, j: int) -> str | None:
+        """The policy that played the chunk before update (k, j)'s, in run
+        order; None for the run's first update."""
+        pi = self.cfg.policy_iteration
+        if (k, j) == (1, 1):
+            return None
+        kk, jj = (k, j - 1) if j > 1 else (k - 1, pi.updates_in(k - 1))
+        return self._player(kk, jj)
+
+    def _player(self, k: int, j: int) -> str:
+        """The policy that played update (k, j)'s chunk, from the state."""
+        rec = self.state["policy_iteration"]["iterations"].get(str(k), {})
+        player = rec.get("updates", {}).get(str(j), {}).get("policy_in")
+        if not player:
+            raise NeedsReview(f"the state records no player for iter {k} update {j}")
+        return player
 
     def _search_settings(self) -> dict:
         """The config's settings that shape a corpus's rows."""
@@ -1377,6 +1447,30 @@ def parse_args(argv=None) -> argparse.Namespace:
         "without it to resume",
     )
     return p.parse_args(argv)
+
+
+def _check_summary(check: dict) -> dict:
+    """What the state keeps of an update's check: each group's means."""
+    return {
+        group: {name: stats.get("mean") for name, stats in check[group].items()}
+        | {
+            "in_minus_prev_se": check[group].get("in_minus_prev", {}).get("se"),
+            "rows": check[group]["in"]["rows"],
+        }
+        for group in ("all", "called_trick")
+    }
+
+
+def _sharpness_summary(sharp: dict) -> dict:
+    """What the state keeps of an update's sharpness read."""
+    return {
+        "all": sharp["all"],
+        "called_trick": sharp["called_trick"],
+        "bidding_kl_out_in": {
+            head: v["mean"] for head, v in sharp["bidding_kl_out_in"].items()
+        },
+        "fixed": sharp.get("fixed"),
+    }
 
 
 # The policy-iteration settings that shape a corpus's rows: a corpus on
