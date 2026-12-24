@@ -508,7 +508,7 @@ def test_recipe_ablation_knobs_pass_through_to_the_stages(tmp_path, monkeypatch)
     assert value("--holdout-frac") == "0.1"
     assert value("--trunk-epochs") == "10" and value("--head-epochs") == "0"
     assert "--blend" not in flags
-    p.cfg.policy_iteration.passes_per_new_game = 20
+    # Later updates draw 20 passes per new game (the rehearsal's dose).
     flags = stages.distill(p.cfg, 2, "theta.pt", "corpus", "out")
     assert value("--holdout-frac") == "0.0" and value("--trunk-epochs") == "20"
     assert value("--seed") == str(p.cfg.seed + 2)

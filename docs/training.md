@@ -295,14 +295,14 @@ uv run python -m sheepshead.training.update_reads check \
 # 4. distill: the whole network on the window, one cosine from 1e-4 to zero
 uv run python -m sheepshead.training.policy_iteration distill \
     --corpus-dir runs/202611_recall_v2/pi/iter2/update2/corpus --ckpt <player> \
-    --out-dir runs/202611_recall_v2/pi/iter2/update2 --trunk-epochs 10 --head-epochs 0 \
+    --out-dir runs/202611_recall_v2/pi/iter2/update2 --trunk-epochs 20 --head-epochs 0 \
     --lr 1e-4 --lr-schedule cosine --q-weight 1.0 --lambda-ret 10.0 --holdout-frac 0.0 --seed 45 \
     --replay-dirs runs/202611_recall_v2/pi/iter1/update1/targeted:runs/202611_recall_v2/pi/iter2/update1/targeted \
     --exclude-games runs/202611_recall_v2/pi/iter1/update1/holdout_games.json
 # 5. sharpness: how far the update moved, and on fixed positions (gates nothing)
 uv run python -m sheepshead.training.update_reads sharpness \
     --targeted runs/202611_recall_v2/pi/iter2/update2/targeted \
-    --policy-in <player> --policy-out runs/202611_recall_v2/pi/iter2/update2/distill_epoch10.pt \
+    --policy-in <player> --policy-out runs/202611_recall_v2/pi/iter2/update2/distill_epoch7.pt \
     --theta0 <theta_0> --fixed runs/202611_recall_v2/pi/iter1/update1/targeted \
     --fixed-games runs/202611_recall_v2/pi/iter1/update1/holdout_games.json \
     --out runs/202611_recall_v2/pi/iter2/update2/sharpness.json
@@ -342,7 +342,7 @@ The recipe (`policy_iteration` in the config):
 | `first_iteration_updates` / `updates_per_iteration` | 1 / 4 | updates in iteration 1 / in each later one |
 | `window_games` | 84,000 | the training window: the most recent updates' chunks, whole updates (a multiple of `update_games`) |
 | `first_update_passes` | 10 | the first update's passes over its own chunk |
-| `passes_per_new_game` | 10 | each later update draws this many passes' worth of its new chunk from the whole window, in full shuffles, the last cut short |
+| `passes_per_new_game` | 20 | each later update draws this many passes' worth of its new chunk from the whole window, in full shuffles, the last cut short |
 | `first_update_holdout` | 0.1 | held-out share of the first update's games, left out of every later window: the fixed positions of the sharpening read |
 | `replicates` | 1 | search replicates per node |
 | `lr`, `lr_schedule`, `q_weight` | 1e-4, cosine, 1.0 | the whole network, one cosine to zero per update, the expected-Q term |

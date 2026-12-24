@@ -160,9 +160,14 @@ class PolicyIterationConfig:
     # Training dose. The first update trains on its own chunk alone for
     # this many passes (C1's ten epochs). Each later update draws
     # passes_per_new_game x update_games episodes' worth from the whole
-    # window, in full shuffles, the last cut short.
+    # window, in full shuffles, the last cut short. 20, not 10: in the
+    # rolling rehearsal (Sheepshead_2.1_Plan_202612 section 6), two
+    # updates at 20 from C1 beat two at 10 by 1.08 +- 0.16 score per 100
+    # deals, paired over 32,000 deals, with a better called trick (1.44
+    # against 1.54 score missed per 100 deals). A full 84,000-game window
+    # then draws 140,000 games' worth per update: 1.67 shuffles.
     first_update_passes: int = 10
-    passes_per_new_game: int = 10
+    passes_per_new_game: int = 20
     # Held-out share of the first update's games, kept out of every later
     # update's training too: the fixed positions of the sharpening read.
     first_update_holdout: float = 0.1
