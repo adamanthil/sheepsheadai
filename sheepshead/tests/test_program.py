@@ -1179,24 +1179,67 @@ def test_a_relaunch_skips_an_update_done_from_the_same_inputs(tmp_path, monkeypa
     assert fake.calls == []
 
 
-def test_a_step_done_from_other_inputs_is_a_review(tmp_path, monkeypatch):
-    """A config change between launches, a different player, or a done
-    step with no record of its inputs halts; nothing is reused or rebuilt."""
+def test_a_step_built_from_other_data_is_a_review(tmp_path, monkeypatch):
+    """A different player, or a done step with no record of its inputs,
+    halts; nothing is reused or rebuilt from what it was not built from."""
     p = _one_update(tmp_path, monkeypatch)
-    p.cfg.policy_iteration.first_update_passes = 7
     p._run = FakeStages(p)
-    with pytest.raises(NeedsReview, match="distill was built from other inputs .*args"):
-        p.run_update(1, 1, "theta.pt", {})
-    p.cfg.policy_iteration.first_update_passes = 10
     _touch("theta.pt", "another theta")
     with pytest.raises(
         NeedsReview, match="corpus was built from other inputs .*policy"
     ):
         p.run_update(1, 1, "theta.pt", {})
     _touch("theta.pt")
-    p.run_update(1, 1, "theta.pt", {})  # back to the inputs it was built from
+    p.run_update(1, 1, "theta.pt", {})  # back to what it was built from
     os.remove(os.path.join(p.paths.update_dir(1, 1), "targets.inputs.json"))
     with pytest.raises(NeedsReview, match="exists with no record of its inputs"):
+        p.run_update(1, 1, "theta.pt", {})
+
+
+def test_a_finished_update_keeps_its_settings_and_later_ones_take_the_new(
+    tmp_path, monkeypatch, capsys
+):
+    """Lowering q_weight once iteration 1 has finished: a relaunch skips
+    iteration 1 with one line per setting it ran with, and iteration 2
+    trains with the new value."""
+    p = _program(tmp_path, monkeypatch)
+    _touch("theta.pt")
+    p._run = FakeStages(p)
+    _earlier_updates(p, 2)
+    p.cfg.policy_iteration.q_weight = 0.5
+    again = Program(p.cfg)
+    again._run = fake = FakeStages(again)
+    rec = again.state["policy_iteration"]["iterations"]
+    again.run_update(1, 1, "theta.pt", rec["1"])
+    assert fake.calls == []
+    assert "iter 1 update 1 distill ran with --q-weight '1.0'; config now '0.5'" in (
+        capsys.readouterr().out
+    )
+    again.run_update(2, 1, "u1.pt", rec.setdefault("2", {}))
+    (distill,) = fake.of("distill")
+    assert distill[distill.index("--q-weight") + 1] == "0.5"
+
+
+def test_a_setting_changed_inside_an_update_is_a_review(tmp_path, monkeypatch):
+    """An update whose training had started keeps the config it started
+    with until it finishes."""
+    p = _one_update(tmp_path, monkeypatch)
+    up_dir = p.paths.update_dir(1, 1)
+    for done in ("distill_best.json", "sharpness.json"):
+        os.remove(os.path.join(up_dir, done))  # cut short inside the distill
+    p.cfg.policy_iteration.q_weight = 0.5
+    with pytest.raises(
+        NeedsReview, match="distill was started with other settings --q-weight"
+    ):
+        p.run_update(1, 1, "theta.pt", {})
+
+
+def test_fields_that_number_updates_are_fixed_once_one_has_finished(
+    tmp_path, monkeypatch
+):
+    p = _one_update(tmp_path, monkeypatch)
+    p.cfg.policy_iteration.updates_per_iteration = 3
+    with pytest.raises(NeedsReview, match="updates_per_iteration 4 -> 3"):
         p.run_update(1, 1, "theta.pt", {})
 
 

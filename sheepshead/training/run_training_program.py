@@ -693,18 +693,39 @@ class Program(ProgramRun):
         name = f"iter {k} update {j}"
         log_name = f"pi_iter{k}.log"
         policy_sha = file_sha16(policy)
+        self._check_numbering()
+        # An update that finished every step keeps the settings it ran with;
+        # one still in progress must match the config throughout.
+        finished = all(
+            os.path.exists(os.path.join(up_dir, done))
+            for done in (
+                os.path.join("corpus", "manifest.json"),
+                os.path.join(TARGETED_SUBDIR, "manifest.json"),
+                "check.json",
+                "distill_best.json",
+                "sharpness.json",
+            )
+        )
 
-        # Each step records what it is built from before it runs; a step
-        # found done, or part done, with other inputs halts for review.
+        # Each step records what it is built from before it runs: the data
+        # (hashes) must always match; its settings must match unless the
+        # update finished, when a change is logged and the update kept.
         manifest = os.path.join(corpus_dir, "manifest.json")
-        corpus_inputs = {"policy": policy_sha, "seed": seed, **self._search_settings()}
-        done = self._step_done(
-            up_dir, "corpus", corpus_inputs, manifest, partial_ok=True
+        search = self._search_settings()
+        done, search_ran = self._step_done(
+            name,
+            up_dir,
+            "corpus",
+            {"policy": policy_sha, "seed": seed},
+            search,
+            manifest,
+            finished,
+            partial_ok=True,
         )
         if done and self._corpus_incomplete(corpus_dir, pi.update_games):
             done = False
         if os.path.exists(manifest):
-            self._check_corpus_manifest(name, manifest, policy_sha)
+            self._check_corpus_manifest(name, manifest, policy_sha, search_ran)
         if done:
             self.skip(f"{name} corpus", manifest)
         else:
@@ -713,16 +734,14 @@ class Program(ProgramRun):
                 stages.corpus(self.cfg, u, policy, corpus_dir),
                 log_name,
             )
-            self._check_corpus_manifest(name, manifest, policy_sha)
+            self._check_corpus_manifest(name, manifest, policy_sha, search)
         self._check_stop(k, f"update{j}.corpus")
 
         targeted = os.path.join(up_dir, TARGETED_SUBDIR, "manifest.json")
-        target_inputs = {
-            "policy": policy_sha,
-            "corpus": file_sha16(manifest),
-            "eta": pi.eta,
-        }
-        if self._step_done(up_dir, "targets", target_inputs, targeted):
+        target_data = {"policy": policy_sha, "corpus": file_sha16(manifest)}
+        if self._step_done(
+            name, up_dir, "targets", target_data, {"eta": pi.eta}, targeted, finished
+        )[0]:
             self.skip(f"{name} targets", targeted)
         else:
             self._run(
@@ -740,7 +759,9 @@ class Program(ProgramRun):
             "previous": file_sha16(previous) if previous else None,
             "targets": file_sha16(targeted),
         }
-        if self._step_done(up_dir, "check", check_inputs, check_path):
+        if self._step_done(
+            name, up_dir, "check", check_inputs, {}, check_path, finished
+        )[0]:
             self.skip(f"{name} check", check_path)
         else:
             self._run(
@@ -757,7 +778,7 @@ class Program(ProgramRun):
             if not os.path.exists(os.path.join(d, "manifest.json")):
                 raise NeedsReview(f"{name}: its window's {d} has no targets")
         distill_cmd = stages.distill(self.cfg, u, policy, corpus_dir, up_dir, window)
-        distill_inputs = {
+        distill_data = {
             "policy": policy_sha,
             "targets": file_sha16(targeted),
             "window": [
@@ -765,9 +786,16 @@ class Program(ProgramRun):
                 for d in window.replay + window.retention
             ],
             "exclude": [file_sha16(path) for path in window.exclude],
-            "args": distill_cmd[3:],
         }
-        if self._step_done(up_dir, "distill", distill_inputs, best_path):
+        if self._step_done(
+            name,
+            up_dir,
+            "distill",
+            distill_data,
+            _flag_settings(distill_cmd[3:]),
+            best_path,
+            finished,
+        )[0]:
             self.skip(f"{name} distill", best_path)
         else:
             # A training cut short restarts from the update's start; the run
@@ -798,7 +826,9 @@ class Program(ProgramRun):
             "fixed": file_sha16(os.path.join(fixed, "manifest.json")),
             "fixed_games": file_sha16(fixed_games),
         }
-        if self._step_done(up_dir, "sharpness", sharp_inputs, sharp_path):
+        if self._step_done(
+            name, up_dir, "sharpness", sharp_inputs, {}, sharp_path, finished
+        )[0]:
             self.skip(f"{name} sharpness", sharp_path)
         else:
             self._run(
@@ -816,8 +846,31 @@ class Program(ProgramRun):
             )
         with open(sharp_path) as f:
             urec["sharpness"] = _sharpness_summary(json.load(f))
+        self.state["policy_iteration"].setdefault("numbering", self._numbering())
         self._save_state()
         return urec["policy_out"]
+
+    def _numbering(self) -> dict:
+        """The config fields that number updates and seed their corpora."""
+        pi = self.cfg.policy_iteration
+        return {key: getattr(pi, key) for key in NUMBERING}
+
+    def _check_numbering(self) -> None:
+        """Refuse a config that would renumber the updates already done."""
+        ran = self.state["policy_iteration"].get("numbering")
+        if ran is None:
+            return
+        now = self._numbering()
+        changed = [key for key in NUMBERING if ran.get(key) != now[key]]
+        if changed:
+            raise NeedsReview(
+                "policy_iteration "
+                + ", ".join(
+                    f"{key} {ran.get(key)!r} -> {now[key]!r}" for key in changed
+                )
+                + ": finished updates were numbered and seeded with the old "
+                "value; restore it to resume this run"
+            )
 
     def _previous_player(self, k: int, j: int) -> str | None:
         """The policy that played the chunk before update (k, j)'s, in run
@@ -841,9 +894,12 @@ class Program(ProgramRun):
         pi = self.cfg.policy_iteration
         return {key: getattr(pi, key) for key in SEARCH_SETTINGS}
 
-    def _check_corpus_manifest(self, name: str, manifest: str, policy_sha: str) -> None:
-        """A corpus on disk was searched by this update's player with this
-        config's search: its manifest names the player's hash and settings."""
+    def _check_corpus_manifest(
+        self, name: str, manifest: str, policy_sha: str, search: dict
+    ) -> None:
+        """A corpus on disk was searched by this update's player with
+        ``search``'s settings: its manifest names the player's hash and
+        them."""
         with open(manifest) as f:
             made = json.load(f)
         problems = []
@@ -852,52 +908,83 @@ class Program(ProgramRun):
                 f"player {made.get('ckpt_sha256_16')} is not this update's {policy_sha}"
             )
         config = made.get("config", {})
-        for key, want in self._search_settings().items():
+        for key, want in search.items():
             if config.get(key) != want:
                 problems.append(f"{key} {config.get(key)!r}, config {want!r}")
         if problems:
             raise NeedsReview(f"{name}: {manifest}: " + "; ".join(problems))
 
     def _step_done(
-        self, up_dir: str, step: str, inputs: dict, done_path: str, partial_ok=False
-    ) -> bool:
-        """Whether an update's ``step`` is done from ``inputs``. Its inputs are
-        recorded (atomically) before it first runs. Recorded inputs that
-        differ, or a done step with none recorded, halt for review: a step
-        is never reused or rebuilt from what it was not built from.
-        ``partial_ok``: the step resumes its own partial output (the corpus),
-        so an unrecorded partial output is a review too."""
+        self,
+        name: str,
+        up_dir: str,
+        step: str,
+        data: dict,
+        settings: dict,
+        done_path: str,
+        finished: bool,
+        partial_ok: bool = False,
+    ) -> tuple[bool, dict]:
+        """Whether an update's ``step`` is done, and the settings it was
+        built with. Its inputs are recorded (atomically) before it first
+        runs, as ``data`` (hashes of what it reads) and ``settings``.
+
+        Recorded data that differs, or a done step with nothing recorded,
+        halts for review: a step is never reused or rebuilt from what it
+        was not built from. Recorded settings that differ halt too while
+        the update is in progress; once it has finished every step it keeps
+        the settings it ran with, and each difference is logged.
+        ``partial_ok``: the step resumes its own partial output (the
+        corpus), so an unrecorded partial output is a review too."""
         path = os.path.join(up_dir, f"{step}.inputs.json")
         recorded = None
         if os.path.exists(path):
             with open(path) as f:
                 recorded = json.load(f)
-        if recorded is not None and recorded != inputs:
+        if recorded is not None:
+            if recorded["data"] != data:
+                changed = sorted(
+                    key
+                    for key in data.keys() | recorded["data"].keys()
+                    if data.get(key) != recorded["data"].get(key)
+                )
+                raise NeedsReview(
+                    f"{up_dir}: {step} was built from other inputs "
+                    f"({', '.join(changed)} differ from {path})"
+                )
+            ran = recorded["settings"]
             changed = sorted(
                 key
-                for key in inputs.keys() | recorded.keys()
-                if inputs.get(key) != recorded.get(key)
+                for key in settings.keys() | ran.keys()
+                if settings.get(key) != ran.get(key)
             )
-            raise NeedsReview(
-                f"{up_dir}: {step} was built from other inputs ({', '.join(changed)} "
-                f"differ from {path})"
-            )
+            if changed and not finished:
+                raise NeedsReview(
+                    f"{up_dir}: {step} was started with other settings "
+                    + "; ".join(
+                        f"{key} {ran.get(key)!r}, config now {settings.get(key)!r}"
+                        for key in changed
+                    )
+                    + " (an update keeps its settings until it finishes)"
+                )
+            for key in changed:
+                self.log(
+                    f"{name} {step} ran with {key} {ran.get(key)!r}; config now "
+                    f"{settings.get(key)!r}"
+                )
         if os.path.exists(done_path):
             if recorded is None:
                 raise NeedsReview(f"{done_path} exists with no record of its inputs")
-            return True
+            return True, recorded["settings"]
         if recorded is None:
-            if (
-                partial_ok
-                and os.path.isdir(os.path.dirname(done_path))
-                and os.listdir(os.path.dirname(done_path))
-            ):
+            parent = os.path.dirname(done_path)
+            if partial_ok and os.path.isdir(parent) and os.listdir(parent):
                 raise NeedsReview(
-                    f"{os.path.dirname(done_path)} holds a partial {step} with no "
-                    "record of its inputs"
+                    f"{parent} holds a partial {step} with no record of its inputs"
                 )
-            write_json_atomically(path, inputs)
-        return False
+            write_json_atomically(path, {"data": data, "settings": settings})
+            return False, settings
+        return False, recorded["settings"]
 
     def _window(self, k: int, j: int) -> stages.Window:
         """Update (k, j)'s window before its own chunk: the updates just
@@ -1472,6 +1559,42 @@ def _sharpness_summary(sharp: dict) -> dict:
         "fixed": sharp.get("fixed"),
     }
 
+
+def _flag_settings(args: list[str]) -> dict:
+    """A stage's flags as {flag: value}, without the ones naming paths
+    (their content is in the step's data)."""
+    settings: dict = {}
+    i = 0
+    while i < len(args):
+        flag = args[i]
+        if i + 1 < len(args) and not args[i + 1].startswith("--"):
+            value, i = args[i + 1], i + 2
+        else:
+            value, i = True, i + 1
+        if flag not in PATH_FLAGS:
+            settings[flag] = value
+    return settings
+
+
+PATH_FLAGS = frozenset(
+    {
+        "--corpus-dir",
+        "--ckpt",
+        "--out-dir",
+        "--replay-dirs",
+        "--retention-dirs",
+        "--exclude-games",
+    }
+)
+
+# The fields that number updates and seed their corpora: a finished update
+# cannot be renumbered, so they are fixed once one has finished.
+NUMBERING = (
+    "first_iteration_updates",
+    "updates_per_iteration",
+    "update_games",
+    "corpus_seed_base",
+)
 
 # The policy-iteration settings that shape a corpus's rows: a corpus on
 # disk must have been searched with the config's.
