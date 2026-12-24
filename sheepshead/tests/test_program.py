@@ -1112,34 +1112,33 @@ def _windows(p, k, j):
         for kk in range(1, 6)
         for jj in range(1, 5)
     }
-    return [name[d] for d in w.replay], [name[d] for d in w.retention], w.exclude
+    return [name[d] for d in w.replay], w.exclude
 
 
 def test_the_window_holds_whole_updates_in_run_order(tmp_path, monkeypatch):
-    """Default: 12 updates. Iteration k's earlier updates keep their
-    retention rows; earlier iterations' do not. The first update's held-out
+    """Default: 12 updates, every earlier chunk replayed whole (its
+    retention anchors refreshed at training). The first update's held-out
     games are left out while it is in the window."""
     p = _program(tmp_path, monkeypatch)
     held = os.path.join(p.paths.update_dir(1, 1), "holdout_games.json")
     os.makedirs(os.path.dirname(held))
     open(held, "w").close()
-    assert _windows(p, 1, 1) == ([], [], [])
-    assert _windows(p, 2, 1) == ([(1, 1)], [], [held])
-    assert _windows(p, 2, 3) == ([(1, 1)], [(2, 1), (2, 2)], [held])
+    assert _windows(p, 1, 1) == ([], [])
+    assert _windows(p, 2, 1) == ([(1, 1)], [held])
+    assert _windows(p, 2, 3) == ([(1, 1), (2, 1), (2, 2)], [held])
     assert p.cfg.policy_iteration.update_number(4, 3) == 12
-    replay, retention, exclude = _windows(p, 4, 3)  # update 12: all eleven before
-    assert len(replay) + len(retention) == 11 and (1, 1) in replay
-    assert retention == [(4, 1), (4, 2)] and exclude == [held]
-    replay, retention, exclude = _windows(p, 5, 1)  # update 14: (1, 1) and (2, 1) left
-    assert len(replay) == 11 and replay[0] == (2, 2) and retention == []
-    assert exclude == []
+    replay, exclude = _windows(p, 4, 3)  # update 12: all eleven before
+    assert len(replay) == 11 and replay[0] == (1, 1) and replay[-1] == (4, 2)
+    assert exclude == [held]
+    replay, exclude = _windows(p, 5, 1)  # update 14: (1, 1) and (2, 1) left
+    assert len(replay) == 11 and replay[0] == (2, 2) and exclude == []
 
 
-def test_the_smoke_window_covers_replay_retention_and_leaving(tmp_path, monkeypatch):
+def test_the_smoke_window_covers_replay_and_leaving(tmp_path, monkeypatch):
     p = _program(tmp_path, monkeypatch, ProgramConfig.smoke_config("s"))
     assert p.cfg.policy_iteration.window_updates() == 2
-    assert _windows(p, 2, 1)[:2] == ([(1, 1)], [])
-    assert _windows(p, 2, 2)[:2] == ([], [(2, 1)])  # (1, 1) has left
+    assert _windows(p, 2, 1)[0] == [(1, 1)]
+    assert _windows(p, 2, 2)[0] == [(2, 1)]  # (1, 1) has left
 
 
 def test_the_window_must_be_whole_updates():

@@ -778,7 +778,7 @@ class Program(ProgramRun):
 
         best_path = os.path.join(up_dir, "distill_best.json")
         window = self._window(k, j)
-        now = window.replay + window.retention
+        now = window.replay
         # The data hashes are of the window the distill recorded (its files
         # must not have changed); its settings hold the window too, so a
         # finished update keeps the one it trained on when window_games
@@ -1015,7 +1015,6 @@ class Program(ProgramRun):
     def _window(self, k: int, j: int) -> stages.Window:
         """Update (k, j)'s window before its own chunk: the updates just
         before it in run order, whole updates, up to window_updates in all.
-        Those of iteration k keep their retention rows; earlier ones do not.
         The first update's held-out games stay out of all of them."""
         pi = self.cfg.policy_iteration
         order = [
@@ -1025,14 +1024,12 @@ class Program(ProgramRun):
             if (kk, jj) < (k, j)
         ]
         earlier = order[max(0, len(order) - (pi.window_updates() - 1)) :]
-
-        def targeted(kk: int, jj: int) -> str:
-            return os.path.join(self.paths.update_dir(kk, jj), TARGETED_SUBDIR)
-
         held = os.path.join(self.paths.update_dir(1, 1), "holdout_games.json")
         return stages.Window(
-            replay=[targeted(kk, jj) for kk, jj in earlier if kk != k],
-            retention=[targeted(kk, jj) for kk, jj in earlier if kk == k],
+            replay=[
+                os.path.join(self.paths.update_dir(kk, jj), TARGETED_SUBDIR)
+                for kk, jj in earlier
+            ],
             exclude=[held] if (1, 1) in earlier and os.path.exists(held) else [],
         )
 
@@ -1608,7 +1605,6 @@ PATH_FLAGS = frozenset(
         "--ckpt",
         "--out-dir",
         "--replay-dirs",
-        "--retention-dirs",
         "--exclude-games",
     }
 )

@@ -15,7 +15,9 @@ theta_k corpus to a certified candidate.
              each phase draws that many episodes from the whole window,
              in full shuffles back to back, the last cut short
              (``pass_slices``). Retention KL to theta_k
-             on the rows search did not label (the bidding heads); value /
+             on the rows search did not label (the bidding heads), the
+             replayed chunks' anchors refreshed from --ckpt in memory
+             (``refresh_retention_anchors``); value /
              aux / oracle regression on every row. Checkpoints + greedy
              probes per epoch; the candidate is the LAST epoch of the
              schedule (distill_best.json) — held-out target KL is logged
@@ -80,6 +82,9 @@ from sheepshead.rl.corpus_rows import (
     shard_paths,
     sorted_valid_to_dense,
 )
+from sheepshead.search.decisions import infer_head
+from sheepshead.search.seat_models import masked_actor_probs
+from sheepshead.training.distill_corpus import file_sha16
 from sheepshead.training.stage_args import default_of, parse
 
 # Rows per tilt batch in the target stage.
@@ -194,18 +199,73 @@ def window_episodes(corpus_dir: str, skip: dict[str, set[int]]) -> tuple[list, i
     return kept, len(games) - len(kept) // 5
 
 
-def drop_retention(episodes: list) -> list:
-    """``episodes`` with their retention rows made no-loss rows, in place.
-    Retention anchors the heads search cannot speak to (pick, partner and
-    bury, and leaster play when the corpus did not search leasters) to the
-    act-time policy of the iteration that made the corpus.
-    In a replayed earlier corpus that is an earlier policy, and those heads
-    have since moved on under PPO, so its anchors would pull them back."""
+def refresh_retention_anchors(agent, episodes: list) -> dict:
+    """Recompute, in memory, the retention anchors of replayed episodes
+    from ``agent``: the network an update starts from. A replayed chunk was
+    played by an earlier policy, and the bidding heads have moved since
+    (a bidding phase between iterations, the updates' own drift); refreshed,
+    its retention rows hold bidding where it is now instead of pulling it
+    back. Files on disk and every other row are untouched.
+
+    Retention rows are bidding decisions (pick, partner, bury: leasters are
+    searched), which come before a seat's first play and first trick
+    observation, so each episode's prefix up to its last retention row is
+    encoded from zero memory, batched by step across episodes. A retention
+    row after a play or observation row (a corpus made without searched
+    leasters) is refused. Returns per-head row counts and the mean
+    KL(refreshed || stored) per head."""
+    prefixes = []
     for ep in episodes:
-        for ev in ep:
-            if ev.get("distill_set") == "retention":
-                ev["distill_set"] = "none"
-    return episodes
+        last = max(
+            (
+                i
+                for i, ev in enumerate(ep)
+                if ev["kind"] == "action" and ev.get("distill_set") == "retention"
+            ),
+            default=-1,
+        )
+        if last < 0:
+            continue
+        for ev in ep[: last + 1]:
+            if ev["kind"] != "action" or infer_head(ev["valid_actions"]) == "play":
+                raise SystemExit(
+                    "a retention row comes after a play or trick observation: only "
+                    "bidding rows can be refreshed from an episode's opening (was "
+                    "the corpus made without --search-leasters?)"
+                )
+        prefixes.append(ep[: last + 1])
+    stats: dict[str, list[float]] = {}
+    device = ppo_module.device
+    memory = torch.zeros(len(prefixes), agent.state_size, device=device)
+    with torch.no_grad():
+        for step in range(max((len(p) for p in prefixes), default=0)):
+            live = [i for i, p in enumerate(prefixes) if len(p) > step]
+            events = [prefixes[i][step] for i in live]
+            states = [ev["state"] for ev in events]
+            encoded = agent.encoder.encode_batch(
+                states, memory_in=memory[live], device=device
+            )
+            memory[live] = encoded["memory_out"]
+            valid = [ev["valid_actions"] for ev in events]
+            probs = masked_actor_probs(
+                agent, encoded, states, valid, agent.action_size, device
+            ).cpu()
+            for row, ev in enumerate(events):
+                if ev.get("distill_set") != "retention":
+                    continue
+                legal = sorted(ev["valid_actions"])
+                new = probs[row, [a - 1 for a in legal]].double().clamp(min=1e-12)
+                new = new / new.sum()
+                old = torch.tensor(ev["anchor_probs"], dtype=torch.float64).clamp(
+                    min=1e-12
+                )
+                kl = float((new * (new.log() - old.log())).sum())
+                stats.setdefault(infer_head(ev["valid_actions"]), []).append(kl)
+                ev["anchor_probs"] = [float(x) for x in new]
+    return {
+        head: {"rows": len(kls), "kl_refreshed_stored": float(np.mean(kls))}
+        for head, kls in sorted(stats.items())
+    }
 
 
 def split_by_game(episodes: list, holdout_frac: float, seed: int) -> tuple[list, list]:
@@ -908,24 +968,40 @@ def stage_distill(args: PolicyIterationArgs) -> list[str]:
         )
     n_new = len(train_eps)
     skip = held_out_games(args.exclude_games)
-    for replay_dir in filter(None, args.replay_dirs.split(os.pathsep)):
-        # Earlier corpora train their targeted rows only, and all of them:
+    replay_dirs = list(filter(None, args.replay_dirs.split(os.pathsep)))
+    replayed_all = []
+    for replay_dir in replay_dirs:
+        # Earlier corpora train every row, the holdout's games left out:
         # the holdout stays the current corpus's, against this prior.
         replayed, left_out = window_episodes(replay_dir, skip)
-        train_eps = train_eps + drop_retention(replayed)
+        replayed_all += replayed
         log(
             f"[distill] replay {replay_dir}: {len(replayed)} train episodes"
             + (f" ({left_out} held-out games left out)" if left_out else "")
         )
-    for retention_dir in filter(None, args.retention_dirs.split(os.pathsep)):
-        # Corpora made since the last bidding phase keep their retention
-        # rows: their anchors are the bidding the current policy carries.
-        kept, left_out = window_episodes(retention_dir, skip)
-        train_eps = train_eps + kept
+    refresh = None
+    if replay_dirs:
+        # The current chunk's anchors are already this network's: it played
+        # the chunk. The replayed chunks' are refreshed from it.
+        with open(os.path.join(targeted_dir, "manifest.json")) as f:
+            player = json.load(f).get("ckpt_sha256_16")
+        if player != file_sha16(args.ckpt):
+            raise SystemExit(
+                f"the current chunk was played by {player}, not by --ckpt "
+                f"({file_sha16(args.ckpt)}): its stored retention anchors would "
+                "not be the network the replayed chunks are refreshed from"
+            )
+        t0 = time.time()
+        refresh = refresh_retention_anchors(agent, replayed_all)
         log(
-            f"[distill] replay with retention {retention_dir}: {len(kept)} train "
-            "episodes" + (f" ({left_out} held-out games left out)" if left_out else "")
+            f"[distill] refreshed the replayed retention anchors from --ckpt in "
+            f"{time.time() - t0:.1f} s: "
+            + ", ".join(
+                f"{head} {v['rows']} rows (KL refreshed||stored {v['kl_refreshed_stored']:.4f})"
+                for head, v in refresh.items()
+            )
         )
+        train_eps = train_eps + replayed_all
     log_path = os.path.join(args.out_dir, "distill_log.jsonl")
     saved = []
     with open(log_path, "a") as log_f:
@@ -935,6 +1011,8 @@ def stage_distill(args: PolicyIterationArgs) -> list[str]:
             log_f.flush()
 
         log_row({"kind": "config", **{k: str(v) for k, v in vars(args).items()}})
+        if refresh is not None:
+            log_row({"kind": "refresh", "heads": refresh})
         best_kl, best_epoch = float("inf"), 0
         if holdout:
             init_stats, _ = run_epoch(agent, holdout, args, train=False)
@@ -1225,7 +1303,6 @@ class PolicyIterationArgs:
     lambda_ret: float = 10.0
     q_weight: float = 0.0
     replay_dirs: str = ""
-    retention_dirs: str = ""
     exclude_games: str = ""
     train_oracle: bool = True
     probe_games: int = 500
@@ -1330,16 +1407,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--replay-dirs",
         default=default_of(PolicyIterationArgs, "replay_dirs"),
         help="earlier targeted corpora to train on beside this one, separated "
-        "like PATH: their targeted rows train, their retention rows do not "
-        "(those anchor an earlier policy's bidding), and the holdout stays "
-        "this corpus's",
-    )
-    dst.add_argument(
-        "--retention-dirs",
-        default=default_of(PolicyIterationArgs, "retention_dirs"),
-        help="earlier targeted corpora replayed with their retention rows: "
-        "those made since the last bidding phase, whose anchors are the "
-        "bidding the current policy carries",
+        "like PATH: every row trains, their retention anchors refreshed from "
+        "--ckpt in memory, and the holdout stays this corpus's",
     )
     dst.add_argument(
         "--exclude-games",

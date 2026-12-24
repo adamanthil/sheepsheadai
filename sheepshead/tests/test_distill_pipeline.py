@@ -6,8 +6,10 @@ loss masking and the retention anchor's zero-gradient-at-init property are
 tested on real generated corpora with the same agent that produced them.
 """
 
+import copy
 import random
 
+import numpy as np
 import pytest
 import torch
 
@@ -156,20 +158,81 @@ def test_unsearched_play_is_no_loss_not_retention():
     assert all(e["anchor_probs"] is not None for e in play_rows)
 
 
-def test_replayed_corpus_drops_retention_only():
-    """A replayed corpus keeps its searched rows and loses its retention
-    rows: those anchor an earlier iteration's bidding policy."""
+def _leaster_searched_game(agent, game_idx):
+    return as_targeted(generate_game(agent, game_idx, search_leasters=True)["episodes"])
+
+
+def test_refreshing_with_the_player_reproduces_its_anchors():
+    """Retention anchors recomputed from the network that played the chunk
+    are the anchors it stored (episode openings, zero memory)."""
     agent = fresh_agent()
-    episodes = as_targeted(generate_game(agent)["episodes"])
-    before = [e["distill_set"] for ep in episodes for e in ep if e["kind"] == "action"]
-    assert "retention" in before and "targeted" in before
-    policy_iteration.drop_retention(episodes)
-    after = [e["distill_set"] for ep in episodes for e in ep if e["kind"] == "action"]
-    assert after == ["none" if s == "retention" else s for s in before]
-    agent.reset_storage()
-    store_episodes(agent, episodes)
-    codes = {r["distill_set"] for r in agent.events if r["kind"] == "action"}
-    assert SET_CODES["retention"] not in codes and SET_CODES["targeted"] in codes
+    episodes = []
+    for g in (3, 4, 5):
+        episodes += _leaster_searched_game(agent, g)
+    stored = {
+        id(ev): list(ev["anchor_probs"])
+        for ep in episodes
+        for ev in ep
+        if ev["kind"] == "action" and ev.get("distill_set") == "retention"
+    }
+    assert stored
+    stats = policy_iteration.refresh_retention_anchors(agent, episodes)
+    assert sum(v["rows"] for v in stats.values()) == len(stored)
+    assert set(stats) <= {"pick", "partner", "bury"}
+    for ep in episodes:
+        for ev in ep:
+            if id(ev) in stored:
+                assert ev["anchor_probs"] == pytest.approx(stored[id(ev)], abs=1e-5)
+
+
+def test_refreshing_with_another_network_moves_only_the_retention_anchors():
+    played_by = fresh_agent()
+    episodes = _leaster_searched_game(played_by, 3)
+    before = copy.deepcopy(episodes)
+    other = fresh_agent()
+    with torch.no_grad():
+        for prm in other.actor.parameters():
+            prm.add_(0.05 * torch.randn_like(prm))
+    policy_iteration.refresh_retention_anchors(other, episodes)
+    moved = 0
+    for ep_new, ep_old in zip(episodes, before):
+        for new, old in zip(ep_new, ep_old):
+            retention = (
+                new["kind"] == "action" and new.get("distill_set") == "retention"
+            )
+            assert new.keys() == old.keys()
+            for key in new:
+                if retention and key == "anchor_probs":
+                    moved += new[key] != pytest.approx(old[key], abs=1e-6)
+                else:
+                    assert _equal(new[key], old[key]), key
+    assert moved > 0
+
+
+def _equal(a, b) -> bool:
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(_equal(a[k], b[k]) for k in a)
+    if isinstance(a, (list, tuple)):
+        return len(a) == len(b) and all(_equal(x, y) for x, y in zip(a, b))
+    if isinstance(a, np.ndarray):
+        return np.array_equal(a, b)
+    return a == b
+
+
+def test_a_play_row_marked_retention_is_refused():
+    agent = fresh_agent()
+    episodes = _leaster_searched_game(agent, 3)
+    play = next(
+        ev
+        for ep in episodes
+        for ev in ep
+        if ev["kind"] == "action"
+        and len(ev["valid_actions"]) > 1
+        and all(ACTIONS[a - 1].startswith("PLAY ") for a in ev["valid_actions"])
+    )
+    play["distill_set"] = "retention"
+    with pytest.raises(SystemExit, match="retention row comes after a play"):
+        policy_iteration.refresh_retention_anchors(agent, episodes)
 
 
 # --------------------------------------------------------------------------- #

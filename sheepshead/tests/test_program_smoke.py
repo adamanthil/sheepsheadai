@@ -98,15 +98,16 @@ def _distill_log(cfg: ProgramConfig, k: int, j: int) -> str:
 def test_the_smoke_program_trains_each_update_on_its_window(tmp_path, monkeypatch):
     cfg = _smoke(tmp_path, monkeypatch)
     assert Program(cfg).run() == 0
-    # iter2/update1 replays iter1/update1, without its held-out games.
+    # iter2/update1 replays iter1/update1, without its held-out games, its
+    # retention anchors refreshed from the update's starting network.
     log = _distill_log(cfg, 2, 1)
     assert "replay runs/smoke/pi/iter1/update1/targeted" in log
     assert "held-out games left out" in log
-    assert "replay with retention" not in log
-    # iter2/update2 keeps iter2/update1's retention rows, and iter1/update1
-    # has left the two-update window.
+    assert "refreshed the replayed retention anchors from --ckpt" in log
+    # iter2/update2 replays iter2/update1, and iter1/update1 has left the
+    # two-update window.
     log = _distill_log(cfg, 2, 2)
-    assert "replay with retention runs/smoke/pi/iter2/update1/targeted" in log
+    assert "replay runs/smoke/pi/iter2/update1/targeted" in log
     assert "iter1/update1" not in log
     state = Program(cfg).state
     updates = state["policy_iteration"]["iterations"]["2"]["updates"]

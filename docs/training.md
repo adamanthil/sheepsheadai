@@ -276,8 +276,7 @@ uv run python -m sheepshead.training.policy_iteration distill \
     --corpus-dir runs/202611_recall_v2/pi/iter2/update2/corpus --ckpt <player> \
     --out-dir runs/202611_recall_v2/pi/iter2/update2 --trunk-epochs 10 --head-epochs 0 \
     --lr 1e-4 --lr-schedule cosine --q-weight 1.0 --lambda-ret 10.0 --holdout-frac 0.0 --seed 45 \
-    --replay-dirs runs/202611_recall_v2/pi/iter1/update1/targeted \
-    --retention-dirs runs/202611_recall_v2/pi/iter2/update1/targeted \
+    --replay-dirs runs/202611_recall_v2/pi/iter1/update1/targeted:runs/202611_recall_v2/pi/iter2/update1/targeted \
     --exclude-games runs/202611_recall_v2/pi/iter1/update1/holdout_games.json
 # 5. sharpness: how far the update moved, and on fixed positions (gates nothing)
 uv run python -m sheepshead.training.update_reads sharpness \
@@ -329,10 +328,12 @@ The recipe (`policy_iteration` in the config):
 | `corpus_seed_base` | 20260902 | update `u`'s corpus seed is this plus `u`, counted across the run from 1 |
 
 - **The window.** An update trains on its chunk and the chunks of the
-  updates just before it in run order. The current iteration's earlier
-  chunks keep their retention rows (they were made after the last bidding
-  phase); older chunks train their searched rows only. Stored targets never
-  change.
+  updates just before it in run order, every row of them. Their retention
+  rows (pick, call, bury) are re-anchored in memory to the network the
+  update starts from, so they hold bidding where the policy is now, after
+  any bidding phase, rather than where it was when the chunk was played.
+  Stored files and search targets never change. The current chunk keeps its
+  stored anchors, which are its player's, the update's starting network.
 - **Deals.** Every update's corpus has its own seed. A seed another update
   of the run has, or a corpus on disk made with another seed, halts for
   review.

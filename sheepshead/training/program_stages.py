@@ -167,12 +167,11 @@ def league_trainer(
 
 class Window(NamedTuple):
     """An update's training window beyond its own chunk: the targeted
-    corpora replayed for their searched rows alone, those replayed with
-    their retention rows (made since the last bidding phase), and the
-    held-out game lists to leave out of them."""
+    corpora replayed (every row; their retention anchors refreshed from the
+    update's starting network) and the held-out game lists to leave out of
+    them."""
 
     replay: list[str]
-    retention: list[str]
     exclude: list[str]
 
 
@@ -261,7 +260,6 @@ def distill(
     )
     if window is not None:
         args.replay_dirs = os.pathsep.join(window.replay)
-        args.retention_dirs = os.pathsep.join(window.retention)
         args.exclude_games = os.pathsep.join(window.exclude)
     if pi.buffer_episodes is not None:
         args.buffer_episodes = pi.buffer_episodes

@@ -14,14 +14,14 @@ from sheepshead.game import ACTIONS
 from sheepshead.rl.corpus_rows import TARGETED_SUBDIR, sorted_valid_to_dense
 from sheepshead.tests.distill_test_helpers import fresh_agent, generate_game
 from sheepshead.training import policy_iteration as tpi
-from sheepshead.training.distill_corpus import ROW_SCHEMA_VERSION
+from sheepshead.training.distill_corpus import ROW_SCHEMA_VERSION, file_sha16
 from sheepshead.training.policy_iteration import searched_rows, tilt_target
 
 
 def _corpus(agent, game_indices):
     episodes, games = [], []
     for g in game_indices:
-        res = generate_game(agent, game_idx=g)
+        res = generate_game(agent, game_idx=g, search_leasters=True)
         episodes.extend(res["episodes"])
         games.append(
             {
@@ -32,6 +32,14 @@ def _corpus(agent, game_indices):
             }
         )
     return {"episodes": episodes, "games": games}
+
+
+def _played_by(targeted_dir, ckpt) -> None:
+    """The targeted manifest's record of the chunk's player, which a distill
+    with replay checks against --ckpt."""
+    (targeted_dir / "manifest.json").write_text(
+        json.dumps({"ckpt_sha256_16": file_sha16(str(ckpt))})
+    )
 
 
 def _write_corpus(tmp_path, agent, game_indices):
@@ -340,6 +348,7 @@ def test_replay_draws_the_epochs_budget_from_the_whole_window(tmp_path):
         torch.load(corpus_dir / "corpus_0000.pt", weights_only=False),
         targeted / "corpus_0000.pt",
     )
+    _played_by(targeted, ckpt)
     rc = tpi.main(
         [
             "distill",
@@ -421,6 +430,7 @@ def test_the_first_updates_held_out_games_never_reach_a_later_buffer(
     for out, games in ((first, [3, 4, 5, 6, 7, 8]), (second, [9, 10])):
         (out / TARGETED_SUBDIR).mkdir(parents=True)
         torch.save(_corpus(agent, games), out / TARGETED_SUBDIR / "corpus_0000.pt")
+        _played_by(out / TARGETED_SUBDIR, ckpt)
     assert tpi.main(_distill_argv(tmp_path, ckpt, first, "--holdout-frac", "0.34")) == 0
     held = json.loads((first / "holdout_games.json").read_text())
     assert len(held["games"]) == 2
@@ -466,36 +476,79 @@ def test_the_first_updates_held_out_games_never_reach_a_later_buffer(
     assert "(2 held-out games left out)" in log_text
 
 
-def test_retention_dirs_keep_their_retention_rows_and_replay_dirs_drop_them(
+def test_a_replayed_chunk_trains_its_bidding_rows_on_the_starting_network(
     tmp_path, monkeypatch
 ):
+    """An iteration's first update after a bidding phase: the replayed chunk
+    was played before the phase, and its retention rows train with anchors
+    from the network the update starts from (the bidding phase's result),
+    the current chunk's with its own. Files on disk are not changed."""
+    before = fresh_agent()  # played the earlier chunk
+    after = fresh_agent()  # the bidding phase moved the heads
+    with torch.no_grad():
+        for prm in after.actor.parameters():
+            prm.add_(0.05 * torch.randn_like(prm))
+    ckpt = tmp_path / "after.pt"
+    after.save(str(ckpt))
+    earlier, current = tmp_path / "earlier", tmp_path / "current"
+    for out, agent, games in ((earlier, before, [3, 4]), (current, after, [5])):
+        (out / TARGETED_SUBDIR).mkdir(parents=True)
+        torch.save(_corpus(agent, games), out / TARGETED_SUBDIR / "corpus_0000.pt")
+    _played_by(current / TARGETED_SUBDIR, ckpt)
+    earlier_shard = earlier / TARGETED_SUBDIR / "corpus_0000.pt"
+    on_disk = earlier_shard.read_bytes()
+    stored = torch.load(earlier_shard, weights_only=False)
+    expected = torch.load(earlier_shard, weights_only=False)
+    tpi.refresh_retention_anchors(after, expected["episodes"])
+    prints = {_fingerprint(ep): ep for ep in expected["episodes"]}
+    old = {_fingerprint(ep): ep for ep in stored["episodes"]}
+    seen = []
+    store = tpi.store_episodes
+
+    def recording(agent, episodes):
+        for ep in episodes:
+            if _fingerprint(ep) in prints:
+                seen.append(ep)
+        store(agent, episodes)
+
+    monkeypatch.setattr(tpi, "store_episodes", recording)
+    argv = _distill_argv(tmp_path, ckpt, current, "--holdout-frac", "0")
+    assert tpi.main([*argv, "--replay-dirs", str(earlier / TARGETED_SUBDIR)]) == 0
+    rows = 0
+    for ep in seen:
+        for ev, want, was in zip(ep, prints[_fingerprint(ep)], old[_fingerprint(ep)]):
+            if ev["kind"] == "action" and ev.get("distill_set") == "retention":
+                rows += 1
+                assert ev["anchor_probs"] == pytest.approx(
+                    want["anchor_probs"], abs=1e-6
+                )
+                assert ev["anchor_probs"] != pytest.approx(
+                    was["anchor_probs"], abs=1e-6
+                )
+    assert rows > 0
+    assert earlier_shard.read_bytes() == on_disk
+    log_text = (current / "policy_iteration.log").read_text()
+    assert "refreshed the replayed retention anchors from --ckpt" in log_text
+    refresh = next(
+        json.loads(line)
+        for line in (current / "distill_log.jsonl").read_text().splitlines()
+        if json.loads(line)["kind"] == "refresh"
+    )
+    assert refresh["heads"]["pick"]["rows"] > 0
+
+
+def test_replaying_beside_a_chunk_another_network_played_is_refused(tmp_path):
     agent = fresh_agent()
     ckpt = tmp_path / "theta.pt"
     agent.save(str(ckpt))
+    other = tmp_path / "other.pt"
+    fresh_agent().save(str(other))
+    other.write_bytes(other.read_bytes() + b"different")
     earlier, current = tmp_path / "earlier", tmp_path / "current"
-    for out, games in ((earlier, [3, 4]), (current, [5])):
+    for out, games in ((earlier, [3]), (current, [4])):
         (out / TARGETED_SUBDIR).mkdir(parents=True)
         torch.save(_corpus(agent, games), out / TARGETED_SUBDIR / "corpus_0000.pt")
-    shard = torch.load(earlier / TARGETED_SUBDIR / "corpus_0000.pt", weights_only=False)
-    earlier_prints = {_fingerprint(ep) for ep in shard["episodes"]}
-    store = tpi.store_episodes
-
-    def retention_rows(flag):
-        seen = []
-
-        def recording(agent, episodes):
-            for ep in episodes:
-                if _fingerprint(ep) in earlier_prints:
-                    seen.extend(e for e in ep if e.get("distill_set") == "retention")
-            store(agent, episodes)
-
-        monkeypatch.setattr(tpi, "store_episodes", recording)
-        out = tmp_path / flag.strip("-")
-        out.mkdir()
-        (out / TARGETED_SUBDIR).symlink_to(current / TARGETED_SUBDIR)
-        argv = _distill_argv(tmp_path, ckpt, out, "--holdout-frac", "0")
-        assert tpi.main([*argv, flag, str(earlier / TARGETED_SUBDIR)]) == 0
-        return len(seen)
-
-    assert retention_rows("--retention-dirs") > 0
-    assert retention_rows("--replay-dirs") == 0
+    _played_by(current / TARGETED_SUBDIR, other)
+    argv = _distill_argv(tmp_path, ckpt, current, "--holdout-frac", "0")
+    with pytest.raises(SystemExit, match="the current chunk was played by"):
+        tpi.main([*argv, "--replay-dirs", str(earlier / TARGETED_SUBDIR)])
