@@ -377,3 +377,125 @@ def test_replay_draws_the_epochs_budget_from_the_whole_window(tmp_path):
     best = json.loads((out_dir / "distill_best.json").read_text())
     assert best["best_epoch"] == 1
     assert best["checkpoint"].endswith("distill_epoch1.pt")
+
+
+def _fingerprint(episode) -> tuple:
+    actions = tuple(e["action"] for e in episode if e["kind"] == "action")
+    first = next(e for e in episode if e["kind"] == "action")
+    return actions, first["state"]["hand_ids"].tobytes()
+
+
+def _distill_argv(corpus_dir, ckpt, out_dir, *extra):
+    return [
+        "distill",
+        "--corpus-dir",
+        str(corpus_dir),
+        "--ckpt",
+        str(ckpt),
+        "--out-dir",
+        str(out_dir),
+        "--buffer-episodes",
+        "10",
+        "--batch-segments",
+        "4",
+        "--probe-games",
+        "0",
+        "--no-oracle",
+        "--trunk-epochs",
+        "1",
+        "--head-epochs",
+        "0",
+        *extra,
+    ]
+
+
+def test_the_first_updates_held_out_games_never_reach_a_later_buffer(
+    tmp_path, monkeypatch
+):
+    """Update 1 holds games out and names them; update 2 replays update 1's
+    chunk and leaves them out of every training buffer."""
+    agent = fresh_agent()
+    ckpt = tmp_path / "theta.pt"
+    agent.save(str(ckpt))
+    first, second = tmp_path / "update1", tmp_path / "update2"
+    for out, games in ((first, [3, 4, 5, 6, 7, 8]), (second, [9, 10])):
+        (out / TARGETED_SUBDIR).mkdir(parents=True)
+        torch.save(_corpus(agent, games), out / TARGETED_SUBDIR / "corpus_0000.pt")
+    assert tpi.main(_distill_argv(tmp_path, ckpt, first, "--holdout-frac", "0.34")) == 0
+    held = json.loads((first / "holdout_games.json").read_text())
+    assert len(held["games"]) == 2
+    assert held["targeted"] == os.path.realpath(first / TARGETED_SUBDIR)
+    shard = torch.load(first / TARGETED_SUBDIR / "corpus_0000.pt", weights_only=False)
+    numbers = tpi.game_indices_of(shard)
+    held_prints = {
+        _fingerprint(ep)
+        for n, ep in zip(numbers, shard["episodes"])
+        if n in held["games"]
+    }
+    assert len(held_prints) == 10
+
+    stored = []
+    store = tpi.store_episodes
+
+    def recording(agent, episodes):
+        stored.extend(_fingerprint(ep) for ep in episodes)
+        store(agent, episodes)
+
+    monkeypatch.setattr(tpi, "store_episodes", recording)
+    rc = tpi.main(
+        _distill_argv(
+            tmp_path,
+            ckpt,
+            second,
+            "--holdout-frac",
+            "0",
+            "--replay-dirs",
+            str(first / TARGETED_SUBDIR),
+            "--exclude-games",
+            str(first / "holdout_games.json"),
+            "--trunk-epochs",
+            "3",
+        )
+    )
+    assert rc == 0
+    assert stored and not held_prints & set(stored)
+    # The window was 2 + 4 games; three passes' worth of the 2 new games is
+    # one pass over it.
+    assert len(stored) == 30
+    log_text = (second / "policy_iteration.log").read_text()
+    assert "(2 held-out games left out)" in log_text
+
+
+def test_retention_dirs_keep_their_retention_rows_and_replay_dirs_drop_them(
+    tmp_path, monkeypatch
+):
+    agent = fresh_agent()
+    ckpt = tmp_path / "theta.pt"
+    agent.save(str(ckpt))
+    earlier, current = tmp_path / "earlier", tmp_path / "current"
+    for out, games in ((earlier, [3, 4]), (current, [5])):
+        (out / TARGETED_SUBDIR).mkdir(parents=True)
+        torch.save(_corpus(agent, games), out / TARGETED_SUBDIR / "corpus_0000.pt")
+    shard = torch.load(earlier / TARGETED_SUBDIR / "corpus_0000.pt", weights_only=False)
+    earlier_prints = {_fingerprint(ep) for ep in shard["episodes"]}
+    store = tpi.store_episodes
+
+    def retention_rows(flag):
+        seen = []
+
+        def recording(agent, episodes):
+            for ep in episodes:
+                if _fingerprint(ep) in earlier_prints:
+                    seen.extend(e for e in ep if e.get("distill_set") == "retention")
+            store(agent, episodes)
+
+        monkeypatch.setattr(tpi, "store_episodes", recording)
+        out = tmp_path / flag.strip("-")
+        out.mkdir()
+        (out / TARGETED_SUBDIR).symlink_to(current / TARGETED_SUBDIR)
+        argv = _distill_argv(tmp_path, ckpt, out, "--holdout-frac", "0")
+        assert tpi.main([*argv, flag, str(earlier / TARGETED_SUBDIR)]) == 0
+        return len(seen)
+
+    assert retention_rows("--retention-dirs") > 0
+    assert retention_rows("--replay-dirs") == 0

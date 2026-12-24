@@ -4,6 +4,7 @@ Training utilities shared across training scripts.
 """
 
 import csv
+import json
 import multiprocessing
 import os
 import random
@@ -240,6 +241,15 @@ def truncate_csv_rows_past_episode(
         w.writerows(kept)
     os.replace(tmp, path)
     return dropped
+
+
+def write_json_atomically(path: str, obj) -> None:
+    """Write ``obj`` as JSON at ``path`` so that ``path`` is never partial:
+    a stage reads a file's existence as the step being done."""
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(obj, f, indent=2)
+    os.replace(tmp, path)
 
 
 def ensure_csv_columns(path: str, header: List[str]) -> int:

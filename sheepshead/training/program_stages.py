@@ -6,7 +6,7 @@ operator to run. One function per stage; nothing here runs anything.
 from __future__ import annotations
 
 import os
-from typing import TypedDict
+from typing import NamedTuple, TypedDict
 
 from sheepshead.training.distill_corpus import CorpusArgs
 from sheepshead.training.distill_corpus import build_parser as corpus_parser
@@ -164,6 +164,17 @@ def league_trainer(
     return train(args)
 
 
+class Window(NamedTuple):
+    """An update's training window beyond its own chunk: the targeted
+    corpora replayed for their searched rows alone, those replayed with
+    their retention rows (made since the last bidding phase), and the
+    held-out game lists to leave out of them."""
+
+    replay: list[str]
+    retention: list[str]
+    exclude: list[str]
+
+
 def corpus(cfg: ProgramConfig, u: int, policy: str, corpus_dir: str) -> list[str]:
     """Phase 3: run-wide update ``u``'s searched corpus, played by
     ``policy``. Its seed is ``corpus_seed_base + u``, so every update deals
@@ -219,12 +230,18 @@ def targets(
 
 
 def distill(
-    cfg: ProgramConfig, u: int, policy: str, corpus_dir: str, out_dir: str
+    cfg: ProgramConfig,
+    u: int,
+    policy: str,
+    corpus_dir: str,
+    out_dir: str,
+    window: "Window | None" = None,
 ) -> list[str]:
     """Phase 3: run-wide update ``u``'s training, from ``policy`` on the
-    update's targeted chunk: the whole network at --lr under one cosine,
-    with the expected-Q term, for the update's passes per new game. Only
-    the first update holds games out."""
+    update's targeted chunk and the window of earlier ones: the whole
+    network at --lr under one cosine, with the expected-Q term, for the
+    update's passes per new game. Only the first update holds games out,
+    and they stay out of every later window."""
     pi = cfg.policy_iteration
     args = PolicyIterationArgs(
         stage="distill",
@@ -241,6 +258,10 @@ def distill(
         holdout_frac=pi.first_update_holdout if u == 1 else 0.0,
         seed=cfg.seed + u,
     )
+    if window is not None:
+        args.replay_dirs = os.pathsep.join(window.replay)
+        args.retention_dirs = os.pathsep.join(window.retention)
+        args.exclude_games = os.pathsep.join(window.exclude)
     if pi.buffer_episodes is not None:
         args.buffer_episodes = pi.buffer_episodes
     if pi.batch_segments is not None:

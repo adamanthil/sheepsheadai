@@ -79,6 +79,7 @@ from sheepshead.rl.corpus_rows import (
     shard_paths,
     sorted_valid_to_dense,
 )
+from sheepshead.rl.training_utils import write_json_atomically
 from sheepshead.training.stage_args import default_of, parse
 
 # Rows per tilt batch in the target stage.
@@ -158,6 +159,39 @@ def load_episodes(corpus_dir: str) -> list:
     for p in shard_paths(corpus_dir):
         episodes.extend(load_shard(p)["episodes"])
     return episodes
+
+
+def load_games(corpus_dir: str) -> list[tuple[int, list]]:
+    """Every game of a corpus in shard order: its number and its five
+    per-seat episodes."""
+    games = []
+    for p in shard_paths(corpus_dir):
+        shard = load_shard(p)
+        numbers = game_indices_of(shard)[::5]
+        episodes = shard["episodes"]
+        games.extend((n, episodes[5 * i : 5 * i + 5]) for i, n in enumerate(numbers))
+    return games
+
+
+def held_out_games(paths: str) -> dict[str, set[int]]:
+    """The games each earlier distillation held out, by the real path of
+    the targeted corpus they came from (``holdout_games.json`` files,
+    separated like PATH)."""
+    held: dict[str, set[int]] = {}
+    for path in filter(None, paths.split(os.pathsep)):
+        with open(path) as f:
+            rec = json.load(f)
+        held.setdefault(os.path.realpath(rec["targeted"]), set()).update(rec["games"])
+    return held
+
+
+def window_episodes(corpus_dir: str, skip: dict[str, set[int]]) -> tuple[list, int]:
+    """A window corpus's episodes without the games ``skip`` names for it,
+    and how many games were left out."""
+    games = load_games(corpus_dir)
+    left_out = skip.get(os.path.realpath(corpus_dir), set())
+    kept = [ep for n, eps in games if n not in left_out for ep in eps]
+    return kept, len(games) - len(kept) // 5
 
 
 def drop_retention(episodes: list) -> list:
@@ -854,7 +888,8 @@ def stage_distill(args: PolicyIterationArgs) -> list[str]:
             "the standing projection trains the play pointer's bilinear term; "
             f"{args.ckpt} ({agent.arch_name}) has none"
         )
-    episodes = load_episodes(targeted_dir)
+    games = load_games(targeted_dir)
+    episodes = [ep for _, eps in games for ep in eps]
     frac = args.holdout_frac
     train_eps, holdout = split_by_game(episodes, frac, args.seed)
     log(
@@ -862,13 +897,37 @@ def stage_distill(args: PolicyIterationArgs) -> list[str]:
         f"(holdout {100 * frac:.1f}%; the held-out target KL is a fidelity read, "
         "it selects nothing)"
     )
+    if holdout:
+        # Later updates replay this corpus without these games, so they
+        # stay unseen: the fixed positions of the sharpening read.
+        held = {id(ep) for ep in holdout}
+        write_json_atomically(
+            os.path.join(args.out_dir, "holdout_games.json"),
+            {
+                "targeted": os.path.realpath(targeted_dir),
+                "games": sorted(n for n, eps in games if id(eps[0]) in held),
+            },
+        )
     n_new = len(train_eps)
+    skip = held_out_games(args.exclude_games)
     for replay_dir in filter(None, args.replay_dirs.split(os.pathsep)):
         # Earlier corpora train their targeted rows only, and all of them:
         # the holdout stays the current corpus's, against this prior.
-        replayed = drop_retention(load_episodes(replay_dir))
-        train_eps = train_eps + replayed
-        log(f"[distill] replay {replay_dir}: {len(replayed)} train episodes")
+        replayed, left_out = window_episodes(replay_dir, skip)
+        train_eps = train_eps + drop_retention(replayed)
+        log(
+            f"[distill] replay {replay_dir}: {len(replayed)} train episodes"
+            + (f" ({left_out} held-out games left out)" if left_out else "")
+        )
+    for retention_dir in filter(None, args.retention_dirs.split(os.pathsep)):
+        # Corpora made since the last bidding phase keep their retention
+        # rows: their anchors are the bidding the current policy carries.
+        kept, left_out = window_episodes(retention_dir, skip)
+        train_eps = train_eps + kept
+        log(
+            f"[distill] replay with retention {retention_dir}: {len(kept)} train "
+            "episodes" + (f" ({left_out} held-out games left out)" if left_out else "")
+        )
     log_path = os.path.join(args.out_dir, "distill_log.jsonl")
     saved = []
     with open(log_path, "a") as log_f:
@@ -1171,6 +1230,8 @@ class PolicyIterationArgs:
     lambda_ret: float = 10.0
     q_weight: float = 0.0
     replay_dirs: str = ""
+    retention_dirs: str = ""
+    exclude_games: str = ""
     train_oracle: bool = True
     probe_games: int = 500
     candidate: str | None = None
@@ -1277,6 +1338,19 @@ def build_parser() -> argparse.ArgumentParser:
         "like PATH: their targeted rows train, their retention rows do not "
         "(those anchor an earlier policy's bidding), and the holdout stays "
         "this corpus's",
+    )
+    dst.add_argument(
+        "--retention-dirs",
+        default=default_of(PolicyIterationArgs, "retention_dirs"),
+        help="earlier targeted corpora replayed with their retention rows: "
+        "those made since the last bidding phase, whose anchors are the "
+        "bidding the current policy carries",
+    )
+    dst.add_argument(
+        "--exclude-games",
+        default=default_of(PolicyIterationArgs, "exclude_games"),
+        help="holdout_games.json files of earlier distillations, separated "
+        "like PATH: their held-out games are left out of the replayed corpora",
     )
     dst.add_argument(
         "--no-oracle",

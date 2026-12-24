@@ -240,6 +240,19 @@ class PolicyIterationConfig:
         """Update ``j`` of iteration ``k``, counted across the run from 1."""
         return sum(self.updates_in(i) for i in range(1, k)) + j
 
+    def window_updates(self) -> int:
+        """How many updates' chunks the training window holds, the current
+        one included. The window counts whole updates."""
+        if (
+            self.window_games < self.update_games
+            or self.window_games % self.update_games
+        ):
+            raise ValueError(
+                f"policy_iteration.window_games {self.window_games} must be a "
+                f"whole number of updates of {self.update_games} games"
+            )
+        return self.window_games // self.update_games
+
     def update_passes(self, u: int) -> int:
         """Run-wide update ``u``'s training dose, in passes per new game."""
         return self.first_update_passes if u == 1 else self.passes_per_new_game

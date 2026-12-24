@@ -717,7 +717,9 @@ class Program(ProgramRun):
         else:
             self._run(
                 f"{name} distill",
-                stages.distill(self.cfg, u, policy, corpus_dir, up_dir),
+                stages.distill(
+                    self.cfg, u, policy, corpus_dir, up_dir, self._window(k, j)
+                ),
                 log_name,
             )
         with open(best_path) as f:
@@ -725,6 +727,30 @@ class Program(ProgramRun):
         self._save_state()
         self._check_stop(k, f"update{j}.distill")
         return urec["policy_out"]
+
+    def _window(self, k: int, j: int) -> stages.Window:
+        """Update (k, j)'s window before its own chunk: the updates just
+        before it in run order, whole updates, up to window_updates in all.
+        Those of iteration k keep their retention rows; earlier ones do not.
+        The first update's held-out games stay out of all of them."""
+        pi = self.cfg.policy_iteration
+        order = [
+            (kk, jj)
+            for kk in range(1, k + 1)
+            for jj in range(1, pi.updates_in(kk) + 1)
+            if (kk, jj) < (k, j)
+        ]
+        earlier = order[max(0, len(order) - (pi.window_updates() - 1)) :]
+
+        def targeted(kk: int, jj: int) -> str:
+            return os.path.join(self.paths.update_dir(kk, jj), TARGETED_SUBDIR)
+
+        held = os.path.join(self.paths.update_dir(1, 1), "holdout_games.json")
+        return stages.Window(
+            replay=[targeted(kk, jj) for kk, jj in earlier if kk != k],
+            retention=[targeted(kk, jj) for kk, jj in earlier if kk == k],
+            exclude=[held] if (1, 1) in earlier and os.path.exists(held) else [],
+        )
 
     def _check_corpus_seed(self, k: int, j: int, seed: int, corpus_dir: str) -> None:
         """Every update deals games of its own: refuse ``seed`` when another
