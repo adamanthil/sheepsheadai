@@ -684,8 +684,10 @@ class Program(ProgramRun):
         up_dir = self.paths.update_dir(k, j)
         corpus_dir = os.path.join(up_dir, "corpus")
         os.makedirs(up_dir, exist_ok=True)
+        seed = pi.corpus_seed_base + u
+        self._check_corpus_seed(k, j, seed, corpus_dir)
         urec = rec.setdefault("updates", {}).setdefault(str(j), {})
-        urec.update(u=u, seed=pi.corpus_seed_base + u, policy_in=policy)
+        urec.update(u=u, seed=seed, policy_in=policy)
         name = f"iter {k} update {j}"
         log_name = f"pi_iter{k}.log"
         if not os.path.exists(os.path.join(corpus_dir, "manifest.json")) or (
@@ -723,6 +725,27 @@ class Program(ProgramRun):
         self._save_state()
         self._check_stop(k, f"update{j}.distill")
         return urec["policy_out"]
+
+    def _check_corpus_seed(self, k: int, j: int, seed: int, corpus_dir: str) -> None:
+        """Every update deals games of its own: refuse ``seed`` when another
+        update of the run has it, or when a corpus already on disk for this
+        update was made with another seed."""
+        for kk, irec in self.state["policy_iteration"]["iterations"].items():
+            for jj, urec in irec.get("updates", {}).items():
+                if urec.get("seed") == seed and (int(kk), int(jj)) != (k, j):
+                    raise NeedsReview(
+                        f"iter {k} update {j}: corpus seed {seed} is already "
+                        f"iter {kk} update {jj}'s"
+                    )
+        manifest = os.path.join(corpus_dir, "manifest.json")
+        if os.path.exists(manifest):
+            with open(manifest) as f:
+                made = json.load(f).get("config", {}).get("seed")
+            if made != seed:
+                raise NeedsReview(
+                    f"iter {k} update {j}: {manifest} was made with seed {made}, "
+                    f"not this update's {seed}"
+                )
 
     def run_iteration(self, k: int, theta_k: str) -> tuple[str, dict]:
         """One iteration from theta_k: its updates, then the cert of the last

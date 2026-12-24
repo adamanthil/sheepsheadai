@@ -370,12 +370,25 @@ def _search_node(
     return summary, _replicate_top_pair_diffs(replicates, valid_actions)
 
 
+def corpus_game(base_seed: int, game_idx: int, mode: int) -> tuple[Game, random.Random]:
+    """Game ``game_idx`` of the corpus seeded ``base_seed``, dealt, and the
+    stream its searches draw from. Everything a game draws is seeded by
+    the pair, independent of pool scheduling, so a resumed run plays the
+    same game for the same index, and corpora of different seeds deal
+    different games. Seeds torch for the game's sampled actions too."""
+    import torch
+
+    game_rng = random.Random((base_seed << 20) ^ game_idx)
+    torch.manual_seed((base_seed ^ (game_idx * 0x9E3779B1)) & 0x7FFFFFFF)
+    det_rng = random.Random(game_rng.getrandbits(64))
+    game = Game(partner_selection_mode=mode, seed=game_rng.randint(0, 2**31 - 1))
+    return game, det_rng
+
+
 def play_corpus_game(task: tuple) -> dict:
     """One self-play game, all five seats collected. Returns per-seat
     episode event lists (store_episode_events schema + distill keys),
     node-telemetry rows and per-class counters."""
-    import torch
-
     from sheepshead.rewards import (
         compute_any_unseen_trump_higher_than_hand,
         compute_known_points_rel,
@@ -386,15 +399,9 @@ def play_corpus_game(task: tuple) -> dict:
     game_idx, mode = task
     init_args = _W["args"]
     agent = _W["agent"]
-    base_seed = int(init_args["seed"])
-    # Per-game deterministic streams, independent of pool scheduling.
-    game_rng = random.Random((base_seed << 20) ^ game_idx)
-    torch.manual_seed((base_seed ^ (game_idx * 0x9E3779B1)) & 0x7FFFFFFF)
-    det_rng = random.Random(game_rng.getrandbits(64))
+    game, det_rng = corpus_game(int(init_args["seed"]), game_idx, mode)
     collect_oracle = bool(init_args["collect_oracle"])
     search_leasters = bool(init_args.get("search_leasters", False))
-
-    game = Game(partner_selection_mode=mode, seed=game_rng.randint(0, 2**31 - 1))
     agent.reset_recurrent_state()
 
     seat_transitions: dict[int, list] = {pos: [] for pos in range(1, 6)}

@@ -472,7 +472,14 @@ def test_a_partial_corpus_is_resumed_not_restarted(tmp_path, monkeypatch):
     corpus_dir = os.path.join(p.paths.update_dir(1, 1), "corpus")
     os.makedirs(corpus_dir)
     with open(os.path.join(corpus_dir, "manifest.json"), "w") as f:
-        json.dump({"kept_games": p.cfg.policy_iteration.update_games - 1}, f)
+        pi = p.cfg.policy_iteration
+        json.dump(
+            {
+                "kept_games": pi.update_games - 1,
+                "config": {"seed": pi.corpus_seed_base + 1},
+            },
+            f,
+        )
     cmds = []
 
     def fake_run(label, cmd, log_name):
@@ -737,7 +744,8 @@ def _iteration_ready_for_cert(p, k):
         for sub in ("corpus", "targeted"):
             os.makedirs(os.path.join(up_dir, sub), exist_ok=True)
         with open(os.path.join(up_dir, "corpus", "manifest.json"), "w") as f:
-            json.dump({"kept_games": pi.update_games}, f)
+            seed = pi.corpus_seed_base + pi.update_number(k, j)
+            json.dump({"kept_games": pi.update_games, "config": {"seed": seed}}, f)
         open(os.path.join(up_dir, "targeted", "manifest.json"), "w").close()
         with open(os.path.join(up_dir, "distill_best.json"), "w") as f:
             json.dump({"checkpoint": "cand.pt"}, f)
@@ -954,7 +962,8 @@ def test_an_iteration_runs_its_updates_each_from_the_last(tmp_path, monkeypatch)
             corpus_dir = cmd[cmd.index("--out-dir") + 1]
             os.makedirs(corpus_dir, exist_ok=True)
             with open(os.path.join(corpus_dir, "manifest.json"), "w") as f:
-                json.dump({"kept_games": pi.update_games}, f)
+                seed = int(cmd[cmd.index("--seed") + 1])
+                json.dump({"kept_games": pi.update_games, "config": {"seed": seed}}, f)
         elif label.endswith("targets"):
             out = cmd[cmd.index("--out-dir") + 1]
             os.makedirs(os.path.join(out, "targeted"), exist_ok=True)
@@ -997,3 +1006,45 @@ def test_an_iteration_runs_its_updates_each_from_the_last(tmp_path, monkeypatch)
     rec = p.state["policy_iteration"]["iterations"]["2"]["updates"]
     assert [rec[str(j)]["u"] for j in (1, 2, 3, 4)] == [2, 3, 4, 5]
     assert rec["4"]["policy_in"] == "u3.pt" and rec["4"]["policy_out"] == "u4.pt"
+
+
+def test_every_update_deals_games_of_its_own():
+    """The deals the corpus generator makes for the first three
+    iterations' updates under the default seeds: no deal (five hands and
+    the blind) repeats, within an update or across them."""
+    from sheepshead.game import PARTNER_BY_CALLED_ACE, PARTNER_BY_JD
+    from sheepshead.training.distill_corpus import corpus_game
+
+    pi = ProgramConfig(run_name="x").policy_iteration
+    seen = {}
+    for k in (1, 2, 3):
+        for j in range(1, pi.updates_in(k) + 1):
+            seed = pi.corpus_seed_base + pi.update_number(k, j)
+            for g in range(60):
+                mode = PARTNER_BY_CALLED_ACE if g % 2 == 0 else PARTNER_BY_JD
+                game, _ = corpus_game(seed, g, mode)
+                deal = (tuple(tuple(p.hand) for p in game.players), tuple(game.blind))
+                assert deal not in seen, (k, j, g, seen.get(deal))
+                seen[deal] = (k, j, g)
+    assert len(seen) == 9 * 60
+    # Iteration 1's update keeps the seed C1 was searched with.
+    assert pi.corpus_seed_base + pi.update_number(1, 1) == 20260903
+
+
+def test_a_corpus_seed_is_never_reused(tmp_path, monkeypatch):
+    p = _program(tmp_path, monkeypatch)
+    pi = p.cfg.policy_iteration
+    iterations = p.state["policy_iteration"]["iterations"]
+    iterations["1"] = {"updates": {"1": {"seed": pi.corpus_seed_base + 2}}}
+    with pytest.raises(NeedsReview, match="already iter 1 update 1"):
+        p.run_update(2, 1, "theta.pt", iterations.setdefault("2", {}))
+
+
+def test_a_corpus_made_with_another_seed_is_refused(tmp_path, monkeypatch):
+    p = _program(tmp_path, monkeypatch)
+    corpus_dir = os.path.join(p.paths.update_dir(1, 1), "corpus")
+    os.makedirs(corpus_dir)
+    with open(os.path.join(corpus_dir, "manifest.json"), "w") as f:
+        json.dump({"kept_games": 1, "config": {"seed": 7}}, f)
+    with pytest.raises(NeedsReview, match="made with seed 7"):
+        p.run_update(1, 1, "theta.pt", {})
