@@ -545,6 +545,13 @@ def adopt(
             return [
                 f"DRY RUN: an adoption is part done; --apply finishes {', '.join(left)}"
             ]
+        # Something may have started on the run since the adoption stopped.
+        readers = _readers(run_dir)
+        if readers:
+            raise SystemExit(
+                "cannot finish the adoption: processes are using the run:\n"
+                + "\n".join(readers)
+            )
     elif os.path.exists(archive):
         raise SystemExit(f"{archive} exists without a journal: resolve by hand")
     else:

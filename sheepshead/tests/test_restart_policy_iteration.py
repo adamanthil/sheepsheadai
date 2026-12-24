@@ -239,3 +239,25 @@ def test_an_apply_cut_short_inside_the_corpus_copy_finishes_on_the_next(
     _adopted(run, runs)
     assert not (run / "pi" / "iter1" / "update1" / "corpus.partial").exists()
     assert not (run / "pi" / "iter1" / "update1" / "corpus" / "half.pt").exists()
+
+
+def test_finishing_a_part_done_adoption_checks_the_run_is_free_again(
+    tmp_path, monkeypatch
+):
+    runs, run, corpus = _fake_run(tmp_path)
+
+    def stop(step):
+        if step == "moves":
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(rpi, "_after_step", stop)
+    with pytest.raises(KeyboardInterrupt):
+        rpi.adopt(str(run), str(corpus), apply=True, runs_root=str(runs))
+    monkeypatch.setattr(rpi, "_after_step", lambda step: None)
+    monkeypatch.setattr(
+        rpi, "_readers", lambda run_dir: ["123 a process using the run"]
+    )
+    with pytest.raises(SystemExit, match="cannot finish the adoption"):
+        rpi.adopt(str(run), str(corpus), apply=True, runs_root=str(runs))
+    state = json.loads((run / "program" / "state.json").read_text())
+    assert state["policy_iteration"]["iterations"]  # not rewritten
