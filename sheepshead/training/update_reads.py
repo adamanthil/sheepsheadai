@@ -22,6 +22,13 @@ early warnings, shown in the program's status and report.
              fixed positions keep that trend apart from changes in the
              games played.
 
+Both also read the void follows (``void_follows``) by class, the called
+trick's two and its untrumped neighbours: the probability of throwing off a
+fail card at temperature 1 (the battery reports the deployed temperature, so
+the two differ), against the chunk's target in the check, before and after
+training in sharpness. Whether the neighbours settle near their targets
+before the called trick's fail-off comes down is the question they answer.
+
 Score is game score (search Q x 12), per searched decision.
 
 Usage:
@@ -45,6 +52,7 @@ import numpy as np
 import torch
 
 from sheepshead.agent.ppo import load_agent
+from sheepshead.game import ACTIONS, TRUMP_SET
 from sheepshead.rl.atomic_files import write_json_atomically
 from sheepshead.search.decisions import infer_head
 from sheepshead.training.policy_iteration import load_games, store_episodes
@@ -55,6 +63,21 @@ BUFFER_EPISODES = 250
 BATCH_SEGMENTS = 32
 
 Key = tuple[int, int]  # (episode index, action ordinal)
+
+# The void-follow classes read on their own; the others are rare or not in
+# question.
+VOID_FOLLOW_CLASSES = (
+    f"{CALLED_TRICK}/defender_behind",
+    f"{CALLED_TRICK}/last_defender",
+    "other/teammate/untrumped",
+    "other/picker_side/untrumped",
+)
+# Plays of a fail card (the under is one).
+FAIL_PLAYS = frozenset(
+    i + 1
+    for i, name in enumerate(ACTIONS)
+    if name.startswith("PLAY ") and name[5:] not in TRUMP_SET
+)
 
 
 def policy_rows(
@@ -141,6 +164,71 @@ def _called(ev: dict) -> bool:
     return bool(cls and cls.startswith(CALLED_TRICK))
 
 
+def fail_off(probs, legal: list[int]) -> float:
+    """The probability, over the sorted legal ``legal``, of playing a fail
+    card."""
+    return float(sum(p for p, a in zip(probs, sorted(legal)) if a in FAIL_PLAYS))
+
+
+def _by_class(rows: list) -> dict[str, list]:
+    out: dict[str, list] = {cls: [] for cls in VOID_FOLLOW_CLASSES}
+    for row in rows:
+        cls = void_follow_class(row[2])
+        if cls in out:
+            out[cls].append(row)
+    return out
+
+
+def void_follow_check(rows: list, read: dict[str, dict]) -> dict:
+    """Each class's fail-off for every read policy and for the target,
+    the first policy's gap to the target and each policy's score missed,
+    all clustered by game. An empty class has rows 0 and no means."""
+    out = {}
+    for cls, chosen in _by_class(rows).items():
+        games = [game for _, game, _ in chosen]
+
+        def mean(value) -> dict:
+            return clustered_mean([value(key, ev) for key, _, ev in chosen], games)
+
+        stats: dict = {"rows": len(chosen), "games": len(set(games))}
+        stats["fail_off"] = {
+            name: mean(lambda key, ev, r=r: fail_off(r[key], ev["valid_actions"]))
+            for name, r in read.items()
+        } | {
+            "target": mean(
+                lambda key, ev: fail_off(ev["search_target"], ev["valid_actions"])
+            )
+        }
+        stats["in_minus_target"] = mean(
+            lambda key, ev: (
+                fail_off(read["in"][key], ev["valid_actions"])
+                - fail_off(ev["search_target"], ev["valid_actions"])
+            )
+        )
+        stats["miss"] = {
+            name: mean(lambda key, ev, r=r: miss(r[key], np.asarray(ev["search_q"])))
+            for name, r in read.items()
+        }
+        out[cls] = stats
+    return out
+
+
+def void_follow_shift(rows: list, before: dict, after: dict) -> dict:
+    """Each class's mean fail-off before and after an update."""
+    out = {}
+    for cls, chosen in _by_class(rows).items():
+        out[cls] = {
+            "rows": len(chosen),
+            "fail_off_in": _mean(
+                fail_off(before[key], ev["valid_actions"]) for key, _, ev in chosen
+            ),
+            "fail_off_out": _mean(
+                fail_off(after[key], ev["valid_actions"]) for key, _, ev in chosen
+            ),
+        }
+    return out
+
+
 def miss(probs: np.ndarray, q: np.ndarray) -> float:
     """Expected score missed against the best play, in game score."""
     return float(SCORE_PER_Q * (probs * (q.max() - q)).sum())
@@ -201,6 +289,7 @@ def check(targeted: str, policy: str, previous: str | None) -> dict:
                 diff, [game for _, game, _ in chosen]
             )
         out[group] = stats
+    out["void_follows"] = void_follow_check(rows, read)
     return out
 
 
@@ -238,6 +327,7 @@ def sharpness(
     out["bidding_kl_out_in"] = {
         head: {"rows": len(v), "mean": _mean(v)} for head, v in sorted(by_head.items())
     }
+    out["void_follows"] = void_follow_shift(searched, p_in, p_out)
     if fixed and fixed_games:
         with open(fixed_games) as f:
             held = set(json.load(f)["games"])
@@ -245,6 +335,7 @@ def sharpness(
         f_rows = list(_rows(f_eps, f_games, _searched))
         f_out = policy_rows(policy_out, f_eps, _searched)
         f_ref = policy_rows(theta0, f_eps, _searched)
+        f_in = policy_rows(policy_in, f_eps, _searched)
         out["fixed"] = {}
         for group, member in (("all", lambda ev: True), (CALLED_TRICK, _called)):
             chosen = [key for key, _, ev in f_rows if member(ev)]
@@ -253,6 +344,7 @@ def sharpness(
                 "entropy_out": _mean(entropy(f_out[key]) for key in chosen),
                 "kl_out_theta0": _mean(kl(f_out[key], f_ref[key]) for key in chosen),
             }
+        out["fixed"]["void_follows"] = void_follow_shift(f_rows, f_in, f_out)
     return out
 
 

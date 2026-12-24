@@ -8,6 +8,7 @@ import csv
 from typing import Callable
 
 from sheepshead.training.program_run import now
+from sheepshead.training.program_status import VOID_FOLLOW_NAMES, void_follow_cells
 
 
 def write_generations_csv(
@@ -120,6 +121,43 @@ def update_table(iterations: dict) -> list[str]:
             )
     if not rows:
         return []
+    return [*_updates_lines(rows), *_void_follow_lines(iterations)]
+
+
+def _void_follow_lines(iterations: dict) -> list[str]:
+    rows = []
+    for k in sorted(int(x) for x in iterations):
+        for j, u in sorted(
+            (int(x), v) for x, v in iterations[str(k)].get("updates", {}).items()
+        ):
+            cells = void_follow_cells(u.get("check"), u.get("sharpness"))
+            if any(cells.values()):
+                rows.append(
+                    f"| {k}.{j} | {u['u']} | "
+                    + " | ".join(cells[cls] or "—" for cls in VOID_FOLLOW_NAMES)
+                    + " |"
+                )
+    if not rows:
+        return []
+    return [
+        "",
+        "### Void follows",
+        "",
+        "A defender void in the led fail suit, holding trump and fail, by "
+        "class. On the update's new chunk: the probability of throwing off a "
+        "fail card at temperature 1 for P_in and for the target, and P_in's "
+        "score missed; then that fail-off before → after training, on the chunk "
+        "and on the first update's held-out games (few rows in some classes). "
+        "The battery reports the deployed temperature, so its numbers differ. "
+        "None of these gates anything.",
+        "",
+        "| update | u | " + " | ".join(VOID_FOLLOW_NAMES.values()) + " |",
+        "|---|---|" + "---|" * len(VOID_FOLLOW_NAMES),
+        *rows,
+    ]
+
+
+def _updates_lines(rows: list[str]) -> list[str]:
     return [
         "",
         "### Updates",

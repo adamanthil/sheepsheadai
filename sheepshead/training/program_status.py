@@ -149,6 +149,15 @@ def _iteration_lines(run_dir: str, cfg: dict, state: dict) -> list[str]:
                 else ""
             )
         )
+        cells = void_follow_cells(u["check"], sharp)
+        if any(cells.values()):
+            lines.append(
+                "    void follows, fail-off at T=1 (P_in/target, then before→after): "
+                + " | ".join(
+                    f"{VOID_FOLLOW_NAMES[cls]}: {cell or '—'}"
+                    for cls, cell in cells.items()
+                )
+            )
     current = max(done, default=0) + 1
     it_dir = os.path.join(run_dir, "pi", f"iter{current}")
     updates = iterations.get(str(current), {}).get("updates", {})
@@ -179,6 +188,46 @@ def _iteration_lines(run_dir: str, cfg: dict, state: dict) -> list[str]:
                 bidding, int(cfg["policy_iteration"]["bidding_episodes"]), "bidding"
             )
     return lines
+
+
+# Short names for the void-follow classes the update reads report.
+VOID_FOLLOW_NAMES = {
+    "called_trick/defender_behind": "called trick, defender behind",
+    "called_trick/last_defender": "called trick, last defender",
+    "other/teammate/untrumped": "teammate holds, untrumped",
+    "other/picker_side/untrumped": "picker side holds, untrumped",
+}
+
+
+def _f(value, fmt: str = ".3f") -> str:
+    return "—" if value is None else format(value, fmt)
+
+
+def void_follow_cells(check: dict | None, sharp: dict | None) -> dict[str, str]:
+    """Per void-follow class, one update's reads in a few characters: the
+    check's fail-off (P_in / target, temperature 1) and P_in's score missed,
+    then training's move on the chunk and on the fixed positions, with row
+    counts. Empty where a read has no such class (an older update)."""
+    vf = (check or {}).get("void_follows") or {}
+    moved = (sharp or {}).get("void_follows") or {}
+    fixed = ((sharp or {}).get("fixed") or {}).get("void_follows") or {}
+    cells = {}
+    for cls in VOID_FOLLOW_NAMES:
+        parts = []
+        if cls in vf:
+            c = vf[cls]
+            parts.append(
+                f"{_f(c.get('fail_off_in'))}/{_f(c.get('fail_off_target'))} "
+                f"missed {_f(c.get('miss_in'))} n={c['rows']}"
+            )
+        for label, read in (("chunk", moved), ("fixed", fixed)):
+            if cls in read:
+                r = read[cls]
+                parts.append(
+                    f"{label} {_f(r['fail_off_in'])}→{_f(r['fail_off_out'])} n={r['rows']}"
+                )
+        cells[cls] = "; ".join(parts)
+    return cells
 
 
 def recipe_line(recipe: str, run_dir: str) -> str:

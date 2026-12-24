@@ -79,3 +79,59 @@ def test_clustered_standard_error():
     resid = (3 - 1) ** 2 + (0 - 2) ** 2
     assert stats["se"] == pytest.approx(math.sqrt(2 * resid) / 3)
     assert ur.clustered_mean([], [])["rows"] == 0
+
+
+def _void_row(game_idx=0):
+    """Scenario A after 8C, AC: seat 3, void in clubs with trump and fail,
+    two defenders behind it. Legal plays, sorted: QH QD JS 9D KS 7S, the
+    last two fail."""
+    from sheepshead.tests.game_test_utils import run_script
+    from sheepshead.tests.test_void_follows import _row, _scenario_a
+
+    game = _scenario_a()
+    run_script(game, [(1, "PLAY 8C"), (2, "PLAY AC")])
+    ev = _row(game, 3) | {
+        "kind": "action",
+        "valid_actions": sorted(game.players[2].get_valid_action_ids()),
+        "search_target": [0.5, 0.2, 0.1, 0.1, 0.05, 0.05],
+        "search_q": [0.1, 0.1, 0.1, 0.1, -0.2, 0.0],
+    }
+    return (game_idx, 0), game_idx, ev
+
+
+def test_a_void_follow_reads_its_class_with_a_hand_computed_fail_off():
+    key, game, ev = _void_row()
+    probs = np.array([0.1, 0.2, 0.3, 0.05, 0.25, 0.1])
+    out = ur.void_follow_check([(key, game, ev)], {"in": {key: probs}})
+    assert set(out) == set(ur.VOID_FOLLOW_CLASSES)
+    behind = out["called_trick/defender_behind"]
+    assert behind["rows"] == 1 and behind["games"] == 1
+    assert behind["fail_off"]["in"]["mean"] == pytest.approx(0.25 + 0.1)
+    assert behind["fail_off"]["target"]["mean"] == pytest.approx(0.05 + 0.05)
+    assert behind["in_minus_target"]["mean"] == pytest.approx(0.35 - 0.10)
+    # Missed: 12 * sum p (Q_max - Q) = 12 * (0.25 * 0.3 + 0.1 * 0.1).
+    assert behind["miss"]["in"]["mean"] == pytest.approx(12 * (0.075 + 0.01))
+    # The other classes are empty and read as such.
+    last = out["called_trick/last_defender"]
+    assert last["rows"] == 0 and last["fail_off"]["in"]["mean"] is None
+    shift = ur.void_follow_shift([(key, game, ev)], {key: probs}, {key: probs / 2})
+    assert shift["called_trick/defender_behind"]["fail_off_out"] == pytest.approx(0.175)
+    assert shift["other/teammate/untrumped"] == {
+        "rows": 0,
+        "fail_off_in": None,
+        "fail_off_out": None,
+    }
+
+
+def test_the_reads_carry_every_class_even_when_none_has_rows(tmp_path):
+    """Corpora collected without oracle states have no void-follow class:
+    every class is there, empty, and nothing fails."""
+    agent = fresh_agent()
+    targeted, ckpt = _chunk(tmp_path, agent, [3, 4])
+    checked = ur.check(targeted, ckpt, ckpt)
+    assert {v["rows"] for v in checked["void_follows"].values()} == {0}
+    holdout = tmp_path / "holdout_games.json"
+    holdout.write_text('{"targeted": "x", "games": [3]}')
+    sharp = ur.sharpness(targeted, ckpt, ckpt, ckpt, targeted, str(holdout))
+    assert set(sharp["void_follows"]) == set(ur.VOID_FOLLOW_CLASSES)
+    assert set(sharp["fixed"]["void_follows"]) == set(ur.VOID_FOLLOW_CLASSES)

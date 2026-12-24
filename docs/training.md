@@ -328,9 +328,9 @@ uv run python -m sheepshead.training.policy_iteration cert --ckpt <candidate> \
 |---|---|---|
 | Corpus | the player plays 7,000 games, sampling its own policy; one search scores the legal cards at every play node, leasters to the end of the hand | `corpus/corpus_<shard>.pt`, `manifest.json`, `nodes.jsonl` |
 | Targets | tilts the player's policy by each node's centered search Q at temperature η | `targeted/` |
-| Check | the player and the policy before it each read the chunk: score missed against the search's best play, overall and on the called trick, paired, SE clustered by game | `check.json` |
+| Check | the player and the policy before it each read the chunk: score missed against the search's best play, overall and on the called trick, paired, SE clustered by game; per void-follow class (the called trick's two, and its untrumped neighbours), fail-off at temperature 1 against the target and score missed | `check.json` |
 | Distill | trains on the window toward the targets, with the expected-Q term | `distill_epoch<e>.pt`, `distill_log.jsonl`, `distill_best.json`; `holdout_games.json` on the first update |
-| Sharpness | entropy of the trained policy and its targets, KL to the player overall, on the called trick and on the bidding rows by head; on the fixed positions, entropy and KL to θ_0 | `sharpness.json` |
+| Sharpness | entropy of the trained policy and its targets, KL to the player overall, on the called trick and on the bidding rows by head; on the fixed positions, entropy and KL to θ_0; per void-follow class, fail-off before and after, on the chunk and the fixed positions, with row counts | `sharpness.json` |
 | Cert | convention probes of the candidate and of θ_k, head-to-head and head-routed reads against θ_k, JD reveal reads | `pi/iter<k>/cert.json` |
 | Bidding | PPO with the play network frozen, then a cert against the candidate | `pi/iter<k>/bidding/final.pt`, `bidding_cert/cert.json` |
 
@@ -381,8 +381,9 @@ The recipe (`policy_iteration` in the config):
 - θ_{k+1} is the adopted bidding-phase checkpoint. It is also scored on
   PANEL-A and PANEL-B (`program/panel_iter<k>.npz`, `panelB_iter<k>.npz`),
   for the record only.
-- `program_status` shows the last updates' check and sharpness lines;
-  `report.md` has a table of every update's reads.
+- `program_status` shows the last updates' check and sharpness lines,
+  with a line of void-follow classes under each; `report.md` has a table
+  of every update's reads and one of its void follows.
 
 The iteration summary and stop lines in `program.log`:
 

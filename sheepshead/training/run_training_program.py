@@ -1566,8 +1566,10 @@ def parse_args(argv=None) -> argparse.Namespace:
 
 
 def _check_summary(check: dict) -> dict:
-    """What the state keeps of an update's check: each group's means."""
-    return {
+    """What the state keeps of an update's check: each group's means, and
+    each void-follow class's (a check.json from before those were read has
+    none)."""
+    out = {
         group: {name: stats.get("mean") for name, stats in check[group].items()}
         | {
             "in_minus_prev_se": check[group].get("in_minus_prev", {}).get("se"),
@@ -1575,6 +1577,18 @@ def _check_summary(check: dict) -> dict:
         }
         for group in ("all", "called_trick")
     }
+    if "void_follows" in check:
+        out["void_follows"] = {
+            cls: {"rows": v["rows"], "games": v["games"]}
+            | {f"fail_off_{name}": m["mean"] for name, m in v["fail_off"].items()}
+            | {
+                "in_minus_target": v["in_minus_target"]["mean"],
+                "in_minus_target_se": v["in_minus_target"]["se"],
+            }
+            | {f"miss_{name}": m["mean"] for name, m in v["miss"].items()}
+            for cls, v in check["void_follows"].items()
+        }
+    return out
 
 
 def _sharpness_summary(sharp: dict) -> dict:
@@ -1586,6 +1600,7 @@ def _sharpness_summary(sharp: dict) -> dict:
             head: v["mean"] for head, v in sharp["bidding_kl_out_in"].items()
         },
         "fixed": sharp.get("fixed"),
+        "void_follows": sharp.get("void_follows"),
     }
 
 

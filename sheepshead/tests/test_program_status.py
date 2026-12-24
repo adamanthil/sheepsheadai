@@ -119,6 +119,76 @@ def test_status_and_report_show_each_updates_reads(tmp_path, monkeypatch):
     table = "\n".join(update_table(p.state["policy_iteration"]["iterations"]))
     assert "### Updates" in table
     assert "| 2.1 | 2 | 0.1370 / 0.1620 | -0.0250±0.0020 | -0.0250±0.0020 |" in table
+    # A check.json from before the void-follow classes were read.
+    assert "void follows" not in text and "### Void follows" not in table
+
+
+def test_status_and_report_show_the_void_follow_classes(tmp_path, monkeypatch):
+    from sheepshead.training import run_training_program as rtp
+    from sheepshead.training import update_reads as ur
+    from sheepshead.training.program_report import update_table
+
+    monkeypatch.chdir(tmp_path)
+    p = Program(ProgramConfig(run_name="t"))
+    stats = {"mean": 0.137, "se": 0.005, "rows": 3622, "games": 200}
+
+    def m(mean):
+        return {"mean": mean, "se": 0.01, "rows": 665, "games": 400}
+
+    empty = {"mean": None, "se": None, "rows": 0, "games": 0}
+    check = {group: {"in": stats} for group in ("all", "called_trick")}
+    check["void_follows"] = {
+        cls: {
+            "rows": 665,
+            "games": 400,
+            "fail_off": {"in": m(0.31), "prev": m(0.29), "target": m(0.12)},
+            "in_minus_target": m(0.19),
+            "miss": {"in": m(0.45), "prev": m(0.41)},
+        }
+        for cls in ur.VOID_FOLLOW_CLASSES
+    }
+    check["void_follows"]["other/picker_side/untrumped"] = {
+        "rows": 0,
+        "games": 0,
+        "fail_off": {"in": empty, "prev": empty, "target": empty},
+        "in_minus_target": empty,
+        "miss": {"in": empty, "prev": empty},
+    }
+    group = {"rows": 9, "entropy_out": 0.5, "entropy_target": 0.4, "kl_out_in": 0.06}
+    shift = {"rows": 665, "fail_off_in": 0.31, "fail_off_out": 0.27}
+    sharp = {
+        "all": group,
+        "called_trick": group,
+        "bidding_kl_out_in": {},
+        "void_follows": {cls: shift for cls in ur.VOID_FOLLOW_CLASSES},
+        "fixed": {
+            "all": {"rows": 4, "entropy_out": 0.4, "kl_out_theta0": 0.02},
+            "void_follows": {
+                cls: shift | {"rows": 67} for cls in ur.VOID_FOLLOW_CLASSES
+            },
+        },
+    }
+    summary = rtp._check_summary(check)
+    vf = summary["void_follows"]["called_trick/defender_behind"]
+    assert vf["fail_off_target"] == 0.12 and vf["in_minus_target_se"] == 0.01
+    p.state["policy_iteration"]["iterations"]["2"] = {
+        "updates": {
+            "1": {
+                "u": 2,
+                "check": summary,
+                "sharpness": rtp._sharpness_summary(sharp),
+            }
+        }
+    }
+    p.begin_phase("policy_iteration")
+    p._save_state()
+    cell = "0.310/0.120 missed 0.450 n=665; chunk 0.310→0.270 n=665; fixed 0.310→0.270 n=67"
+    text = "\n".join(program_status.status_lines("t"))
+    assert f"called trick, defender behind: {cell}" in text
+    assert "picker side holds, untrumped: —/— missed — n=0; chunk" in text
+    table = "\n".join(update_table(p.state["policy_iteration"]["iterations"]))
+    assert "### Void follows" in table
+    assert f"| 2.1 | 2 | {cell} | {cell} | {cell} | —/— missed — n=0;" in table
 
 
 def test_status_and_report_say_where_an_adopted_runs_phases_came_from(
