@@ -140,12 +140,17 @@ def update_table(iterations: dict) -> list[str]:
     ]
 
 
-def report_lines(s: dict, run_name: str, phase_times: list[str]) -> list[str]:
-    """report.md, a line per element, from the program state ``s``."""
+def report_lines(
+    s: dict, run_name: str, phase_times: list[str], recipe: str
+) -> list[str]:
+    """report.md, a line per element, from the program state ``s``;
+    ``recipe`` is the recipe line (``program_status.recipe_line``)."""
     lines = [
         f"# Training program report — {run_name}",
         "",
         f"*Regenerated {now()} — status: **{s['status']}***",
+        "",
+        f"*{recipe[0].upper()}{recipe[1:]}*",
         "",
         "## League generations",
         "",

@@ -86,6 +86,7 @@ from sheepshead.training.program_run import (
     copy_atomically,
     latest_checkpoint_below,
 )
+from sheepshead.training.program_status import recipe_line
 from sheepshead.training.stop_rules import (
     HandoffRuleConfig,
     IterationRuleConfig,
@@ -1398,7 +1399,12 @@ class Program(ProgramRun):
         return review
 
     def _write_report(self) -> None:
-        lines = report_lines(self.state, self.cfg.run_name, self.phase_time_lines())
+        lines = report_lines(
+            self.state,
+            self.cfg.run_name,
+            self.phase_time_lines(),
+            recipe_line(self.cfg.recipe, self.paths.run_dir),
+        )
         with open(os.path.join(self.program_dir, "report.md"), "w") as f:
             f.write("\n".join(lines) + "\n")
 

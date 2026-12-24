@@ -2,6 +2,7 @@
 
 import csv
 import fcntl
+import json
 import os
 
 from sheepshead.training import program_status
@@ -46,6 +47,7 @@ def test_status_reports_progress_gates_and_a_dead_orchestrator(tmp_path, monkeyp
     p = _run(tmp_path, monkeypatch)
     text = "\n".join(program_status.status_lines("t"))
     assert "t: RUNNING, phase league (perceiver-recall-v2" in text
+    assert "\n  recipe 2.1\n" in text
     assert "gen 1: h2h vs prev +0.2500±0.0150  composite +0.0550  -> continue" in text
     # 500k episodes to the generation-2 boundary at 5 eps/s is about 28 h.
     assert "league gen 2: episode 1,500,000 at 5.0 eps/s, about 27.8 h" in text
@@ -117,3 +119,22 @@ def test_status_and_report_show_each_updates_reads(tmp_path, monkeypatch):
     table = "\n".join(update_table(p.state["policy_iteration"]["iterations"]))
     assert "### Updates" in table
     assert "| 2.1 | 2 | 0.1370 / 0.1620 | -0.0250±0.0020 | -0.0250±0.0020 |" in table
+
+
+def test_status_and_report_say_where_an_adopted_runs_phases_came_from(
+    tmp_path, monkeypatch
+):
+    p = _run(tmp_path, monkeypatch)
+    update = os.path.join("runs", "t", "pi", "iter1", "update1")
+    os.makedirs(update)
+    with open(os.path.join(update, "ADOPTED.json"), "w") as f:
+        json.dump({"recipes": {"through_handoff": "2.0", "policy_iteration": "2.1"}}, f)
+    want = (
+        "recipe 2.1: bootstrap, oracle and league came from 2.0, policy "
+        "iteration restarted under 2.1 (2.0's is in pi_archive_2.0/)"
+    )
+    assert f"  {want}" in program_status.status_lines("t")
+    p.state["league"]["generations"]["1"]["improving"] = True  # the report reads it
+    p._write_report()
+    with open(os.path.join("runs", "t", "program", "report.md")) as f:
+        assert f"*R{want[1:]}*" in f.read()

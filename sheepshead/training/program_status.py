@@ -181,6 +181,23 @@ def _iteration_lines(run_dir: str, cfg: dict, state: dict) -> list[str]:
     return lines
 
 
+def recipe_line(recipe: str, run_dir: str) -> str:
+    """The recipe a run's config names, and, when its policy iteration was
+    restarted on an adopted corpus, the recipe its earlier phases ran under
+    (read from the adoption record)."""
+    adopted = os.path.join(run_dir, "pi", "iter1", "update1", "ADOPTED.json")
+    if not os.path.exists(adopted):
+        return f"recipe {recipe}"
+    with open(adopted) as f:
+        recipes = json.load(f).get("recipes", {})
+    before = recipes.get("through_handoff", "?")
+    return (
+        f"recipe {recipe}: bootstrap, oracle and league came from {before}, "
+        f"policy iteration restarted under {recipes.get('policy_iteration', recipe)} "
+        f"({before}'s is in pi_archive_{before}/)"
+    )
+
+
 def status_lines(run_name: str, events: int = 8) -> list[str]:
     run_dir = os.path.join("runs", run_name)
     program_dir = os.path.join(run_dir, "program")
@@ -198,6 +215,7 @@ def status_lines(run_name: str, events: int = 8) -> list[str]:
         f" {_hours(_since(state['started']))} ago)"
         if state.get("started")
         else f"{run_name}: {state['status'].upper()}, phase {state['phase']}",
+        f"  {recipe_line(cfg.get('recipe', '1.0'), run_dir)}",
         "  lock: "
         + (
             holder.replace("\n", "; ")
