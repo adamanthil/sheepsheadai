@@ -73,13 +73,13 @@ from sheepshead.agent.ppo import load_agent
 from sheepshead.eval.health_probe import greedy_health_probe, pooled_jd_reveal
 from sheepshead.game import ACTIONS, TRUMP
 from sheepshead.rewards import RETURN_SCALE
+from sheepshead.rl.atomic_files import write_json_atomically
 from sheepshead.rl.corpus_rows import (
     TARGETED_SUBDIR,
     load_shard,
     shard_paths,
     sorted_valid_to_dense,
 )
-from sheepshead.rl.training_utils import write_json_atomically
 from sheepshead.training.stage_args import default_of, parse
 
 # Rows per tilt batch in the target stage.
@@ -373,16 +373,14 @@ def stage_target(args: PolicyIterationArgs) -> dict:
                 "kl_p50": float(kl_prior[sub].median()),
                 "z_max_p50": float(z_abs[sub].median()),
             }
-    with open(os.path.join(out_dir, "manifest.json"), "w") as f:
-        json.dump(
-            {
-                **manifest,
-                "targeted_from": os.path.abspath(corpus_dir),
-                "policy_iteration_target": report,
-            },
-            f,
-            indent=2,
-        )
+    write_json_atomically(
+        os.path.join(out_dir, "manifest.json"),
+        {
+            **manifest,
+            "targeted_from": os.path.abspath(corpus_dir),
+            "policy_iteration_target": report,
+        },
+    )
     with open(os.path.join(args.out_dir, "target_report.json"), "w") as f:
         json.dump(report, f, indent=2)
     log(
@@ -1033,18 +1031,15 @@ def stage_distill(args: PolicyIterationArgs) -> list[str]:
         # average over every targeted row and does not track EV (add. 14,
         # 20); selecting on it dropped the epochs that carried the gain.
         chosen = n_epochs
-        with open(os.path.join(args.out_dir, "distill_best.json"), "w") as f:
-            json.dump(
-                {
-                    "best_epoch": chosen,
-                    "best_epoch_by_kl": best_epoch,
-                    "holdout_target_kl": best_kl,
-                    "checkpoint": os.path.join(
-                        args.out_dir, f"distill_epoch{chosen}.pt"
-                    ),
-                },
-                f,
-            )
+        write_json_atomically(
+            os.path.join(args.out_dir, "distill_best.json"),
+            {
+                "best_epoch": chosen,
+                "best_epoch_by_kl": best_epoch,
+                "holdout_target_kl": best_kl,
+                "checkpoint": os.path.join(args.out_dir, f"distill_epoch{chosen}.pt"),
+            },
+        )
         log(
             f"[distill] candidate epoch {chosen} "
             f"(holdout target KL best: {best_epoch} at {best_kl:.4f})"

@@ -13,6 +13,7 @@ import pytest
 
 import sheepshead.training.run_training_program as rtp
 from sheepshead.training import program_stages as stages
+from sheepshead.training.distill_corpus import file_sha16
 from sheepshead.training.program_config import ProgramConfig
 from sheepshead.training.program_reads import composite
 from sheepshead.training.program_run import NeedsReview, RunPaths, StopAfter
@@ -22,6 +23,60 @@ from sheepshead.training.run_training_program import Program
 def _program(tmp_path, monkeypatch, cfg=None):
     monkeypatch.chdir(tmp_path)
     return Program(cfg or ProgramConfig(run_name="t"))
+
+
+def _touch(path: str, text: str = "") -> str:
+    with open(path, "w") as f:
+        f.write(text or path)
+    return path
+
+
+class FakeStages:
+    """Stands in for ``Program._run`` on an update's steps: writes what each
+    step would, read off its command. The corpus's manifest names its
+    player's hash and the config's search, as distill_corpus's does.
+    ``checkpoint`` names each update's trained policy; ``partial`` writes a
+    corpus one game short and raises, as a search cut short would."""
+
+    def __init__(self, p, checkpoint=lambda k, j: f"u{j}.pt", partial=False):
+        self.p, self.calls = p, []
+        self.checkpoint, self.partial = checkpoint, partial
+
+    def __call__(self, label, cmd, log_name):
+        self.calls.append((label, cmd))
+        pi = self.p.cfg.policy_iteration
+
+        def flag(name):
+            return cmd[cmd.index(name) + 1]
+
+        if label.endswith(" corpus"):
+            out = flag("--out-dir")
+            os.makedirs(out, exist_ok=True)
+            manifest = {
+                "kept_games": pi.update_games - self.partial,
+                "ckpt_sha256_16": file_sha16(flag("--ckpt")),
+                "config": {"seed": int(flag("--seed")), **self.p._search_settings()},
+            }
+            with open(os.path.join(out, "manifest.json"), "w") as f:
+                json.dump(manifest, f)
+            if self.partial:
+                raise StopAfter("search cut short")
+        elif label.endswith(" targets"):
+            out = os.path.join(flag("--out-dir"), "targeted")
+            os.makedirs(out, exist_ok=True)
+            _touch(os.path.join(out, "manifest.json"), flag("--corpus-dir"))
+        elif label.endswith(" distill"):
+            k, j = int(label.split()[1]), int(label.split()[3])
+            out = flag("--out-dir")
+            ckpt = _touch(self.checkpoint(k, j))
+            _touch(os.path.join(out, "distill_epoch1.pt"))
+            with open(os.path.join(out, "distill_best.json"), "w") as f:
+                json.dump({"checkpoint": ckpt}, f)
+        elif label.endswith(" cert"):
+            raise StopAfter(flag("--candidate"))
+
+    def of(self, step):
+        return [cmd for label, cmd in self.calls if label.endswith(f" {step}")]
 
 
 def test_config_round_trips(tmp_path):
@@ -469,26 +524,14 @@ def test_an_orphaned_stage_keeps_the_lock(tmp_path, monkeypatch):
 
 def test_a_partial_corpus_is_resumed_not_restarted(tmp_path, monkeypatch):
     p = _program(tmp_path, monkeypatch)
-    corpus_dir = os.path.join(p.paths.update_dir(1, 1), "corpus")
-    os.makedirs(corpus_dir)
-    with open(os.path.join(corpus_dir, "manifest.json"), "w") as f:
-        pi = p.cfg.policy_iteration
-        json.dump(
-            {
-                "kept_games": pi.update_games - 1,
-                "config": {"seed": pi.corpus_seed_base + 1},
-            },
-            f,
-        )
-    cmds = []
-
-    def fake_run(label, cmd, log_name):
-        cmds.append(cmd)
-        raise StopAfter(label)
-
-    p._run = fake_run
-    with pytest.raises(StopAfter, match="iter 1 update 1 corpus"):
+    _touch("theta.pt")
+    p._run = FakeStages(p, partial=True)
+    with pytest.raises(StopAfter, match="cut short"):
         p.run_iteration(1, "theta.pt")
+    p._run = fake = FakeStages(p)
+    with pytest.raises(StopAfter):  # the cert
+        p.run_iteration(1, "theta.pt")
+    cmds = fake.of("corpus")
     assert "sheepshead.training.distill_corpus" in cmds[0]
     assert "--resume" in cmds[0]
     # The 2.0 corpus searches leasters.
@@ -738,19 +781,20 @@ def _cert_json(it_dir, leaster_edge, play_only):
 
 
 def _iteration_ready_for_cert(p, k):
-    pi = p.cfg.policy_iteration
-    for j in range(1, pi.updates_in(k) + 1):
-        up_dir = p.paths.update_dir(k, j)
-        for sub in ("corpus", "targeted"):
-            os.makedirs(os.path.join(up_dir, sub), exist_ok=True)
-        with open(os.path.join(up_dir, "corpus", "manifest.json"), "w") as f:
-            seed = pi.corpus_seed_base + pi.update_number(k, j)
-            json.dump({"kept_games": pi.update_games, "config": {"seed": seed}}, f)
-        open(os.path.join(up_dir, "targeted", "manifest.json"), "w").close()
-        with open(os.path.join(up_dir, "distill_best.json"), "w") as f:
-            json.dump({"checkpoint": "cand.pt"}, f)
+    _touch("theta.pt")
+    p._run = FakeStages(p, checkpoint=lambda k, j: "cand.pt")
     p.run_bidding_phase = lambda k, candidate, it_dir, rec: candidate
+    _earlier_updates(p, k)
     return p.paths.iter_dir(k)
+
+
+def _earlier_updates(p, k):
+    """Run every update of the iterations before ``k`` through the fake
+    stages, so ``k``'s window has its chunks."""
+    iterations = p.state["policy_iteration"]["iterations"]
+    for kk in range(1, k):
+        for j in range(1, p.cfg.policy_iteration.updates_in(kk) + 1):
+            p.run_update(kk, j, _touch("theta.pt"), iterations.setdefault(str(kk), {}))
 
 
 def test_a_leaster_edge_two_se_negative_halts_the_iteration(tmp_path, monkeypatch):
@@ -953,37 +997,17 @@ def test_an_iteration_runs_its_updates_each_from_the_last(tmp_path, monkeypatch)
     the last update's policy against theta_k."""
     p = _program(tmp_path, monkeypatch)
     pi = p.cfg.policy_iteration
-    calls = []
-
-    def fake_run(label, cmd, log_name):
-        calls.append((label, cmd))
-        j = int(label.split()[3]) if "update" in label else 0
-        if label.endswith("corpus"):
-            corpus_dir = cmd[cmd.index("--out-dir") + 1]
-            os.makedirs(corpus_dir, exist_ok=True)
-            with open(os.path.join(corpus_dir, "manifest.json"), "w") as f:
-                seed = int(cmd[cmd.index("--seed") + 1])
-                json.dump({"kept_games": pi.update_games, "config": {"seed": seed}}, f)
-        elif label.endswith("targets"):
-            out = cmd[cmd.index("--out-dir") + 1]
-            os.makedirs(os.path.join(out, "targeted"), exist_ok=True)
-            open(os.path.join(out, "targeted", "manifest.json"), "w").close()
-        elif label.endswith("distill"):
-            out = cmd[cmd.index("--out-dir") + 1]
-            with open(os.path.join(out, "distill_best.json"), "w") as f:
-                json.dump({"checkpoint": f"u{j}.pt"}, f)
-        elif label.endswith("cert"):
-            raise StopAfter(cmd[cmd.index("--candidate") + 1])
-
-    p._run = fake_run
+    _touch("theta2.pt")
+    p._run = FakeStages(p)
+    _earlier_updates(p, 2)
+    p._run = fake = FakeStages(p)
     with pytest.raises(StopAfter, match="u4.pt"):
         p.run_iteration(2, "theta2.pt")
 
     def flag(cmd, name):
         return cmd[cmd.index(name) + 1]
 
-    corpora = [cmd for label, cmd in calls if label.endswith("corpus")]
-    distills = [cmd for label, cmd in calls if label.endswith("distill")]
+    corpora, distills = fake.of("corpus"), fake.of("distill")
     assert [flag(c, "--ckpt") for c in corpora] == [
         "theta2.pt",
         "u1.pt",
@@ -1095,3 +1119,81 @@ def test_the_window_must_be_whole_updates():
     pi.window_games = 3_000
     with pytest.raises(ValueError):
         pi.window_updates()
+
+
+def test_a_missing_window_chunk_is_a_review(tmp_path, monkeypatch):
+    p = _program(tmp_path, monkeypatch)
+    _touch("theta.pt")
+    p._run = FakeStages(p)
+    with pytest.raises(NeedsReview, match="window's .*update1/targeted has no targets"):
+        p.run_update(2, 1, "theta.pt", {})
+
+
+def _one_update(tmp_path, monkeypatch, **fake):
+    p = _program(tmp_path, monkeypatch)
+    _touch("theta.pt")
+    p._run = FakeStages(p, **fake)
+    p.run_update(1, 1, "theta.pt", {})
+    return p
+
+
+def test_a_relaunch_skips_an_update_done_from_the_same_inputs(tmp_path, monkeypatch):
+    p = _one_update(tmp_path, monkeypatch)
+    again = Program(p.cfg)
+    again._run = fake = FakeStages(again)
+    assert again.run_update(1, 1, "theta.pt", {}) == "u1.pt"
+    assert fake.calls == []
+
+
+def test_a_step_done_from_other_inputs_is_a_review(tmp_path, monkeypatch):
+    """A config change between launches, a different player, or a done
+    step with no record of its inputs halts; nothing is reused or rebuilt."""
+    p = _one_update(tmp_path, monkeypatch)
+    p.cfg.policy_iteration.first_update_passes = 7
+    p._run = FakeStages(p)
+    with pytest.raises(NeedsReview, match="distill was built from other inputs .*args"):
+        p.run_update(1, 1, "theta.pt", {})
+    p.cfg.policy_iteration.first_update_passes = 10
+    _touch("theta.pt", "another theta")
+    with pytest.raises(
+        NeedsReview, match="corpus was built from other inputs .*policy"
+    ):
+        p.run_update(1, 1, "theta.pt", {})
+    _touch("theta.pt")
+    p.run_update(1, 1, "theta.pt", {})  # back to the inputs it was built from
+    os.remove(os.path.join(p.paths.update_dir(1, 1), "targets.inputs.json"))
+    with pytest.raises(NeedsReview, match="exists with no record of its inputs"):
+        p.run_update(1, 1, "theta.pt", {})
+
+
+def test_a_corpus_searched_otherwise_is_a_review(tmp_path, monkeypatch):
+    p = _one_update(tmp_path, monkeypatch)
+    manifest = os.path.join(p.paths.update_dir(1, 1), "corpus", "manifest.json")
+    with open(manifest) as f:
+        made = json.load(f)
+    made["config"]["replicates"] = 3
+    with open(manifest, "w") as f:
+        json.dump(made, f)
+    with pytest.raises(NeedsReview, match="replicates 3, config 1"):
+        p.run_update(1, 1, "theta.pt", {})
+
+
+def test_a_training_cut_short_restarts_the_update_from_its_start(tmp_path, monkeypatch):
+    p = _one_update(tmp_path, monkeypatch)
+    up_dir = p.paths.update_dir(1, 1)
+    os.remove(os.path.join(up_dir, "distill_best.json"))  # cut short
+    _touch(os.path.join(up_dir, "distill_epoch2.pt"))
+    _touch(os.path.join(up_dir, "distill_log.jsonl"))
+    seen = []
+
+    def recording(label, cmd, log_name):
+        if label.endswith(" distill"):
+            seen.append(sorted(os.listdir(up_dir)))
+        fake(label, cmd, log_name)
+
+    fake = FakeStages(p)
+    p._run = recording
+    assert p.run_update(1, 1, "theta.pt", {}) == "u1.pt"
+    # The stale passes and log are gone; the inputs record stays.
+    assert [c for c in seen[0] if c.startswith("distill_")] == []
+    assert "distill.inputs.json" in seen[0]

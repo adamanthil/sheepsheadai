@@ -64,9 +64,11 @@ from sheepshead.eval.league_progress_eval import (
     load_endpoint,
 )
 from sheepshead.eval.panel_reads import write_panel_reads
+from sheepshead.rl.atomic_files import write_json_atomically
 from sheepshead.rl.corpus_rows import TARGETED_SUBDIR
 from sheepshead.rl.entropy_controller import EntropyTargetController
 from sheepshead.training import program_stages as stages
+from sheepshead.training.distill_corpus import file_sha16
 from sheepshead.training.policy_iteration import CERT_BARS
 from sheepshead.training.program_config import ProgramConfig
 from sheepshead.training.program_reads import (
@@ -690,19 +692,37 @@ class Program(ProgramRun):
         urec.update(u=u, seed=seed, policy_in=policy)
         name = f"iter {k} update {j}"
         log_name = f"pi_iter{k}.log"
-        if not os.path.exists(os.path.join(corpus_dir, "manifest.json")) or (
-            self._corpus_incomplete(corpus_dir, pi.update_games)
-        ):
+        policy_sha = file_sha16(policy)
+
+        # Each step records what it is built from before it runs; a step
+        # found done, or part done, with other inputs halts for review.
+        manifest = os.path.join(corpus_dir, "manifest.json")
+        corpus_inputs = {"policy": policy_sha, "seed": seed, **self._search_settings()}
+        done = self._step_done(
+            up_dir, "corpus", corpus_inputs, manifest, partial_ok=True
+        )
+        if done and self._corpus_incomplete(corpus_dir, pi.update_games):
+            done = False
+        if os.path.exists(manifest):
+            self._check_corpus_manifest(name, manifest, policy_sha)
+        if done:
+            self.skip(f"{name} corpus", manifest)
+        else:
             self._run(
                 f"{name} corpus",
                 stages.corpus(self.cfg, u, policy, corpus_dir),
                 log_name,
             )
-        else:
-            self.skip(f"{name} corpus", os.path.join(corpus_dir, "manifest.json"))
+            self._check_corpus_manifest(name, manifest, policy_sha)
         self._check_stop(k, f"update{j}.corpus")
+
         targeted = os.path.join(up_dir, TARGETED_SUBDIR, "manifest.json")
-        if os.path.exists(targeted):
+        target_inputs = {
+            "policy": policy_sha,
+            "corpus": file_sha16(manifest),
+            "eta": pi.eta,
+        }
+        if self._step_done(up_dir, "targets", target_inputs, targeted):
             self.skip(f"{name} targets", targeted)
         else:
             self._run(
@@ -711,22 +731,103 @@ class Program(ProgramRun):
                 log_name,
             )
         self._check_stop(k, f"update{j}.targets")
+
         best_path = os.path.join(up_dir, "distill_best.json")
-        if os.path.exists(best_path):
+        window = self._window(k, j)
+        for d in window.replay + window.retention:
+            if not os.path.exists(os.path.join(d, "manifest.json")):
+                raise NeedsReview(f"{name}: its window's {d} has no targets")
+        distill_cmd = stages.distill(self.cfg, u, policy, corpus_dir, up_dir, window)
+        distill_inputs = {
+            "policy": policy_sha,
+            "targets": file_sha16(targeted),
+            "window": [
+                file_sha16(os.path.join(d, "manifest.json"))
+                for d in window.replay + window.retention
+            ],
+            "exclude": [file_sha16(path) for path in window.exclude],
+            "args": distill_cmd[3:],
+        }
+        if self._step_done(up_dir, "distill", distill_inputs, best_path):
             self.skip(f"{name} distill", best_path)
         else:
-            self._run(
-                f"{name} distill",
-                stages.distill(
-                    self.cfg, u, policy, corpus_dir, up_dir, self._window(k, j)
-                ),
-                log_name,
-            )
+            # A training cut short restarts from the update's start; the run
+            # is deterministic, so only time is lost.
+            for stale in glob.glob(os.path.join(up_dir, "distill_epoch*.pt")) + [
+                os.path.join(up_dir, "distill_log.jsonl"),
+                os.path.join(up_dir, "holdout_games.json"),
+            ]:
+                if os.path.exists(stale):
+                    os.remove(stale)
+            self._run(f"{name} distill", distill_cmd, log_name)
         with open(best_path) as f:
             urec["policy_out"] = json.load(f)["checkpoint"]
         self._save_state()
         self._check_stop(k, f"update{j}.distill")
         return urec["policy_out"]
+
+    def _search_settings(self) -> dict:
+        """The config's settings that shape a corpus's rows."""
+        pi = self.cfg.policy_iteration
+        return {key: getattr(pi, key) for key in SEARCH_SETTINGS}
+
+    def _check_corpus_manifest(self, name: str, manifest: str, policy_sha: str) -> None:
+        """A corpus on disk was searched by this update's player with this
+        config's search: its manifest names the player's hash and settings."""
+        with open(manifest) as f:
+            made = json.load(f)
+        problems = []
+        if made.get("ckpt_sha256_16") != policy_sha:
+            problems.append(
+                f"player {made.get('ckpt_sha256_16')} is not this update's {policy_sha}"
+            )
+        config = made.get("config", {})
+        for key, want in self._search_settings().items():
+            if config.get(key) != want:
+                problems.append(f"{key} {config.get(key)!r}, config {want!r}")
+        if problems:
+            raise NeedsReview(f"{name}: {manifest}: " + "; ".join(problems))
+
+    def _step_done(
+        self, up_dir: str, step: str, inputs: dict, done_path: str, partial_ok=False
+    ) -> bool:
+        """Whether an update's ``step`` is done from ``inputs``. Its inputs are
+        recorded (atomically) before it first runs. Recorded inputs that
+        differ, or a done step with none recorded, halt for review: a step
+        is never reused or rebuilt from what it was not built from.
+        ``partial_ok``: the step resumes its own partial output (the corpus),
+        so an unrecorded partial output is a review too."""
+        path = os.path.join(up_dir, f"{step}.inputs.json")
+        recorded = None
+        if os.path.exists(path):
+            with open(path) as f:
+                recorded = json.load(f)
+        if recorded is not None and recorded != inputs:
+            changed = sorted(
+                key
+                for key in inputs.keys() | recorded.keys()
+                if inputs.get(key) != recorded.get(key)
+            )
+            raise NeedsReview(
+                f"{up_dir}: {step} was built from other inputs ({', '.join(changed)} "
+                f"differ from {path})"
+            )
+        if os.path.exists(done_path):
+            if recorded is None:
+                raise NeedsReview(f"{done_path} exists with no record of its inputs")
+            return True
+        if recorded is None:
+            if (
+                partial_ok
+                and os.path.isdir(os.path.dirname(done_path))
+                and os.listdir(os.path.dirname(done_path))
+            ):
+                raise NeedsReview(
+                    f"{os.path.dirname(done_path)} holds a partial {step} with no "
+                    "record of its inputs"
+                )
+            write_json_atomically(path, inputs)
+        return False
 
     def _window(self, k: int, j: int) -> stages.Window:
         """Update (k, j)'s window before its own chunk: the updates just
@@ -1277,6 +1378,24 @@ def parse_args(argv=None) -> argparse.Namespace:
     )
     return p.parse_args(argv)
 
+
+# The policy-iteration settings that shape a corpus's rows: a corpus on
+# disk must have been searched with the config's.
+SEARCH_SETTINGS = (
+    "replicates",
+    "iters",
+    "iters_schedule",
+    "search_leasters",
+    "play_weight_exponent",
+    "pool_ess_fraction",
+    "pool_max_worlds",
+    "policy_discards",
+    "p_base",
+    "boost_lead",
+    "boost_cs",
+    "p_min",
+    "p_max",
+)
 
 STOP_STAGES = ("cert", "bidding")
 UPDATE_STOP_STAGES = ("corpus", "targets", "distill")

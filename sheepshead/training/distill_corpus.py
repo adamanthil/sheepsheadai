@@ -88,6 +88,7 @@ from sheepshead.game import (
     turns,
 )
 from sheepshead.rewards import RETURN_SCALE
+from sheepshead.rl.atomic_files import write_json_atomically
 from sheepshead.rl.training_utils import results_within
 from sheepshead.situations import (
     called_suit_lead_is_open,
@@ -601,7 +602,8 @@ def _git_rev() -> str:
         return "unknown"
 
 
-def _file_sha256(path: str) -> str:
+def file_sha16(path: str) -> str:
+    """The first 16 hex digits of the sha256 of the file at ``path``."""
     h = hashlib.sha256()
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 22), b""):
@@ -806,7 +808,7 @@ def main(argv=None) -> int:
     manifest = {
         "row_schema": ROW_SCHEMA_VERSION,
         "ckpt": args.ckpt,
-        "ckpt_sha256_16": _file_sha256(args.ckpt),
+        "ckpt_sha256_16": file_sha16(args.ckpt),
         "git_rev": _git_rev(),
         "config": {k: v for k, v in vars(args).items() if k != "out_dir"},
         "games": 0,
@@ -927,8 +929,7 @@ def main(argv=None) -> int:
             manifest["gap_percentiles"] = {
                 p: float(v) for p, v in zip([10, 25, 50, 75, 90, 99], qs)
             }
-        with open(os.path.join(args.out_dir, "manifest.json"), "w") as f:
-            json.dump(manifest, f, indent=2)
+        write_json_atomically(os.path.join(args.out_dir, "manifest.json"), manifest)
 
     ctx = get_context("spawn")
     with ctx.Pool(
