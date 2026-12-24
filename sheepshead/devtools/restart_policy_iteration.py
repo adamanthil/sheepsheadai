@@ -524,6 +524,11 @@ def _run_step(step: str, journal: dict) -> None:
                 f"recipe {ARCHIVED_RECIPE} and are shared; the policy iteration "
                 f"from this corpus runs under {RECIPE}. {ARCHIVED_RECIPE}'s own "
                 f"policy iteration is in {PI_ARCHIVE}/",
+                "archived_paths_note": f"files in {PI_ARCHIVE}/ that name "
+                f"runs/{os.path.basename(journal['run'])}/pi/... mean "
+                f"{PI_ARCHIVE}/pi/...: they were written before the move, and "
+                f"pi/ now holds {RECIPE}'s networks (its theta_k are not "
+                f"{ARCHIVED_RECIPE}'s)",
                 "note": "equal in distribution, not draw-identical, to what this "
                 "code would search from scratch: the action table's widening "
                 "changes torch's sampled plays; every search along the stored "

@@ -171,6 +171,10 @@ def _adopted(run, runs):
     )
     adopted = json.loads((update / "ADOPTED.json").read_text())
     assert adopted["recipes"] == {"through_handoff": "2.0", "policy_iteration": "2.1"}
+    assert adopted["archived_paths_note"].startswith(
+        f"files in pi_archive_2.0/ that name runs/{run.name}/pi/... mean "
+        "pi_archive_2.0/pi/..."
+    )
     journal = json.loads((archive / "journal.json").read_text())
     assert journal["done"] == list(rpi.STEPS)
     assert journal["links"][0][0] == str(link)
