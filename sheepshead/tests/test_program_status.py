@@ -70,3 +70,50 @@ def test_status_reports_progress_gates_and_a_dead_orchestrator(tmp_path, monkeyp
 def test_status_of_a_run_that_does_not_exist(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     assert "no program state" in program_status.status_lines("nope")[0]
+
+
+def test_status_and_report_show_each_updates_reads(tmp_path, monkeypatch):
+    from sheepshead.training import run_training_program as rtp
+    from sheepshead.training.program_report import update_table
+
+    monkeypatch.chdir(tmp_path)
+    p = Program(ProgramConfig(run_name="t"))
+    stats = {"mean": 0.137, "se": 0.005, "rows": 3622, "games": 200}
+    paired = {"mean": -0.025, "se": 0.002, "rows": 3622, "games": 200}
+    check = {
+        group: {"in": stats, "prev": stats | {"mean": 0.162}, "in_minus_prev": paired}
+        for group in ("all", "called_trick")
+    }
+    group = {
+        "rows": 9,
+        "entropy_out": 0.563,
+        "entropy_target": 0.487,
+        "kl_out_in": 0.0635,
+    }
+    sharp = {
+        "all": group,
+        "called_trick": group,
+        "bidding_kl_out_in": {
+            h: {"rows": 3, "mean": 0.0002} for h in ("pick", "partner", "bury")
+        },
+        "fixed": {"all": {"rows": 4, "entropy_out": 0.41, "kl_out_theta0": 0.021}},
+    }
+    p.state["policy_iteration"]["iterations"]["2"] = {
+        "updates": {
+            "1": {
+                "u": 2,
+                "check": rtp._check_summary(check),
+                "sharpness": rtp._sharpness_summary(sharp),
+            }
+        }
+    }
+    p.begin_phase("policy_iteration")
+    p._save_state()
+    text = "\n".join(program_status.status_lines("t"))
+    assert (
+        "iter 2 update 1: missed 0.1370 (-0.0250±0.0020 vs the policy before); "
+        "entropy 0.563 (target 0.487), KL 0.0635; fixed KL to theta_0 0.0210"
+    ) in text
+    table = "\n".join(update_table(p.state["policy_iteration"]["iterations"]))
+    assert "### Updates" in table
+    assert "| 2.1 | 2 | 0.1370 / 0.1620 | -0.0250±0.0020 | -0.0250±0.0020 |" in table

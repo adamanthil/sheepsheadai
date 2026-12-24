@@ -88,6 +88,58 @@ def write_generations_csv(
             )
 
 
+def _num(value, fmt: str = ".4f") -> str:
+    return "—" if value is None else format(value, fmt)
+
+
+def update_table(iterations: dict) -> list[str]:
+    """Every update's two reads (update_reads), gating nothing. The check
+    compares the chunk's player with the policy before it on positions the
+    player reached; KL is KL(P_out || P_in); the fixed positions are the
+    first update's held-out games."""
+    rows = []
+    for k in sorted(int(x) for x in iterations):
+        for j, u in sorted(
+            (int(x), v) for x, v in iterations[str(k)].get("updates", {}).items()
+        ):
+            check, sharp = u.get("check"), u.get("sharpness")
+            if not check or not sharp:
+                continue
+            c_all, c_ct = check["all"], check["called_trick"]
+            fixed = (sharp.get("fixed") or {}).get("all") or {}
+            bidding = sharp["bidding_kl_out_in"]
+            rows.append(
+                f"| {k}.{j} | {u['u']} "
+                f"| {_num(c_all.get('in'))} / {_num(c_all.get('prev'))} "
+                f"| {_num(c_all.get('in_minus_prev'), '+.4f')}±{_num(c_all.get('in_minus_prev_se'))} "
+                f"| {_num(c_ct.get('in_minus_prev'), '+.4f')}±{_num(c_ct.get('in_minus_prev_se'))} "
+                f"| {_num(sharp['all']['entropy_out'], '.3f')} / {_num(sharp['all']['entropy_target'], '.3f')} "
+                f"| {_num(sharp['all']['kl_out_in'])} | {_num(sharp['called_trick']['kl_out_in'])} "
+                f"| {' / '.join(_num(bidding.get(h), '.5f') for h in ('pick', 'partner', 'bury'))} "
+                f"| {_num(fixed.get('entropy_out'), '.3f')} / {_num(fixed.get('kl_out_theta0'))} |"
+            )
+    if not rows:
+        return []
+    return [
+        "",
+        "### Updates",
+        "",
+        "Score missed per searched decision on the update's new chunk, by the "
+        "policy that played it and the one before (a paired read on the "
+        "player's own positions, SE clustered by game), then how far training "
+        "moved: entropy of the trained policy against its targets, KL(P_out || "
+        "P_in) overall, on the called trick and on the bidding rows, and on the "
+        "first update's held-out games the entropy and KL to theta_0. None of "
+        "these gates anything.",
+        "",
+        "| update | u | missed P_in / P_prev | paired | called-trick paired "
+        "| entropy out / target | KL | called-trick KL | bidding KL pick / partner / bury "
+        "| fixed entropy / KL theta_0 |",
+        "|---|---|---|---|---|---|---|---|---|---|",
+        *rows,
+    ]
+
+
 def report_lines(s: dict, run_name: str, phase_times: list[str]) -> list[str]:
     """report.md, a line per element, from the program state ``s``."""
     lines = [
@@ -148,6 +200,7 @@ def report_lines(s: dict, run_name: str, phase_times: list[str]) -> list[str]:
             f"| {(f'{panel_b["mean"]:+.4f}') if (panel_b := rec.get('panel_b')) else '—'} "
             f"| `{rec.get('theta_next', '')}` |"
         )
+    lines += update_table(s["policy_iteration"]["iterations"])
     gates = s.get("oracle_gates") or {}
     if gates:
         lines += ["", "## Oracle gates", ""]

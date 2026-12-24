@@ -124,6 +124,31 @@ def _iteration_lines(run_dir: str, cfg: dict, state: dict) -> list[str]:
             )
             + ("" if cert["passed"] else "  CERT FAILED")
         )
+    recent = [
+        (k, int(j), u)
+        for k in sorted(int(x) for x in iterations)
+        for j, u in sorted(iterations[str(k)].get("updates", {}).items())
+        if u.get("sharpness")
+    ][-4:]
+    for k, j, u in recent:
+        check, sharp = u["check"]["all"], u["sharpness"]
+        fixed = (sharp.get("fixed") or {}).get("all") or {}
+        paired = check.get("in_minus_prev")
+        lines.append(
+            f"  iter {k} update {j}: missed {check['in']:.4f}"
+            + (
+                f" ({paired:+.4f}±{check['in_minus_prev_se']:.4f} vs the policy before)"
+                if paired is not None
+                else ""
+            )
+            + f"; entropy {sharp['all']['entropy_out']:.3f} (target "
+            f"{sharp['all']['entropy_target']:.3f}), KL {sharp['all']['kl_out_in']:.4f}"
+            + (
+                f"; fixed KL to theta_0 {fixed['kl_out_theta0']:.4f}"
+                if fixed.get("kl_out_theta0") is not None
+                else ""
+            )
+        )
     current = max(done, default=0) + 1
     it_dir = os.path.join(run_dir, "pi", f"iter{current}")
     updates = iterations.get(str(current), {}).get("updates", {})

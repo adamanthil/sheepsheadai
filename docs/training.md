@@ -43,9 +43,10 @@ uv run training-program --dry-run --run-name 202611_recall_v2   # print the conf
 
 `--config` takes JSON shaped like `ProgramConfig`. It must name the recipe
 this tree runs (`"recipe": "2.0"`); fields it leaves out keep their
-defaults, and a field that does not exist is an error. `--stop-after bootstrap`, `--stop-after oracle` or `--stop-after
-iter<k>.<corpus|distill|cert|bidding>` pauses at that boundary; re-run
-without it to resume.
+defaults, and a field that does not exist is an error. `--stop-after bootstrap`, `--stop-after oracle`, `--stop-after
+iter<k>.update<j>.<corpus|targets|distill>` or `--stop-after
+iter<k>.<cert|bidding>` pauses at that boundary; re-run without it to
+resume.
 
 A long run is launched detached, with its output and pid beside the run:
 
@@ -93,7 +94,9 @@ Markers in `program.log`: `▶` stage start (command beneath), `✔` completion,
 - Re-run the same command to resume. A stage whose output exists is skipped.
   The bootstrap and league trainers continue from their last checkpoint and
   a corpus from its last flushed shard. An interrupted distillation, bidding
-  phase (about 7–10 h) or exploit audit starts that stage again.
+  phase (about 7–10 h) or exploit audit starts that stage again. Each step
+  of a policy-iteration update is checked against the inputs it recorded;
+  see phase 3.
 - A relaunch builds its configuration afresh, so a default edited in the
   code since the last launch changes the run. Each field that differs from
   the saved `config.json` is logged as a `★ config changed since the last
@@ -119,7 +122,7 @@ Markers in `program.log`: `▶` stage start (command beneath), `✔` completion,
 | 0 Bootstrap | shaped-reward self-play, 400k episodes | 6–8 h | `bootstrap/final.pt` | last greedy probe's leaster rate below 50% |
 | 1 Oracle | fits the history oracle and the recurrent control at two seeds | ~4–6 h | `oracle/oracle_init.pt`, `oracle/gate/` | offline oracle gate |
 | 2 League | terminal-reward PPO against a snapshot population, 1M episodes per generation | ~16 h per generation (generation 1 ~21 h), 3–10 generations | `league/checkpoints/checkpoint_<g>000000.pt` | handoff rule, aux-head readiness, convention bounds, online oracle gate at 200k, tripwires |
-| 3 Policy iteration | search corpus, distillation, certification, bidding fine-tune | ~2–2.5 days per iteration, up to 10 | `pi/iter<k>/bidding/final.pt` | adoption cert per iteration, leaster-hand rule; stops when play-only gain stalls |
+| 3 Policy iteration | updates (search a chunk, train on the window), then certification and a bidding fine-tune per iteration | about a day per update (C1's 7,000 games took 24 h before the search sharing), four updates per iteration after the first, up to 10 iterations | `pi/iter<k>/bidding/final.pt` | adoption cert per iteration, leaster-hand rule; stops when play-only gain stalls |
 | 4 Final | head-to-head reads against references, release reads, convention battery, exploitability audit | | `final/release.pt` | recorded for operator review |
 
 Tripwires (`gates` in the config) halt for review when the run is a full
@@ -242,45 +245,111 @@ notebook, §5.
 
 ### Phase 3: policy iteration
 
-One iteration `k` starts from θ_k and writes everything under
-`pi/iter<k>/`.
+An iteration is the unit that is certified, gets a bidding phase and feeds
+the stop rule. Inside it run **updates**: search a chunk of games with the
+current policy, build the chunk's targets, then train on a window of the
+most recent chunks. Iteration 1 is one update from θ_0; each later
+iteration is four, each searched by the policy the last one produced. The
+last update's policy is the iteration's candidate.
+
+Update `j` of iteration `k` writes everything under
+`pi/iter<k>/update<j>/`. For update 2 of iteration 2 (the run's third
+update):
 
 ```bash
-# 1. corpus: 8,000 policy-sampled games, every play node searched, leasters included (~50 h)
-uv run python -m sheepshead.training.distill_corpus --resume --ckpt <theta_k> \
-    --out-dir runs/202611_recall_v2/pi/iter1/corpus --games 8000 --workers 8 --seed 20260903 \
-    --p-base 1.0 --boost-lead 1.0 --boost-cs 1.5 --p-min 0.05 --p-max 1.0 \
-    --iters 256 --replicates 3 \
-    --node-telemetry runs/202611_recall_v2/pi/iter1/corpus/nodes.jsonl \
-    --iters-schedule t0-lead:1024,t1-lead:512 --search-leasters
-# 2. label-only tilted targets, supervised projection
-uv run python -m sheepshead.training.policy_iteration all \
-    --corpus-dir runs/202611_recall_v2/pi/iter1/corpus --ckpt <theta_k> \
-    --out-dir runs/202611_recall_v2/pi/iter1 --trunk-epochs 6 --lr 3e-05 --lambda-ret 10.0 \
-    --head-epochs 4 --eta 0.014
-# 3. certification (~1.3 h)
+# 1. corpus: 7,000 policy-sampled games at one replicate (seed: base + the run-wide update number)
+uv run python -m sheepshead.training.distill_corpus --resume --ckpt <player> \
+    --out-dir runs/202611_recall_v2/pi/iter2/update2/corpus --games 7000 --workers 8 \
+    --seed 20260905 --iters 256 --iters-schedule t0-lead:1024,t1-lead:512 --replicates 1 \
+    --search-leasters --play-weight-exponent 0.25 --pool-ess-fraction 0.25 --policy-discards \
+    --node-telemetry runs/202611_recall_v2/pi/iter2/update2/corpus/nodes.jsonl
+# 2. targets: the player's policy tilted by each searched row's Q
+uv run python -m sheepshead.training.policy_iteration target \
+    --corpus-dir runs/202611_recall_v2/pi/iter2/update2/corpus --ckpt <player> \
+    --out-dir runs/202611_recall_v2/pi/iter2/update2 --eta 0.014
+# 3. check: the chunk read by its player and the policy before it (gates nothing)
+uv run python -m sheepshead.training.update_reads check \
+    --targeted runs/202611_recall_v2/pi/iter2/update2/targeted --policy <player> \
+    --previous <the previous update's player> --out runs/202611_recall_v2/pi/iter2/update2/check.json
+# 4. distill: the whole network on the window, one cosine from 1e-4 to zero
+uv run python -m sheepshead.training.policy_iteration distill \
+    --corpus-dir runs/202611_recall_v2/pi/iter2/update2/corpus --ckpt <player> \
+    --out-dir runs/202611_recall_v2/pi/iter2/update2 --trunk-epochs 10 --head-epochs 0 \
+    --lr 1e-4 --lr-schedule cosine --q-weight 1.0 --lambda-ret 10.0 --holdout-frac 0.0 --seed 45 \
+    --replay-dirs runs/202611_recall_v2/pi/iter1/update1/targeted \
+    --retention-dirs runs/202611_recall_v2/pi/iter2/update1/targeted \
+    --exclude-games runs/202611_recall_v2/pi/iter1/update1/holdout_games.json
+# 5. sharpness: how far the update moved, and on fixed positions (gates nothing)
+uv run python -m sheepshead.training.update_reads sharpness \
+    --targeted runs/202611_recall_v2/pi/iter2/update2/targeted \
+    --policy-in <player> --policy-out runs/202611_recall_v2/pi/iter2/update2/distill_epoch10.pt \
+    --theta0 <theta_0> --fixed runs/202611_recall_v2/pi/iter1/update1/targeted \
+    --fixed-games runs/202611_recall_v2/pi/iter1/update1/holdout_games.json \
+    --out runs/202611_recall_v2/pi/iter2/update2/sharpness.json
+```
+
+After the iteration's last update, the cert and the bidding phase run as
+before, from the last update's policy:
+
+```bash
 uv run python -m sheepshead.training.policy_iteration cert --ckpt <theta_k> \
-    --out-dir runs/202611_recall_v2/pi/iter1 --cert-games 1000 --cert-seeds 4 --h2h-deals 8000
-# 4. bidding-only PG phase from the certified candidate (~8 h) and its cert (~0.5 h)
-uv run train-ppo --phase bidding --resume runs/202611_recall_v2/pi/iter1/distill_epoch<N>.pt \
-    --run-name 202611_recall_v2/pi/iter1/bidding --league-dir runs/202611_recall_v2/league/league \
+    --out-dir runs/202611_recall_v2/pi/iter2 --candidate <last update's policy> \
+    --cert-games 1000 --cert-seeds 4 --h2h-deals 8000
+uv run train-ppo --phase bidding --resume <candidate> \
+    --run-name 202611_recall_v2/pi/iter2/bidding --league-dir runs/202611_recall_v2/league/league \
     --until 200000 --save-interval 200000 --snapshot-interval 0 \
-    --greedy-eval-interval 50000 --greedy-eval-games 200 --num-workers 8 --seed 42
-uv run python -m sheepshead.training.policy_iteration cert --ckpt runs/202611_recall_v2/pi/iter1/distill_epoch<N>.pt \
-    --out-dir runs/202611_recall_v2/pi/iter1/bidding_cert --candidate runs/202611_recall_v2/pi/iter1/bidding/final.pt \
+    --greedy-eval-interval 50000 --greedy-eval-games 200 --num-workers 8 --seed 44
+uv run python -m sheepshead.training.policy_iteration cert --ckpt <candidate> \
+    --out-dir runs/202611_recall_v2/pi/iter2/bidding_cert --candidate runs/202611_recall_v2/pi/iter2/bidding/final.pt \
     --cert-games 1000 --cert-seeds 4 --h2h-deals 8000 --no-routed-reads
 ```
 
 | Step | What it does | Leaves behind |
 |---|---|---|
-| Corpus | θ_k plays 8,000 games, sampling its own policy; an ISMCTS committee scores the legal cards at every play node, leaster nodes with rollouts to the end of the hand | `corpus/corpus_<shard>.pt`, `manifest.json`, `nodes.jsonl` |
-| Target | tilts θ_k's policy by each node's own centered search Q at temperature η | `targeted/`, `target_report.json` |
-| Distill | trains the network toward the targets; the last epoch is the candidate | `distill_epoch<e>.pt`, `distill_log.jsonl`, `distill_best.json` |
-| Cert | convention probes of the candidate and of θ_k, head-to-head and head-routed reads against θ_k, JD reveal reads | `cert.json` |
-| Bidding | PPO with the play network frozen, then a cert against the candidate | `bidding/final.pt`, `bidding_cert/cert.json` |
+| Corpus | the player plays 7,000 games, sampling its own policy; one search scores the legal cards at every play node, leasters to the end of the hand | `corpus/corpus_<shard>.pt`, `manifest.json`, `nodes.jsonl` |
+| Targets | tilts the player's policy by each node's centered search Q at temperature η | `targeted/` |
+| Check | the player and the policy before it each read the chunk: score missed against the search's best play, overall and on the called trick, paired, SE clustered by game | `check.json` |
+| Distill | trains on the window toward the targets, with the expected-Q term | `distill_epoch<e>.pt`, `distill_log.jsonl`, `distill_best.json`; `holdout_games.json` on the first update |
+| Sharpness | entropy of the trained policy and its targets, KL to the player overall, on the called trick and on the bidding rows by head; on the fixed positions, entropy and KL to θ_0 | `sharpness.json` |
+| Cert | convention probes of the candidate and of θ_k, head-to-head and head-routed reads against θ_k, JD reveal reads | `pi/iter<k>/cert.json` |
+| Bidding | PPO with the play network frozen, then a cert against the candidate | `pi/iter<k>/bidding/final.pt`, `bidding_cert/cert.json` |
 
-- An interrupted corpus resumes with `--resume`: it plays the games its
-  flushed shards lack.
+The recipe (`policy_iteration` in the config):
+
+| Field | Default | Meaning |
+|---|---|---|
+| `update_games` | 7,000 | games searched per update |
+| `first_iteration_updates` / `updates_per_iteration` | 1 / 4 | updates in iteration 1 / in each later one |
+| `window_games` | 84,000 | the training window: the most recent updates' chunks, whole updates (a multiple of `update_games`) |
+| `first_update_passes` | 10 | the first update's passes over its own chunk |
+| `passes_per_new_game` | 10 | each later update draws this many passes' worth of its new chunk from the whole window, in full shuffles, the last cut short |
+| `first_update_holdout` | 0.1 | held-out share of the first update's games, left out of every later window: the fixed positions of the sharpening read |
+| `replicates` | 1 | search replicates per node |
+| `lr`, `lr_schedule`, `q_weight` | 1e-4, cosine, 1.0 | the whole network, one cosine to zero per update, the expected-Q term |
+| `corpus_seed_base` | 20260902 | update `u`'s corpus seed is this plus `u`, counted across the run from 1 |
+
+- **The window.** An update trains on its chunk and the chunks of the
+  updates just before it in run order. The current iteration's earlier
+  chunks keep their retention rows (they were made after the last bidding
+  phase); older chunks train their searched rows only. Stored targets never
+  change.
+- **Deals.** Every update's corpus has its own seed. A seed another update
+  of the run has, or a corpus on disk made with another seed, halts for
+  review.
+- **Resume.** Each step records what it is built from in
+  `update<j>/<step>.inputs.json` before it first runs: the player's hash and
+  the search settings for the corpus, the corpus for the targets, the
+  targets, window and arguments for the distill. On a relaunch, recorded
+  inputs that differ, or a done step with none recorded, halt for review.
+  Nothing is reused or rebuilt from what it was not built from.
+  - A corpus resumes from its last flushed shard.
+  - A distill cut short starts the update's training again (it is
+    deterministic, so only time is lost).
+  - The check and the sharpness read are read-only and run again if cut
+    short.
+- **Pausing.** `--stop-after iter<k>.update<j>.<corpus|targets|distill>`
+  pauses inside an iteration, `iter<k>.<cert|bidding>` after its cert or
+  bidding phase.
 - A failed cert raises `NEEDS REVIEW`; what to do next is the operator's
   call. The bars: non-inferior to θ_k at 2 SE, bidding-route drift, partner
   trump lead at least 96.5%, trick-0 defender trump lead at most 4%, and a
@@ -290,7 +359,8 @@ uv run python -m sheepshead.training.policy_iteration cert --ckpt runs/202611_re
 - θ_{k+1} is the adopted bidding-phase checkpoint. It is also scored on
   PANEL-A and PANEL-B (`program/panel_iter<k>.npz`, `panelB_iter<k>.npz`),
   for the record only.
-- Each iteration generates a fresh corpus. Earlier corpora are never reused.
+- `program_status` shows the last updates' check and sharpness lines;
+  `report.md` has a table of every update's reads.
 
 The iteration summary and stop lines in `program.log`:
 
@@ -300,7 +370,8 @@ policy iteration STOP: <reason>
 ```
 
 The recipe and its adoption bars are in the CE Teacher notebook, §21.2, as
-amended by the Sheepshead 2.0 Plan notebook, §5.
+amended by the Sheepshead 2.0 Plan notebook, §5, and the Blunder Battery
+notebook, §12.20.
 
 ### Phase 4: final certification
 
