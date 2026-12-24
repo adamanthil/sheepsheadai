@@ -14,7 +14,7 @@ import pytest
 import sheepshead.training.run_training_program as rtp
 from sheepshead.training import program_stages as stages
 from sheepshead.training.distill_corpus import file_sha16
-from sheepshead.training.program_config import ProgramConfig
+from sheepshead.training.program_config import FinalConfig, ProgramConfig
 from sheepshead.training.program_reads import composite
 from sheepshead.training.program_run import NeedsReview, RunPaths, StopAfter
 from sheepshead.training.run_training_program import Program
@@ -1241,6 +1241,17 @@ def test_fields_that_number_updates_are_fixed_once_one_has_finished(
     p.cfg.policy_iteration.updates_per_iteration = 3
     with pytest.raises(NeedsReview, match="updates_per_iteration 4 -> 3"):
         p.run_update(1, 1, "theta.pt", {})
+
+
+def test_the_first_update_must_hold_games_out(tmp_path, monkeypatch):
+    p = _program(
+        tmp_path,
+        monkeypatch,
+        ProgramConfig(run_name="t", final=FinalConfig(references={})),
+    )
+    p.cfg.policy_iteration.first_update_holdout = 0.0
+    with pytest.raises(SystemExit, match="first_update_holdout"):
+        p.preflight()
 
 
 def test_a_corpus_searched_otherwise_is_a_review(tmp_path, monkeypatch):

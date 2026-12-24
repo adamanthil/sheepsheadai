@@ -118,6 +118,10 @@ class Program(ProgramRun):
             missing.append(
                 f"release_reference {cfg.final.release_reference!r} is not a reference"
             )
+        try:
+            cfg.policy_iteration.validate()
+        except ValueError as err:
+            raise SystemExit(str(err)) from None
         if missing:
             raise SystemExit(
                 "missing before launch: "

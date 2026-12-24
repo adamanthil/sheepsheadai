@@ -240,6 +240,16 @@ class PolicyIterationConfig:
         """Update ``j`` of iteration ``k``, counted across the run from 1."""
         return sum(self.updates_in(i) for i in range(1, k)) + j
 
+    def validate(self) -> None:
+        """Refuse settings the program cannot run with (ValueError)."""
+        self.window_updates()
+        if not 0.0 < self.first_update_holdout < 1.0:
+            raise ValueError(
+                "policy_iteration.first_update_holdout must be in (0, 1): its "
+                "held-out games are the fixed positions every update's "
+                "sharpness read uses"
+            )
+
     def window_updates(self) -> int:
         """How many updates' chunks the training window holds, the current
         one included. The window counts whole updates."""
