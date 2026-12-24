@@ -3639,28 +3639,43 @@ deals.
 Readings:
 - **One replicate wins.** At equal search cost, C1 beats C3 head to head
   by +1.27 per 100 deals (about 5.7σ), the same in both modes and at e10
-  and h. C1 also beats L0e10 (+0.9), which C3 does not. It even beats Q0,
-  which had about 3× C1's search on 8,000 games, though Q0's recipe
-  differs.
+  and h. C1 also beats L0e10 (+0.9), which C3 does not. It is
+  also ahead of Q0, which had about 3× C1's search: paired over the same
+  deals against L0e10, by +0.53 ± 0.24 at e10 and +0.48 ± 0.23 averaged,
+  about 2σ. Q0's recipe differs, so that is not a test of replicates.
 - **More examples help the called trick.** C1h reads 1.19, the best of
   any arm in §12 and below both W0 seeds (1.36–1.48). C3 reads 1.52–1.54.
-  The 0.33 gap is about 4× W0's seed spread. C1 is better at every seat,
-  in fail-off and point fail-off. Held out, C1's defender-behind score
-  missed (7.83–7.90) beats C3's (8.14–8.17) and θ₀'s 8.42. W0's replay
-  still does better there (6.67).
+  The gap is 0.33 for the averages and 0.18 at e10, against W0's seed
+  spread of 0.00 and 0.08. C1 and C3 have one seed each. The gain is
+  mostly at defender behind; for the last defender the two tie at e10
+  (2.7 fail-off, 1.2 point fail-off) and C1h leads by 0.4 and 0.1.
+- **The held-out called-trick read does not separate C1 from C3.** C1's
+  defender-behind score missed is lower at e10 and h (7.83–7.90 against
+  8.14–8.17), but C3's is lower at e6 (7.11 against 8.07), and C3 is
+  slightly lower on both neighbours at e10 and h. The read reports no
+  standard error for score missed. W0's replay does better than both
+  (6.67 at e10).
+- **The standard battery mostly agrees.** C1h beats C3h on over-trump,
+  speculative schmear, called-suit lead and trump lead, and is worse on
+  over-take (0.07) and schmear (0.03). W0h is ahead of C1h on every family
+  but over-take, where they tie.
 - **It still misses θ₀'s 0.96** by 0.23 at its best. The fit check
   explains part of this: C1's students sit 1.7–2.1 points above their own
   defender-behind target.
 - **The noisier targets cost less than the extra examples gain.** This is
   §12.20.8's screen result in the real code path.
-- **Some of the gain comes from more training steps.** C1 also takes
-  2.7× C3's steps, which is part of what "more games" means here.
+- **Some of the gain may come from more training steps.** C1 also takes
+  2.7× C3's steps, which is part of what "more games" means here. No arm
+  separates the two.
   Training C3 longer would not separate the two causes, because its
   extra epochs would revisit the same rows.
 - **Against the working bar** (a clear head-to-head gain over θ₀, and a
-  called trick no worse than W0's): C1's recipe without replay already
-  meets the called-trick half. Its head-to-head gain is smaller than
-  W0's, as expected without replay. The natural recipe for the restart
+  called trick no worse than W0's): C1's recipe without replay meets
+  both halves. Its gain over θ₀ is about +4.0 per 100 deals, inferred
+  through L0e10 (+0.9 plus θ₀'s −3.12), not played directly. W0's, by the
+  same route, is about +7.2, but W0 also trained on 3.7× the games
+  (23,200 against 6,300 after the holdout), 16,000 of them from
+  iterations 2–3. The natural recipe for the restart
   combines the two: one replicate on more games per iteration, with W0's
   annealed replay. Whether that combination keeps C1's called trick
   needs a run, since replay brought in iterations 2–3's targets.
