@@ -14,6 +14,8 @@ Scenarios:
   B  under call (UNDER lead sets called suit, under points go to the trick,
      >60 picker win at x1)
   C  called-10 (10 takes the suit over the ace; schneider x2 win)
+  K  called King, every fail ace and 10 held (King takes the suit over the
+     10 the first time, ranks as usual after; trumped King; bury limit)
   D  leaster (blind to first-trick winner; zero-point seats without a trick
      don't qualify; winner +4)
   E  secret-partner restrictions (lead restriction, can't fail off the called
@@ -261,6 +263,103 @@ class TestScenarioCCalled10:
     def test_scores_x2_win(self):
         game = _play_scenario_c()
         assert [p.get_score() for p in game.players] == [4, 2, -2, -2, -2]
+
+
+# ---------------------------------------------------------------------------
+# Scenario K: called King (every fail ace and 10 held)
+# ---------------------------------------------------------------------------
+HANDS_K = [
+    ["AC", "AS", "AH", "10C", "10S", "10H"],
+    ["KH", "9H", "QS", "JC", "9C", "8D"],
+    ["8H", "JS", "JH", "AD", "10D", "KC"],
+    ["7H", "QH", "QD", "9D", "KS", "9S"],
+    ["JD", "KD", "8C", "7C", "8S", "7S"],
+]
+BLIND_K = ["QC", "7D"]
+
+TRICKS_K = [
+    [(1, "10H"), (2, "KH"), (3, "8H"), (4, "7H"), (5, "7S")],  # called King, 14
+    [(2, "9H"), (3, "KC"), (4, "9S"), (5, "8S"), (1, "AH")],  # P1 (re-led), 15
+    [(1, "QC"), (2, "8D"), (3, "JS"), (4, "9D"), (5, "KD")],  # P1, 9
+    [(1, "7D"), (2, "JC"), (3, "10D"), (4, "QD"), (5, "JD")],  # P4 (QD), 17
+    [(4, "KS"), (5, "8C"), (1, "10S"), (2, "9C"), (3, "JH")],  # P3 trumps, 16
+    [(3, "AD"), (4, "QH"), (5, "7C"), (1, "10C"), (2, "QS")],  # P2 (QS>QH), 27
+]
+
+
+def _call_king(hands=HANDS_K):
+    game = make_game(hands, BLIND_K)
+    act(game, 1, "PICK")
+    # Every ace and 10 held -> the callable cards are the fail Kings.
+    assert valid_action_names(game, 1) == {"ALONE", "CALL KC", "CALL KS", "CALL KH"}
+    act(game, 1, "CALL KH")
+    assert not game.is_called_under
+    return game
+
+
+def _play_scenario_k():
+    game = _call_king()
+    run_script(game, [(1, "BURY AC"), (1, "BURY AS")])
+    for trick in TRICKS_K:
+        play_trick(game, trick)
+    assert game.is_done()
+    return game
+
+
+class TestScenarioKCalledKing:
+    def test_king_beats_the_10_on_the_first_called_suit_trick(self):
+        game = _play_scenario_k()
+        assert game.trick_winners[0] == 2
+        assert game.partner == 2
+
+    def test_partner_must_play_the_king_when_its_suit_is_led(self):
+        game = _call_king()
+        run_script(game, [(1, "BURY AC"), (1, "BURY AS")])
+        act(game, 1, "PLAY 10H")
+        assert valid_action_names(game, 2) == {"PLAY KH"}
+
+    def test_king_ranks_as_usual_once_its_suit_has_been_led(self):
+        game = _play_scenario_k()
+        # Trick 2 re-leads hearts: the ace takes it.
+        assert game.trick_winners[1] == 1
+
+    def test_trump_beats_the_called_king(self):
+        game = _call_king()
+        run_script(game, [(1, "BURY AC"), (1, "BURY AS")])
+        play_trick(game, [(1, "10H"), (2, "KH"), (3, "8H"), (4, "7H"), (5, "JD")])
+        assert game.trick_winners[0] == 5
+        assert game.partner == 2
+
+    def test_picker_may_bury_one_of_its_two_hearts_but_not_both(self):
+        game = _call_king()
+        assert {"BURY AH", "BURY 10H"} <= valid_action_names(game, 1)
+        act(game, 1, "BURY AH")
+        legal = valid_action_names(game, 1)
+        assert "BURY 10H" not in legal and "BURY AC" in legal
+
+    def test_partner_may_lead_no_other_card_of_the_kings_suit(self):
+        # P2 holds KH and 9H: before hearts are led, 9H is not leadable.
+        game = _call_king()
+        run_script(game, [(1, "BURY AC"), (1, "BURY AS")])
+        play_trick(game, [(1, "QC"), (2, "8D"), (3, "JS"), (4, "9D"), (5, "KD")])
+        assert game.trick_winners[0] == 1
+        play_trick(game, [(1, "7D"), (2, "QS"), (3, "10D"), (4, "QD"), (5, "JD")])
+        assert game.trick_winners[1] == 2
+        legal = valid_action_names(game, 2)
+        assert "PLAY KH" in legal and "PLAY 9H" not in legal
+
+    def test_full_game_accounting(self):
+        game = _play_scenario_k()
+        assert game.trick_winners == [2, 1, 1, 4, 3, 2]
+        assert game.trick_points == [14, 15, 9, 17, 16, 27]
+        assert game.points_taken == [24, 41, 16, 17, 0]
+        # Picker side: 24 + 41 + bury 22 = 87.
+        assert game.get_final_picker_points() == 87
+        assert game.get_final_defender_points() == 33
+
+    def test_scores_x1_win(self):
+        game = _play_scenario_k()
+        assert [p.get_score() for p in game.players] == [2, 1, -1, -1, -1]
 
 
 # ---------------------------------------------------------------------------

@@ -245,27 +245,28 @@ def get_playable_called_picker_cards(hand, called_card):
 
 
 def get_callable_cards(hand):
-    callable_cards = []
-    possible_under_suits = []
-    for card in CALLED_ACES:
-        if card in hand:
-            continue
+    """The partner calls open to a picker holding ``hand`` (blind taken),
+    most preferred first, as card names; an under call reads "AS UNDER".
 
-        suit = get_card_suit(card)
-        fails_in_suit = filter_by_suit(hand, suit)
-        if not fails_in_suit:
-            possible_under_suits.append(suit)
-            continue
+    - A fail ace the picker lacks, of a suit it holds a fail card of.
+    - Otherwise an ace it lacks, of a suit it is void in, with an under:
+      a card it sets face down to play for that suit.
+    - Holding all three aces, a 10 it lacks.
+    - Holding all three 10s too, a fail King it lacks. Only two of its
+      eight cards are left, so at least one King is always callable.
 
-        callable_cards.append(card)
-
-    if callable_cards:
-        return callable_cards
-
-    if possible_under_suits:
-        return [f"A{suit} UNDER" for suit in possible_under_suits]
-
-    return CALLED_10S
+    A card the picker holds is never callable. Going alone is open
+    throughout (``Player.get_valid_actions``)."""
+    unheld_aces = [a for a in CALLED_ACES if a not in hand]
+    aces = [a for a in unheld_aces if filter_by_suit(hand, get_card_suit(a))]
+    if aces:
+        return aces
+    if unheld_aces:
+        return [f"{a} UNDER" for a in unheld_aces]
+    tens = [t for t in CALLED_10S if t not in hand]
+    if tens:
+        return tens
+    return [k for k in CALLED_KINGS if k not in hand]
 
 
 def get_trick_points(trick):
