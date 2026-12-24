@@ -368,11 +368,14 @@ def _plan_adoption(
     with open(os.path.join(program, "state.json")) as f:
         state = json.load(f)
     theta0 = state["league"]["handoff"]["checkpoint"]
+    # The orchestrator stores paths relative to the repo root it runs in,
+    # the parent of the run's runs/; read them there, not from the cwd.
+    theta0_file = os.path.join(os.path.dirname(os.path.dirname(run_dir)), theta0)
     with open(os.path.join(corpus_dir, "manifest.json")) as f:
         manifest = json.load(f)
     cfg = PolicyIterationConfig()
     problems = []
-    if manifest["ckpt_sha256_16"] != file_sha16(theta0):
+    if manifest["ckpt_sha256_16"] != file_sha16(theta0_file):
         problems.append(f"the corpus's player is not theta_0 ({theta0})")
     seed = cfg.corpus_seed_base + cfg.update_number(1, 1)
     if manifest["config"]["seed"] != seed:
@@ -408,11 +411,12 @@ def _plan_adoption(
         old = os.readlink(link)
         resolved = os.path.realpath(link)
         new = os.path.join(archive, "pi", os.path.relpath(resolved, real_pi))
-        links.append([link, old, os.path.abspath(new)])
+        links.append([link, old, new])
     journal = {
         "run": run_dir,
         "corpus": os.path.realpath(corpus_dir),
         "theta_0": theta0,
+        "theta_0_file": os.path.realpath(theta0_file),
         "seed": seed,
         "search": search,
         "research": manifest.get("research"),
@@ -437,7 +441,7 @@ def _describe(journal: dict) -> list[str]:
             state = json.load(f)
         with open(os.path.join(archive_program, "config.json")) as f:
             config = json.load(f)
-    lines = [f"theta_0: {journal['theta_0']} ({file_sha16(journal['theta_0'])})"]
+    lines = [f"theta_0: {journal['theta_0']} ({file_sha16(journal['theta_0_file'])})"]
     lines += [f"copy {src} -> {dst}" for src, dst in journal["copies"]]
     lines.append(f"repoint {len(journal['links'])} symlinks into pi/ to the archive:")
     lines += [f"  {link}: {old} -> {new}" for link, old, new in journal["links"]]
@@ -497,11 +501,11 @@ def _run_step(step: str, journal: dict) -> None:
             shutil.copytree(journal["corpus"], partial)
             os.replace(partial, dst)
     elif step == "records":
-        theta0 = journal["theta_0"]
+        theta0, theta0_file = journal["theta_0"], journal["theta_0_file"]
         write_json_atomically(
             os.path.join(journal["update_dir"], "corpus.inputs.json"),
             {
-                "data": {"policy": file_sha16(theta0), "seed": journal["seed"]},
+                "data": {"policy": file_sha16(theta0_file), "seed": journal["seed"]},
                 "settings": journal["search"],
             },
         )
@@ -510,7 +514,7 @@ def _run_step(step: str, journal: dict) -> None:
             {
                 "corpus": journal["corpus"],
                 "theta_0": theta0,
-                "theta_0_sha16": file_sha16(theta0),
+                "theta_0_sha16": file_sha16(theta0_file),
                 "research": journal["research"],
                 "recipes": {
                     "through_handoff": ARCHIVED_RECIPE,
@@ -543,10 +547,13 @@ def adopt(
 ) -> list[str]:
     """Plan or carry out the adoption (see the module docstring). Its journal
     is written into the archive before anything moves, and --apply finishes
-    an adoption an earlier --apply left part done."""
+    an adoption an earlier --apply left part done. Every path it records
+    or links to is under the run's real path, never through the worktree
+    (or any other symlinked runs/) it is run from."""
+    run_dir = os.path.realpath(run_dir)
     archive = os.path.join(run_dir, PI_ARCHIVE)
     journal_path = os.path.join(archive, "journal.json")
-    runs_root = runs_root or os.path.dirname(os.path.realpath(run_dir))
+    runs_root = os.path.realpath(runs_root or os.path.dirname(run_dir))
     if os.path.exists(journal_path):
         with open(journal_path) as f:
             journal = json.load(f)

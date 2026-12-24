@@ -271,3 +271,48 @@ def test_finishing_a_part_done_adoption_checks_the_run_is_free_again(
         rpi.adopt(str(run), str(corpus), apply=True, runs_root=str(runs))
     state = json.loads((run / "program" / "state.json").read_text())
     assert state["policy_iteration"]["iterations"]  # not rewritten
+
+
+def test_adopting_through_a_worktrees_runs_link_records_only_real_paths(
+    tmp_path, monkeypatch
+):
+    """Run from a worktree whose runs/ links to the main clone's, adopt
+    writes and links nothing through the worktree: removing it later must
+    not break a link or a record. theta_0 is stored relative to the repo
+    root, as the orchestrator stores it."""
+    runs, run, corpus = _fake_run(tmp_path)
+    state_path = run / "program" / "state.json"
+    state = json.loads(state_path.read_text())
+    state["league"]["handoff"]["checkpoint"] = (
+        "runs/adopt_test_run/league/checkpoints/checkpoint_8.pt"
+    )
+    state_path.write_text(json.dumps(state))
+    worktree = tmp_path / "worktree"
+    worktree.mkdir()
+    (worktree / "runs").symlink_to(runs)
+    monkeypatch.chdir(worktree)
+    rpi.adopt("runs/adopt_test_run", str(corpus), apply=True)
+    _adopted(run, runs)
+    archive = run / "pi_archive_2.0"
+    update = run / "pi" / "iter1" / "update1"
+    written = "\n".join(
+        path.read_text()
+        for path in (
+            archive / "journal.json",
+            update / "ADOPTED.json",
+            update / "corpus.inputs.json",
+        )
+    )
+    assert "worktree" not in written
+    for link in (runs / "experiment").iterdir():
+        assert "worktree" not in os.readlink(link)
+    journal = json.loads((archive / "journal.json").read_text())
+    assert journal["run"] == os.path.realpath(run)
+    assert journal["links"][0][2].startswith(os.path.realpath(run))
+    adopted = json.loads((update / "ADOPTED.json").read_text())
+    assert (
+        adopted["theta_0"] == "runs/adopt_test_run/league/checkpoints/checkpoint_8.pt"
+    )
+    assert adopted["theta_0_sha16"] == rpi.file_sha16(
+        str(run / "league" / "checkpoints" / "checkpoint_8.pt")
+    )
