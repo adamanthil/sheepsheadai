@@ -330,18 +330,37 @@ def _readers(run_dir: str) -> list[str]:
     return found
 
 
-def adopt(run_dir: str, corpus_dir: str, apply: bool) -> list[str]:
-    plan: list[str] = []
+def links_into(root: str, target_dir: str) -> list[str]:
+    """Every symlink under ``root`` that resolves into ``target_dir``."""
+    inside = os.path.realpath(target_dir) + os.sep
+    found = []
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        for name in dirnames + filenames:
+            path = os.path.join(dirpath, name)
+            if os.path.islink(path) and (os.path.realpath(path) + os.sep).startswith(
+                inside
+            ):
+                found.append(path)
+    return sorted(found)
+
+
+STEPS = ("copies", "links", "moves", "corpus", "records", "state", "config", "panels")
+
+
+def _after_step(step: str) -> None:
+    """Called once each adopt step is done (a seam for the interruption tests)."""
+
+
+def _plan_adoption(
+    run_dir: str, corpus_dir: str, runs_root: str
+) -> tuple[dict, list[str]]:
+    """The adoption's journal (every path it moves, copies or repoints) and
+    the problems that block it."""
     pi_dir = os.path.join(run_dir, "pi")
     program = os.path.join(run_dir, "program")
     archive = os.path.join(run_dir, f"pi_archive_{PI_ARCHIVE_TAG}")
-    if os.path.exists(archive):
-        raise SystemExit(f"{archive} exists: adopt has run already")
-    readers = _readers(run_dir)
     with open(os.path.join(program, "state.json")) as f:
         state = json.load(f)
-    with open(os.path.join(program, "config.json")) as f:
-        config = json.load(f)
     theta0 = state["league"]["handoff"]["checkpoint"]
     with open(os.path.join(corpus_dir, "manifest.json")) as f:
         manifest = json.load(f)
@@ -364,72 +383,191 @@ def adopt(run_dir: str, corpus_dir: str, apply: bool) -> list[str]:
             )
     if not manifest.get("research", {}).get("complete"):
         problems.append("the corpus was not researched in full (run research first)")
-    problems += [f"in use: {line}" for line in readers]
+    problems += [f"in use: {line}" for line in _readers(run_dir)]
 
-    moves = [(pi_dir, os.path.join(archive, "pi"))]
+    moves = [[pi_dir, os.path.join(archive, "pi")]]
     for name in sorted(os.listdir(program)):
         if name.startswith(("pi_iter", "panel_iter", "panelB_iter")):
             moves.append(
-                (os.path.join(program, name), os.path.join(archive, "program", name))
+                [os.path.join(program, name), os.path.join(archive, "program", name)]
             )
     copies = [
-        (os.path.join(program, name), os.path.join(archive, "program", name))
+        [os.path.join(program, name), os.path.join(archive, "program", name)]
         for name in ("state.json", "config.json", "panel_reads.csv", "report.md")
         if os.path.exists(os.path.join(program, name))
     ]
-    update_dir = os.path.join(pi_dir, "iter1", "update1")
-    plan.append(f"theta_0: {theta0} ({file_sha16(theta0)})")
-    plan += [f"move {src} -> {dst}" for src, dst in moves]
-    plan += [f"copy {src} -> {dst}" for src, dst in copies]
-    plan.append(f"copy {corpus_dir} -> {os.path.join(update_dir, 'corpus')}")
-    plan.append(
-        f"write {os.path.join(update_dir, 'corpus.inputs.json')} and ADOPTED.json"
-    )
-    plan.append("rebuild program/panel_reads.csv from the panel files left")
-    after_state, after_config = cleared_state(state), new_config(config)
-    plan += state_changes(state, after_state)
-    plan += _diff(config, after_config, "config.json")
-    plan.append(
-        f"researched games: {len(manifest['research']['researched'])} "
-        f"({len(manifest['research']['sampled_from_call'])} sampled from the call)"
-    )
-    blockers = [f"BLOCKER: {problem}" for problem in problems]
-    if not apply:
-        return ["DRY RUN (nothing changed; --apply to adopt)", *blockers, *plan]
-    if problems:
-        raise SystemExit("cannot adopt:\n" + "\n".join(blockers))
+    real_pi = os.path.realpath(pi_dir)
+    links = []
+    for link in links_into(runs_root, pi_dir):
+        old = os.readlink(link)
+        resolved = os.path.realpath(link)
+        new = os.path.join(archive, "pi", os.path.relpath(resolved, real_pi))
+        links.append([link, old, os.path.abspath(new)])
+    journal = {
+        "run": run_dir,
+        "corpus": os.path.realpath(corpus_dir),
+        "theta_0": theta0,
+        "seed": seed,
+        "search": search,
+        "research": manifest.get("research"),
+        "copies": copies,
+        "moves": moves,
+        "links": links,
+        "update_dir": os.path.join(pi_dir, "iter1", "update1"),
+        "done": [],
+    }
+    return journal, problems
 
-    for src, dst in copies:
-        os.makedirs(os.path.dirname(dst), exist_ok=True)
-        shutil.copy2(src, dst)
-    for src, dst in moves:
-        os.makedirs(os.path.dirname(dst), exist_ok=True)
-        shutil.move(src, dst)
-    os.makedirs(update_dir)
-    shutil.copytree(corpus_dir, os.path.join(update_dir, "corpus"))
-    write_json_atomically(
-        os.path.join(update_dir, "corpus.inputs.json"),
-        {"data": {"policy": file_sha16(theta0), "seed": seed}, "settings": search},
-    )
-    write_json_atomically(
-        os.path.join(update_dir, "ADOPTED.json"),
-        {
-            "corpus": os.path.realpath(corpus_dir),
-            "theta_0": theta0,
-            "theta_0_sha16": file_sha16(theta0),
-            "research": manifest["research"],
-            "note": "equal in distribution, not draw-identical, to what this "
-            "code would search from scratch: the action table's widening "
-            "changes torch's sampled plays; every search along the stored "
-            "plays reproduces (Blunder_Battery_202612 section 12.20)",
-        },
-    )
-    write_json_atomically(os.path.join(program, "state.json"), after_state)
-    write_json_atomically(os.path.join(program, "config.json"), after_config)
-    from sheepshead.eval.panel_reads import write_panel_reads
 
-    write_panel_reads(Path(program))
-    return ["ADOPTED", *plan]
+def _describe(journal: dict) -> list[str]:
+    program = os.path.join(journal["run"], "program")
+    archive_program = os.path.join(
+        journal["run"], f"pi_archive_{PI_ARCHIVE_TAG}", "program"
+    )
+    with open(os.path.join(program, "state.json")) as f:
+        state = json.load(f)
+    with open(os.path.join(program, "config.json")) as f:
+        config = json.load(f)
+    if os.path.exists(os.path.join(archive_program, "state.json")):
+        with open(os.path.join(archive_program, "state.json")) as f:
+            state = json.load(f)
+        with open(os.path.join(archive_program, "config.json")) as f:
+            config = json.load(f)
+    lines = [f"theta_0: {journal['theta_0']} ({file_sha16(journal['theta_0'])})"]
+    lines += [f"copy {src} -> {dst}" for src, dst in journal["copies"]]
+    lines.append(f"repoint {len(journal['links'])} symlinks into pi/ to the archive:")
+    lines += [f"  {link}: {old} -> {new}" for link, old, new in journal["links"]]
+    lines += [f"move {src} -> {dst}" for src, dst in journal["moves"]]
+    lines.append(
+        f"copy {journal['corpus']} -> {os.path.join(journal['update_dir'], 'corpus')}"
+    )
+    lines.append(
+        f"write {os.path.join(journal['update_dir'], 'corpus.inputs.json')} and ADOPTED.json"
+    )
+    lines += state_changes(state, cleared_state(state))
+    lines += _diff(config, new_config(config), "config.json")
+    lines.append("rebuild program/panel_reads.csv from the panel files left")
+    research = journal.get("research") or {}
+    lines.append(
+        f"researched games: {len(research.get('researched', []))} "
+        f"({len(research.get('sampled_from_call', []))} sampled from the call)"
+    )
+    return lines
+
+
+def _run_step(step: str, journal: dict) -> None:
+    """One adopt step, idempotent: run again after an interruption, it
+    finishes what is left."""
+    run = journal["run"]
+    program = os.path.join(run, "program")
+    archive_program = os.path.join(run, f"pi_archive_{PI_ARCHIVE_TAG}", "program")
+    if step == "copies":
+        for src, dst in journal["copies"]:
+            if not os.path.exists(dst):
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copy2(src, dst + ".tmp")
+                os.replace(dst + ".tmp", dst)
+    elif step == "links":
+        for link, old, new in journal["links"]:
+            if os.readlink(link) == old:
+                tmp = link + ".adopt_tmp"
+                if os.path.lexists(tmp):
+                    os.remove(tmp)
+                os.symlink(new, tmp)
+                os.replace(tmp, link)
+    elif step == "moves":
+        for src, dst in journal["moves"]:
+            if os.path.exists(dst):
+                if os.path.exists(src):
+                    raise SystemExit(f"both {src} and {dst} exist; resolve by hand")
+                continue
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.move(src, dst)
+    elif step == "corpus":
+        dst = os.path.join(journal["update_dir"], "corpus")
+        if not os.path.exists(dst):
+            os.makedirs(journal["update_dir"], exist_ok=True)
+            partial = dst + ".partial"
+            if os.path.exists(partial):
+                shutil.rmtree(partial)
+            shutil.copytree(journal["corpus"], partial)
+            os.replace(partial, dst)
+    elif step == "records":
+        theta0 = journal["theta_0"]
+        write_json_atomically(
+            os.path.join(journal["update_dir"], "corpus.inputs.json"),
+            {
+                "data": {"policy": file_sha16(theta0), "seed": journal["seed"]},
+                "settings": journal["search"],
+            },
+        )
+        write_json_atomically(
+            os.path.join(journal["update_dir"], "ADOPTED.json"),
+            {
+                "corpus": journal["corpus"],
+                "theta_0": theta0,
+                "theta_0_sha16": file_sha16(theta0),
+                "research": journal["research"],
+                "note": "equal in distribution, not draw-identical, to what this "
+                "code would search from scratch: the action table's widening "
+                "changes torch's sampled plays; every search along the stored "
+                "plays reproduces (Blunder_Battery_202612 section 12.20)",
+            },
+        )
+    elif step in ("state", "config"):
+        # From the archived originals, so a rerun never reads a half-done file.
+        with open(os.path.join(archive_program, f"{step}.json")) as f:
+            before = json.load(f)
+        after = cleared_state(before) if step == "state" else new_config(before)
+        write_json_atomically(os.path.join(program, f"{step}.json"), after)
+    elif step == "panels":
+        from sheepshead.eval.panel_reads import write_panel_reads
+
+        write_panel_reads(Path(program))
+
+
+def adopt(
+    run_dir: str, corpus_dir: str, apply: bool, runs_root: str | None = None
+) -> list[str]:
+    """Plan or carry out the adoption (see the module docstring). Its journal
+    is written into the archive before anything moves, and --apply finishes
+    an adoption an earlier --apply left part done."""
+    archive = os.path.join(run_dir, f"pi_archive_{PI_ARCHIVE_TAG}")
+    journal_path = os.path.join(archive, "journal.json")
+    runs_root = runs_root or os.path.dirname(os.path.realpath(run_dir))
+    if os.path.exists(journal_path):
+        with open(journal_path) as f:
+            journal = json.load(f)
+        if journal["done"] == list(STEPS):
+            return [f"already adopted ({journal_path})"]
+        left = [step for step in STEPS if step not in journal["done"]]
+        if not apply:
+            return [
+                f"DRY RUN: an adoption is part done; --apply finishes {', '.join(left)}"
+            ]
+    elif os.path.exists(archive):
+        raise SystemExit(f"{archive} exists without a journal: resolve by hand")
+    else:
+        journal, problems = _plan_adoption(run_dir, corpus_dir, runs_root)
+        blockers = [f"BLOCKER: {problem}" for problem in problems]
+        if not apply:
+            return [
+                "DRY RUN (nothing changed; --apply to adopt)",
+                *blockers,
+                *_describe(journal),
+            ]
+        if problems:
+            raise SystemExit("cannot adopt:\n" + "\n".join(blockers))
+        os.makedirs(archive)
+        write_json_atomically(journal_path, journal)
+    for step in STEPS:
+        if step in journal["done"]:
+            continue
+        _run_step(step, journal)
+        journal["done"].append(step)
+        write_json_atomically(journal_path, journal)
+        _after_step(step)
+    return ["ADOPTED", *_describe(journal)]
 
 
 def main(argv=None) -> int:

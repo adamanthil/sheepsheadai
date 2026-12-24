@@ -2,8 +2,12 @@
 what it changes in state.json and config.json."""
 
 import json
+import os
+import pathlib
+import shutil
 
 import numpy as np
+import pytest
 import torch
 
 from sheepshead.devtools import restart_policy_iteration as rpi
@@ -88,3 +92,150 @@ def test_the_config_gets_this_codes_policy_iteration_section():
     assert "games" not in pi and "trunk_epochs" not in pi
     assert pi["update_games"] == 7000 and pi["replicates"] == 1
     assert ProgramConfig.from_dict(after).policy_iteration.window_games == 84_000
+
+
+def _fake_run(tmp_path, research=True):
+    """A run with two policy iterations, an experiment linking into its
+    pi/, and a corpus ready to adopt."""
+    runs = tmp_path / "runs"
+    run = runs / "adopt_test_run"
+    (run / "program").mkdir(parents=True)
+    theta0 = run / "league" / "checkpoints" / "checkpoint_8.pt"
+    theta0.parent.mkdir(parents=True)
+    theta0.write_bytes(b"theta0")
+    targeted = run / "pi" / "iter1" / "targeted"
+    targeted.mkdir(parents=True)
+    (targeted / "corpus_0000.pt").write_bytes(b"old targets")
+    (run / "program" / "pi_iter1.log").write_text("old log")
+    state = {
+        "status": "running",
+        "phase": "policy_iteration",
+        "league": {"handoff": {"checkpoint": str(theta0)}},
+        "policy_iteration": {"iterations": {"1": {}, "2": {}}, "theta": None},
+        "tripwires": {"handoff": {}, "iter1_leaster": {}},
+        "phase_times": {"policy_iteration": {}},
+        "events": [],
+    }
+    (run / "program" / "state.json").write_text(json.dumps(state))
+    config = json.loads(ProgramConfig(run_name="adopt_test_run").to_json())
+    (run / "program" / "config.json").write_text(json.dumps(config))
+    experiment = runs / "experiment"
+    experiment.mkdir()
+    (experiment / "targeted").symlink_to(targeted)
+    corpus = tmp_path / "researched"
+    corpus.mkdir()
+    (corpus / "corpus_0000.pt").write_bytes(b"new corpus")
+    cfg = ProgramConfig().policy_iteration
+    manifest = {
+        "ckpt_sha256_16": rpi.file_sha16(str(theta0)),
+        "kept_games": cfg.update_games,
+        "config": {"seed": cfg.corpus_seed_base + 1}
+        | {key: getattr(cfg, key) for key in rpi.SEARCH_SETTINGS},
+    }
+    if research:
+        manifest["research"] = {
+            "complete": True,
+            "researched": [1],
+            "sampled_from_call": [],
+        }
+    (corpus / "manifest.json").write_text(json.dumps(manifest))
+    return runs, run, corpus
+
+
+def _adopted(run, runs):
+    archive = run / "pi_archive_202612"
+    assert (archive / "pi" / "iter1" / "targeted" / "corpus_0000.pt").exists()
+    assert (archive / "program" / "pi_iter1.log").exists()
+    assert not (run / "program" / "pi_iter1.log").exists()
+    link = runs / "experiment" / "targeted"
+    assert os.path.realpath(link) == os.path.realpath(
+        archive / "pi" / "iter1" / "targeted"
+    )
+    assert (link / "corpus_0000.pt").read_bytes() == b"old targets"
+    update = run / "pi" / "iter1" / "update1"
+    assert (update / "corpus" / "corpus_0000.pt").read_bytes() == b"new corpus"
+    record = json.loads((update / "corpus.inputs.json").read_text())
+    assert record["data"]["seed"] == 20260903
+    state = json.loads((run / "program" / "state.json").read_text())
+    assert state["policy_iteration"]["iterations"] == {}
+    assert set(state["tripwires"]) == {"handoff"}
+    config = json.loads((run / "program" / "config.json").read_text())
+    assert config["policy_iteration"]["update_games"] == 7000
+    journal = json.loads((archive / "journal.json").read_text())
+    assert journal["done"] == list(rpi.STEPS)
+    assert journal["links"][0][0] == str(link)
+
+
+def test_a_dry_run_changes_nothing_and_lists_the_links(tmp_path):
+    runs, run, corpus = _fake_run(tmp_path)
+    before = sorted(str(p) for p in tmp_path.rglob("*"))
+    lines = rpi.adopt(str(run), str(corpus), apply=False, runs_root=str(runs))
+    assert lines[0].startswith("DRY RUN")
+    assert not [line for line in lines if line.startswith("BLOCKER")]
+    assert any("repoint 1 symlinks" in line for line in lines)
+    assert sorted(str(p) for p in tmp_path.rglob("*")) == before
+
+
+def test_an_unresearched_corpus_is_a_blocker_not_a_crash(tmp_path):
+    runs, run, corpus = _fake_run(tmp_path, research=False)
+    lines = rpi.adopt(str(run), str(corpus), apply=False, runs_root=str(runs))
+    assert (
+        "BLOCKER: the corpus was not researched in full (run research first)" in lines
+    )
+
+
+def test_adopt_applies_and_a_second_apply_is_a_no_op(tmp_path):
+    runs, run, corpus = _fake_run(tmp_path)
+    assert (
+        rpi.adopt(str(run), str(corpus), apply=True, runs_root=str(runs))[0]
+        == "ADOPTED"
+    )
+    _adopted(run, runs)
+    again = rpi.adopt(str(run), str(corpus), apply=True, runs_root=str(runs))
+    assert again[0].startswith("already adopted")
+
+
+def test_an_apply_cut_short_after_the_moves_finishes_on_the_next(tmp_path, monkeypatch):
+    runs, run, corpus = _fake_run(tmp_path)
+
+    def stop(step):
+        if step == "moves":
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(rpi, "_after_step", stop)
+    with pytest.raises(KeyboardInterrupt):
+        rpi.adopt(str(run), str(corpus), apply=True, runs_root=str(runs))
+    assert not (run / "pi").exists()  # moved, nothing installed yet
+    dry = rpi.adopt(str(run), str(corpus), apply=False, runs_root=str(runs))
+    assert "finishes corpus, records, state, config, panels" in dry[0]
+    monkeypatch.setattr(rpi, "_after_step", lambda step: None)
+    assert (
+        rpi.adopt(str(run), str(corpus), apply=True, runs_root=str(runs))[0]
+        == "ADOPTED"
+    )
+    _adopted(run, runs)
+
+
+def test_an_apply_cut_short_inside_the_corpus_copy_finishes_on_the_next(
+    tmp_path, monkeypatch
+):
+    runs, run, corpus = _fake_run(tmp_path)
+    real = shutil.copytree
+
+    def partial(src, dst, **kwargs):
+        os.makedirs(dst)
+        (pathlib.Path(dst) / "half.pt").write_bytes(b"half")
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(rpi.shutil, "copytree", partial)
+    with pytest.raises(KeyboardInterrupt):
+        rpi.adopt(str(run), str(corpus), apply=True, runs_root=str(runs))
+    assert not (run / "pi" / "iter1" / "update1" / "corpus").exists()
+    monkeypatch.setattr(rpi.shutil, "copytree", real)
+    assert (
+        rpi.adopt(str(run), str(corpus), apply=True, runs_root=str(runs))[0]
+        == "ADOPTED"
+    )
+    _adopted(run, runs)
+    assert not (run / "pi" / "iter1" / "update1" / "corpus.partial").exists()
+    assert not (run / "pi" / "iter1" / "update1" / "corpus" / "half.pt").exists()
