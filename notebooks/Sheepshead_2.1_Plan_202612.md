@@ -1,8 +1,8 @@
 # Sheepshead AI 2.1: Policy Iteration Restarted (December 2026)
 
 **Status (2026-12-24): code written and reviewed on branch `pi-rolling`; not
-merged, not launched.** The rehearsal that picks the training dose is still
-running (§6), and the pre-launch checks in §9 wait for it. The operator launches.
+merged, not launched.** The rehearsal picked 20 passes
+per new game (§6). The pre-launch checks in §9 are still to run. The operator launches.
 
 **2.1 is 2.0 up to the league handoff, with a new policy iteration (ExIt) phase
 from there.** Bootstrap, oracle pretraining, the league, the architecture and θ₀
@@ -149,8 +149,7 @@ train on the window.
 - **The window holds the last 84,000 games** (12 updates, about three iterations).
   Batches draw evenly from it, with no extra weight on new games.
 - **Training dose.** The first update makes 10 passes over its games. Later updates
-  draw 10 or 20 games from the window per new game, whichever the rehearsal picks
-  (§6). The learning rate falls to zero over those steps, and one checkpoint is kept.
+  draw 20 games from the window per new game (§6). The learning rate falls to zero over those steps, and one checkpoint is kept.
 - **Every update has its own deals.** The orchestrator refuses a repeated seed.
 - **Holdout.** A tenth of the first update's games never train. They are the fixed
   positions used to track sharpening. Later updates hold nothing out.
@@ -224,11 +223,29 @@ worse. Otherwise 10.
 | C1 | θ₀ | 10 | 0 | 1.36 |
 | H2a | C1 | 10 | +1.29 ± 0.19 | 1.51 |
 | H2b | C1 | 20 | +1.97 ± 0.20 | 1.41 |
-| H3a | H2a | about 10 | *pending* | *pending* |
-| H3b | H2b | about 20 | *pending* | *pending* |
-| HR | θ₀, all three at once | 10 | *pending* | *pending* |
+| H3a | H2a | about 10 | +2.03 ± 0.22 | 1.54 |
+| **H3b** | H2b | about 20 | **+3.12 ± 0.23** | **1.44** |
+| HR | θ₀, all three at once | 10 | +2.65 ± 0.22 | 1.40 |
 
-H2b beats H2a by 0.68 ± 0.14, paired. One seed each.
+**Result: 20 passes.** H3b beats H3a by 1.08 ± 0.16, paired, and its called trick is
+better, so the rule is met. After one update the lead was 0.68 ± 0.14. One seed each.
+
+- **Gains keep adding up.** The second update added 1.15 ± 0.17 at 20 passes and
+  0.74 ± 0.17 at 10.
+- **The called trick stays inside the accepted range** at 20 passes (1.36, 1.41, 1.44)
+  and leaves it at 10 (1.54). It is still worse than θ₀'s 0.96.
+- **More training helped the called trick without giving back its neighbors.** On C1's
+  training rows, from H3a to H3b, throwing off with a defender still to play fell from
+  6.6% to 5.8%, while the teammate-winning case went from 13.9% to 14.2%.
+- **Bidding held.** On the games kept out of training, its KL from θ₀ was 0.0006 for H3b
+  and 0.0007 for H3a.
+- **One joint fit is a strong reference.** HR trained once from θ₀ on all three sets of
+  games. H3b beats it by 0.47 ± 0.16, and it beats H3a by 0.62 ± 0.16, both paired.
+  Total training differs: 30,464 optimizer steps for H3a, 32,480 for HR and 50,848 for
+  H3b, counting C1's. At about equal training, three steps in a row did worse than one
+  joint fit, and H3b's lead over HR comes with 1.57 times the training. So the lead
+  can't be credited to training in sequence. The games were fixed in advance, so this
+  doesn't test the reason for rolling updates: searching with a policy that improves.
 
 **What it can't show.** Another policy played those games, they were searched with 3
 replicates, and old bidding rows are dropped. It tests the training mechanics only.
@@ -285,13 +302,14 @@ All on `pi-rolling`, from `main` at `67cdb52a`.
 
 **Before launch**
 
-- [ ] Rehearsal finished and the training dose set (§6)
+- [x] Training dose set: 20 passes (§6)
+- [x] Rehearsal's reference arm read (HR)
 - [ ] Search timed on at least 48 games
 - [ ] C1's 10-epoch training reproduced by the new code
 - [ ] Peak memory and refresh time measured with a full window
 - [ ] Small end-to-end run repeated with the bidding refresh
 - [ ] The 856 games re-searched, then a clean dry run of the archive step
-- [ ] Recipe name, archive name and labels changed to 2.1 (§10)
+- [x] Recipe name, archive name and labels changed to 2.1 (§10)
 - [ ] Operator approves the merge, the archive step and the launch
 
 **Before release** (informative)
@@ -367,4 +385,4 @@ classifier in the code is used only for reporting.
 - **2026-12-24.** C1 beats C3, settling one replicate. The operator accepts the working
   bar, approves the rolling-window plan, the King rule and refreshed bidding targets, and
   names the restart 2.1. Orchestrator, restart script and bidding refresh built and
-  reviewed. Rehearsal: H2a and H2b read.
+  reviewed. The rehearsal picks 20 passes per new game.
