@@ -6,6 +6,10 @@ of the public actions taken in it: bids at full strength, plays at
 ``play_weight_exponent``. The observer's own hand is the same in every world,
 so its actions cancel out. Weighting by plays follows Rebstock, Solinas, Buro &
 Sturtevant, "Policy Based Inference in Trick-Taking Card Games," 2019.
+
+The weight starts at ``exp(-log_q)``, one over the chance of the draws that
+dealt the world (``Determinizer``), so that before any action is weighed
+every deal consistent with the record counts the same.
 """
 
 from __future__ import annotations
@@ -166,7 +170,11 @@ class WorldBuilder:
                 seat: torch.zeros((len(deals), size), device=device)
                 for seat in range(1, 6)
             },
-            log_weights=torch.zeros(len(deals), device=device),
+            log_weights=torch.tensor(
+                [-deal["log_q"] for deal in deals],
+                dtype=torch.float32,
+                device=device,
+            ),
             streams=[[] for _ in deals],
         )
         for step in self._steps:

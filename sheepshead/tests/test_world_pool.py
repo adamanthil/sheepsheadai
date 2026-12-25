@@ -129,7 +129,7 @@ def _live_world(models, game, deal, public, observer, exponent, drawn=None):
     record = list(public)
     under = deal["under_card"]
     own = [f"UNDER {under}"] * bool(under) + [f"BURY {card}" for card in deal["bury"]]
-    log_weight = 0.0
+    log_weight = -deal["log_q"]  # one over the chance of the deal
     for player, valid in turns(world):
         hidden = is_private_decision(valid)
         done = len(world.bury) + (world.under_card is not None)
@@ -274,7 +274,8 @@ def test_play_weights_scale_only_the_plays():
 def test_world_weights_match_plain_rules():
     """Under a policy uniform over the legal actions, a public action's
     probability is one over the legal count, which plain game rules give. The
-    pool's weights must equal that count's product, plays at the exponent."""
+    pool's weights must equal that count's product, plays at the exponent,
+    times one over the chance of the deal (its ``log_q``)."""
     models = SeatModels(fresh_agent())
 
     def uniform(seat, encoded, states, valid_lists):
@@ -296,7 +297,7 @@ def test_world_weights_match_plain_rules():
         ).replay(deals)
         expected = []
         for deal in deals:
-            world, weight = deal_world(game, deal), 0.0
+            world, weight = deal_world(game, deal), -deal["log_q"]
             own = [*([f"UNDER {deal['under_card']}"] if deal["under_card"] else [])]
             own += [f"BURY {card}" for card in deal["bury"]]
             for step in hand_steps(game, public):
@@ -509,7 +510,9 @@ def test_a_world_holds_each_hand_in_deck_order_seeded_as_dealt():
     cards = DECK[:]
     random.Random(3).shuffle(cards)
     hands = {seat: cards[6 * (seat - 1) : 6 * seat] for seat in range(1, 6)}
-    deal = Deal(initial_hands=hands, blind=cards[30:], bury=[], under_card=None)
+    deal = Deal(
+        initial_hands=hands, blind=cards[30:], bury=[], under_card=None, log_q=0.0
+    )
     rng = random.Random(4)
     shuffled = {seat: rng.sample(hand, len(hand)) for seat, hand in hands.items()}
     world = deal_world(game, deal)

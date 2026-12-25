@@ -16,10 +16,12 @@ Design (locked decisions, §3 of the plan)
 * **Determinization (scheme B):** each iteration samples one hidden-card world
   with the ``Determinizer`` (honours per-seat counts, play-revealed
   voids, forced plays, called-ace placement). Worlds are *self-normalized
-  importance-weighted by the bidding likelihood only* (pick / pass / call /
-  alone). Plays enter as hard void constraints inside the determinizer and, with
-  ``play_weight_exponent`` above zero, as softened weights too (what a play says
-  about its player's cards; off by default). The observer's own actions cancel in
+  importance-weighted* by one over the chance the determinizer dealt them, so
+  every deal consistent with the record counts alike, and by the bidding
+  likelihood (pick / pass / call / alone). Plays enter as hard void constraints
+  inside the determinizer and, with ``play_weight_exponent`` above zero, as
+  softened weights too (what a play says about its player's cards; off by
+  default). The observer's own actions cancel in
   self-normalization (its hand is fixed), so the bidding weight is dominated by
   P(picker would pick this determinized hand) — exactly the inference that
   corrects the trick-0 bias.
