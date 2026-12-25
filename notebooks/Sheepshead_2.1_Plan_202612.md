@@ -1,8 +1,8 @@
 # Sheepshead AI 2.1: Policy Iteration Restarted (December 2026)
 
-**Status (2026-12-24): code written and reviewed on branch `pi-rolling`; not
-merged, not launched.** The rehearsal picked 20 passes
-per new game (§6). The pre-launch checks in §9 are still to run. The operator launches.
+**Status (2026-12-25): launched at 08:06 and searching iteration 1.** The code is
+merged into local `main` at `efdb9a93`, not pushed. Every pre-launch check in §9 is
+done. Launch details are in §8.1.
 
 **2.1 is 2.0 up to the league handoff, with a new policy iteration (ExIt) phase
 from there.** Bootstrap, oracle pretraining, the league, the architecture and θ₀
@@ -28,11 +28,12 @@ results are ± one standard error. Lower is better for "score missed".
 | Architecture `perceiver-recall-v2` | Built for 2.0 (2.0 §1–§3) | Same; three King-call outputs added (§5) |
 | Bootstrap, oracle, league | `202611_recall_v2`, generations 1–8 | Same run, not repeated |
 | **θ₀** | `league/checkpoints/checkpoint_8000000.pt`, sha `6896031db3a80e89` | **The same file** |
-| Search's hidden worlds | Weighted by bids and plays; the policy picks the bury (2.0 §5, BB §8–§9) | Same |
+| Search's hidden worlds | Weighted by bids and plays; the policy picks the bury (2.0 §5, BB §8–§9) | Same weighting; **hands dealt evenly** (§7.1) |
 | Policy iteration | Four iterations finished, fifth paused | **New, from θ₀** |
 
 The search's more realistic worlds arrived on 2026-12-04, before 2.0's first
-iteration, so they are part of both and explain no difference between them. A world
+iteration, so they are part of both and explain no difference between them. The even
+dealing in §7.1 is new in 2.1. A world
 is weighted by the full probability of each bid and call and by each play's
 probability to the power 0.25, and the bury and under card are drawn from the
 policy. In 1.0, bids and calls had full weight, plays only had to be legal, and the
@@ -129,8 +130,8 @@ last epoch / average of epochs 7–10.
 | C3 | 2,600 games at 3 replicates, no replay | −0.14 / −0.28 | 1.54 / 1.52 |
 | **C1** | **7,000 games at 1 replicate, no replay** | **+0.90 / +0.95** | **1.36 / 1.19** |
 
-C1 is the prototype of 2.1's first update, which trains again on nearly the same corpus
-(§8). Its gain over θ₀ is about +4.0 per 100 deals, inferred by
+C1 is the prototype of 2.1's first update, which searches fresh games
+from the same θ₀ (§8). Its gain over θ₀ is about +4.0 per 100 deals, inferred by
 adding the two results, not played directly.
 
 **The bar the operator accepted (2026-12-24):** a clear head-to-head gain over θ₀,
@@ -247,6 +248,22 @@ better, so the rule is met. After one update the lead was 0.68 ± 0.14. One seed
   can't be credited to training in sequence. The games were fixed in advance, so this
   doesn't test the reason for rolling updates: searching with a policy that improves.
 
+**Standard battery** (200,000 deals, score missed per 100 deals, informative only):
+
+| Family | θ₀ | C1 | H3a | H3b | HR |
+|---|---|---|---|---|---|
+| over_trump | 1.94 | 1.54 | 1.35 | 1.34 | 1.34 |
+| schmear | 0.40 | 0.36 | 0.29 | 0.27 | 0.28 |
+| speculative_schmear | 1.22 | 0.87 | 0.74 | 0.70 | 0.71 |
+| over_take | 1.15 | 1.14 | 1.14 | 1.11 | 1.12 |
+| trump_lead | 0.50 | 0.19 | 0.15 | 0.15 | 0.15 |
+| called_suit_lead | 0.70 | 0.42 | 0.20 | 0.16 | 0.17 |
+
+H3a, H3b and HR are level with each other here, so the battery doesn't show where H3b's
+head-to-head lead comes from. One wrong play rose from C1 to H3b: throwing an ace or ten
+into a trick the hidden partner is sure to win, 32.1% to 42.9% (θ₀ 32.5%). It comes up
+0.32 times per 100 deals, and the schmear family as a whole still improved.
+
 **What it can't show.** Another policy played those games, they were searched with 3
 replicates, and old bidding rows are dropped. It tests the training mechanics only.
 
@@ -258,7 +275,8 @@ cause is the interference in §2, which could appear in the real run too.
 
 ## 7. Engineering changes
 
-All on `pi-rolling`, from `main` at `67cdb52a`.
+Built on `pi-rolling` from `main` at `67cdb52a`, and merged into local `main` as
+`efdb9a93` on 2026-12-25.
 
 | Area | What changed | Commits |
 |---|---|---|
@@ -267,18 +285,58 @@ All on `pi-rolling`, from `main` at `67cdb52a`.
 | Search speed | Repeated encoder calls shared, hands in deck order, merged observations; a tool to re-search a stored corpus | `6c379fbb`–`d64de9b8` |
 | Orchestrator | Updates, own deals, window, checked resume, per-update reads, status and report | `701e3264`–`5edcf4e8`, `f8e77f66` |
 | Restart | Script to re-search, archive and adopt; resumable | `529aed74`, `440caee8`, `d5e504e1` |
-| Bidding retention | Refreshed targets | `8df2bea4` |
+| Search dealing | Every consistent hand counted equally (§7.1) | `8c31ac01` |
+| Bidding retention | Refreshed targets, in groups of 20,000 hands | `8df2bea4`, `4c297768` |
 
 - **Search speed.** Many imagined worlds give a seat the same hand, so the network was
-  repeating identical work. Sharing it cut CPU time by 28% on a three-game test, to be
-  timed properly before launch. Re-searching 930 stored decisions changed 5, all from
-  rounding at a threshold.
+  repeating identical work. Sharing it cut CPU time by 28.6% and wall time by 29.6%,
+  timed on 51 of C1's games (935 searches, 8 workers, nothing else running): 4,948 to
+  3,531 CPU-seconds. Rows encoded fell 38% and encoder calls 36%. Peak memory rose by
+  about 0.2 GB in the largest process, to 2.1 GB. Five of the 935 decisions changed, all
+  from rounding at a threshold. At this rate an update's 7,000 games take 17 to 18 hours
+  to search, down from 24 to 25.
 - **Resume.** Every step records the data and settings it was built from. A finished
   update keeps the settings it ran with; an unfinished one must match the config. The
   number of games per update, updates per iteration and corpus seed are fixed once the
   first update finishes.
-- **The training port is exact so far:** two epochs on part of C1's data give
-  byte-identical checkpoints. The full 10-epoch check is in §9.
+- **A full window fits in memory.** With 84,300 games, about what the run holds from
+  update 12 on, memory peaks at 26 GB of 64. Loading takes 3 to 4 minutes and refreshing the
+  bidding targets 30 seconds; training at 20 passes should take about 93 minutes.
+  Refreshing everything in one batch had peaked at 39 GB. Grouping it changed 15 of
+  435,296 targets, none by more than 1e-6.
+- **The training port is exact:** the new code reproduces C1's full training run from
+  θ₀, with byte-identical checkpoints after all 10 passes.
+
+### 7.1 Search dealt some hands too often
+
+Found on 2026-12-24 while checking the King rule. The fix is `8c31ac01`.
+
+**The flaw.** Search should count every hand that fits the evidence equally before
+weighing it by the bids and plays. The old dealer filled seats in a fixed order from one
+shuffle and gave the hidden called card to each possible holder equally often. Once a
+seat had shown a void, some hands came up too often. On 20 late-hand nodes listed in
+full, the furthest any card's odds of being with a given seat were off was 0.05 to 0.42
+per node (median about 0.12). In one, the called card's true odds were 0.55 / 0.30 /
+0.15 and the dealer gave 0.35 / 0.35 / 0.31. The searches behind 1.0, 2.0 and C1
+all dealt this way.
+
+**The fix.** Each seat draws a random set of the cards it could hold, and each world's
+weight is divided by the chance of those draws. On seven kinds of node, weighted deals
+now match the full list within 0.011. Search takes 2–3% longer.
+
+**Its effect on training targets** (300 nodes with a void shown, 8 searches each way,
+clustered by game; the rule was fixed beforehand):
+
+| Read | Result | Rule |
+|---|---|---|
+| Share of search's gain lost by the old dealing, weighted to the corpus's mix | 3.6% ± 4.3 (95%: −5 to 12) | Upper bound under 10%: not met |
+| Called-trick throw-off target | +0.16 ± 0.17 points | Met |
+| Throw-off target, neighbors nobody has trumped (not in the rule) | −1.5 ± 0.8 points, from 19.9 | – |
+| Best card changed, 4 searches against 4 | 24.6%, against 25.8% from noise alone | – |
+
+The effect is too uncertain to call small, not shown to be large. The neighbors' lower
+target could ease the interference in §2, but that is about two standard errors in one of
+several reads. Forty nodes with no void shown gave no measurable effect.
 
 ## 8. How 2.1 starts
 
@@ -286,17 +344,37 @@ All on `pi-rolling`, from `main` at `67cdb52a`.
 
 1. **Archive 2.0's policy iteration** in that directory, with its logs, panel files,
    state and config. Links from earlier experiments are repointed. Nothing is deleted.
-2. **Adopt C1's corpus as update 1.** It is what this recipe would search first: the
-   same θ₀, seed, deals, 7,000 games and 1 replicate. A fresh run would draw different
-   plays from the same probabilities, because three more actions shift the random
-   draws. The adoption record says so.
-3. **Re-search the 856 games the rule fix can affect.** In 838 the picker went alone,
-   where some imagined worlds hold three aces. In 22 the picker held all three (4 are
-   in both groups). Their stored plays are kept, because replaying them would bias the
-   sample. The exception is 11 games where the picker also held a 10: those play on
-   fresh from the call.
-4. **Train from θ₀ again** with the finished code. 2.0's iteration 2–5 corpora are not
-   used: policies this recipe would not have produced played them.
+2. **Search iteration 1 from scratch.** The run searches its own first 7,000 games from
+   θ₀, like any other update. The seed is C1's, so the deals are the same, but the plays
+   differ: the three King actions shift the random draws, while θ₀'s probabilities are
+   unchanged.
+3. **Train from θ₀** with the finished code. No 2.0 corpus is used.
+
+**The first plan was to adopt C1's corpus,** with the 856 games the rule fix could affect
+searched again. That was done and checked: the other 6,144 games stayed identical, and
+the 11 games where the picker held a callable 10 were played on fresh from the call. The
+operator chose a clean search instead once the dealing flaw was found (§7.1), at a cost
+of about 18 hours. The re-searched corpus stays in
+`runs/label_audit_202612/onerep/corpus_2.1`, unused. C1 remains the benchmark for 2.1's
+first update.
+
+### 8.1 Launch
+
+- **When and where.** Launched 2026-12-25 at 08:06 from the worktree
+  `sheepsheadai-2.1-run`, which has its own branch and Python environment. That
+  environment must not be synced while the run is live. The worktree's `runs/` is the main
+  clone's.
+- **How.** The orchestrator runs detached, in its own session, so no terminal or
+  assistant session has to stay open. A `caffeinate` tied to it keeps the machine awake
+  on mains power. After a stop, the launch command in `docs/training.md` resumes it.
+- **Archive.** 2.0's policy iteration is in `pi_archive_2.0/`. All 428 files kept their
+  sizes and dates, 219 links were repointed and none is broken.
+- **Configuration.** The orchestrator found no config change at launch and skipped the
+  finished phases. Iteration 1's search command matches 2.0's, apart from 1 replicate
+  instead of 3 and 7,000 games instead of 8,000 (seed 20260903).
+- **First 200 games.** 18.2 decisions searched per game, 30% resolved and 0.1% failed.
+  The earlier one-replicate corpus from θ₀ had 18.3, 31% and 0.2%. Search runs at about
+  400 games an hour.
 
 ## 9. Before launch and before release
 
@@ -304,15 +382,43 @@ All on `pi-rolling`, from `main` at `67cdb52a`.
 
 - [x] Training dose set: 20 passes (§6)
 - [x] Rehearsal's reference arm read (HR)
-- [ ] Search timed on at least 48 games
-- [ ] C1's 10-epoch training reproduced by the new code
-- [ ] Peak memory and refresh time measured with a full window
-- [ ] Small end-to-end run repeated with the bidding refresh
-- [ ] The 856 games re-searched, then a clean dry run of the archive step
+- [x] Search timed on 51 games: 28.6% less CPU (§7)
+- [x] C1's 10-epoch training reproduced by the new code, byte for byte (§7)
+- [x] Peak memory and refresh time measured with a full window (§7)
+- [x] Small end-to-end run repeated with the bidding refresh and the dealing fix
+- [x] Dealing flaw fixed, timed and its effect measured (§7.1)
+- [x] 2.0's θ₀ and θ₄ replayed on the strength panels with 2.1's code: differences
+  accepted by the operator (§9.1)
+- [x] Full test suites pass on the merged code: 836 training and search tests and 354 app
+  tests, plus golden outputs, web, lint and types
+- [x] Clean dry run of the archive step from the run's own worktree
 - [x] Recipe name, archive name and labels changed to 2.1 (§10)
-- [ ] Operator approves the merge, the archive step and the launch
+- [x] Operator approves the merge, the archive step and the launch (2026-12-25), if both
+  reviewing sessions agree at each step
 
-**Before release** (informative)
+### 9.1 Panel check
+
+2.0's θ₀ and θ₄ were replayed on both panels with 2.1's code, 3,996 deals each.
+
+| Network | Panel | Deals that differ | Mean change per 100 deals |
+|---|---|---|---|
+| θ₀ | A | 5 | −0.06 ± 0.07 |
+| θ₀ | B | 4 | +0.05 ± 0.06 |
+| θ₄ | A | 5 | −0.07 ± 0.03 |
+| θ₄ | B | 3 | −0.05 ± 0.03 |
+
+Every changed deal comes from the held-card fix (`9b6f34e3`): the old rules let the
+picker call a card they held.
+
+The rule set beforehand allowed differences under two standard errors, and only from King
+calls. The result missed on both counts: the cause was the other half of the rule fix,
+and θ₄ on PANEL-A moved by 2.1 standard errors. The operator accepted it, because the
+largest shift is far below the roughly 1 per 100 deals of uncertainty in such
+comparisons. 2.0's stored panel reads are used as they are.
+
+### 9.2 Before release
+
+These are informative, not gates.
 
 - **Temperatures.** Choose each head's sampling temperature on the final network. The
   current ones were tuned on 1.0.
@@ -322,7 +428,7 @@ All on `pi-rolling`, from `main` at `67cdb52a`.
 ## 10. Comparing 2.1 with 2.0
 
 **2.0's θ₁–θ₄ stay available as reference networks**, along with their corpora and
-certifications. Each is `pi/iter<k>/bidding/final.pt` today and moves with the archive.
+certifications. Each is `pi_archive_2.0/pi/iter<k>/bidding/final.pt` in the run directory.
 
 **Compare by search spent, not iteration number.** A one-replicate game costs 0.372 of
 a three-replicate game, so in units of 2.0's games:
@@ -343,9 +449,9 @@ This leaves out training time and the search speedup.
   the same deals.
 - **Each version's certification gains** are against its own previous policy. They show
   whether an iteration helped, not which version is ahead.
-- **Panels.** 2.0's stored panel reads predate the rule fix. Before pairing them deal by
-  deal with 2.1's, re-read 2.0's θ₀ and θ₄ with 2.1's code. If they differ, re-read
-  every 2.0 checkpoint used.
+- **Panels.** 2.0's stored panel reads predate the rule fix but can be paired deal by
+  deal with 2.1's. Replaying θ₀ and θ₄ changed 3 to 5 deals in 3,996, and none of the
+  mean changes exceeded 0.07 per 100 deals (§9.1).
 - **Batteries.** Use the same node sets and prices for both. The called-trick set already
   leaves out positions where the picker called a held card.
 
@@ -354,7 +460,7 @@ comes from the policy iteration phase as a whole: loss, replicates, replay, sche
 rhythm, bidding targets and the rule fix together. It can't credit any single one. The
 arms in §3 are the evidence for each part.
 
-**Labels.** The recipe name in the program config becomes `"2.1"`, and the archive is
+**Labels.** The recipe name in the program config is `"2.1"`, and the archive is
 named for 2.0. Reports and new rows in `panel_reference.csv` say which version they
 belong to. The architecture name stays `perceiver-recall-v2`.
 
@@ -385,4 +491,8 @@ classifier in the code is used only for reporting.
 - **2026-12-24.** C1 beats C3, settling one replicate. The operator accepts the working
   bar, approves the rolling-window plan, the King rule and refreshed bidding targets, and
   names the restart 2.1. Orchestrator, restart script and bidding refresh built and
-  reviewed. The rehearsal picks 20 passes per new game.
+  reviewed. The rehearsal picks 20 passes per new game. The dealing flaw is found.
+- **2026-12-25.** The dealing fix goes in. The operator chooses to search iteration 1
+  from scratch and approves the merge and restart. The merged code passes every suite, and
+  the operator accepts the panel check (§9.1). 2.0's policy iteration is archived and 2.1
+  launches at 08:06.
