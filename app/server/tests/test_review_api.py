@@ -11,6 +11,7 @@ import uuid
 
 import httpx2
 import pytest
+import torch
 
 from server.runtime import review_worker
 from server.services.high_trump import high_trump, played_before
@@ -30,9 +31,23 @@ needs_db = pytest.mark.skipif(
 )
 
 
+# The untrained model's choices come from its random weights, and
+# test_review_lists_are_capped_but_their_counts_are_not needs weights that
+# disagree with the scripted play on several costly decisions: most draws do
+# not. Unseeded, the weights were whatever torch's state was when this
+# module's first test ran, so the test passed or failed by the order of the
+# tests before it. This seed gives weights it passes with.
+AGENT_SEED = 6
+
+
 @pytest.fixture(scope="module")
 def agent() -> PPOAgent:
-    return PPOAgent(len(ACTIONS), critic_mode="oracle")
+    state = torch.random.get_rng_state()
+    torch.manual_seed(AGENT_SEED)
+    try:
+        return PPOAgent(len(ACTIONS), critic_mode="oracle")
+    finally:
+        torch.random.set_rng_state(state)  # no seed leaks into other tests
 
 
 async def _verified(pool, player_id: uuid.UUID, admin: bool = False) -> dict:
