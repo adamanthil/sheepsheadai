@@ -199,7 +199,14 @@ def window_episodes(corpus_dir: str, skip: dict[str, set[int]]) -> tuple[list, i
     return kept, len(games) - len(kept) // 5
 
 
-def refresh_retention_anchors(agent, episodes: list) -> dict:
+# Episodes refreshed per batch: one batch over a full window's 420,000
+# episodes peaked at a 39 GB footprint, for a step of about 40 s.
+REFRESH_CHUNK_EPISODES = 20_000
+
+
+def refresh_retention_anchors(
+    agent, episodes: list, chunk: int = REFRESH_CHUNK_EPISODES
+) -> dict:
     """Recompute, in memory, the retention anchors of replayed episodes
     from ``agent``: the network an update starts from. A replayed chunk was
     played by an earlier policy, and the bidding heads have moved since
@@ -210,10 +217,12 @@ def refresh_retention_anchors(agent, episodes: list) -> dict:
     Retention rows are bidding decisions (pick, partner, bury: leasters are
     searched), which come before a seat's first play and first trick
     observation, so each episode's prefix up to its last retention row is
-    encoded from zero memory, batched by step across episodes. A retention
-    row after a play or observation row (a corpus made without searched
-    leasters) is refused. Returns per-head row counts and the mean
-    KL(refreshed || stored) per head."""
+    encoded from zero memory, batched by step across up to ``chunk``
+    episodes at a time (each prefix starts from zero memory, so the chunks
+    are independent). A retention row after a play or observation row (a
+    corpus made without searched leasters) is refused, before any anchor
+    is rewritten. Returns per-head row counts and the mean
+    KL(refreshed || stored) per head over every row."""
     prefixes = []
     for ep in episodes:
         last = max(
@@ -235,6 +244,18 @@ def refresh_retention_anchors(agent, episodes: list) -> dict:
                 )
         prefixes.append(ep[: last + 1])
     stats: dict[str, list[float]] = {}
+    for start in range(0, len(prefixes), chunk):
+        _refresh_prefixes(agent, prefixes[start : start + chunk], stats)
+    return {
+        head: {"rows": len(kls), "kl_refreshed_stored": float(np.mean(kls))}
+        for head, kls in sorted(stats.items())
+    }
+
+
+def _refresh_prefixes(agent, prefixes: list, stats: dict[str, list[float]]) -> None:
+    """Refresh the retention anchors of ``prefixes`` (episode openings) in
+    one batch per step, appending each row's KL(refreshed || stored) to
+    ``stats`` under its head."""
     device = ppo_module.device
     memory = torch.zeros(len(prefixes), agent.state_size, device=device)
     with torch.no_grad():
@@ -262,10 +283,6 @@ def refresh_retention_anchors(agent, episodes: list) -> dict:
                 kl = float((new * (new.log() - old.log())).sum())
                 stats.setdefault(infer_head(ev["valid_actions"]), []).append(kl)
                 ev["anchor_probs"] = [float(x) for x in new]
-    return {
-        head: {"rows": len(kls), "kl_refreshed_stored": float(np.mean(kls))}
-        for head, kls in sorted(stats.items())
-    }
 
 
 def split_by_game(episodes: list, holdout_frac: float, seed: int) -> tuple[list, list]:

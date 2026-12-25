@@ -209,6 +209,64 @@ def test_refreshing_with_another_network_moves_only_the_retention_anchors():
     assert moved > 0
 
 
+def _retention_anchors(episodes) -> list:
+    return [
+        ev["anchor_probs"]
+        for ep in episodes
+        for ev in ep
+        if ev["kind"] == "action" and ev.get("distill_set") == "retention"
+    ]
+
+
+def test_refreshing_in_chunks_matches_one_batch():
+    """Chunks of two episodes cross several boundaries, mid-game included,
+    and give the anchors and per-head statistics of one batch."""
+    played_by = fresh_agent()
+    episodes = []
+    for g in (3, 4, 5):
+        episodes += _leaster_searched_game(played_by, g)
+    other = fresh_agent()
+    with torch.no_grad():
+        for prm in other.actor.parameters():
+            prm.add_(0.05 * torch.randn_like(prm))
+    whole, chunked = copy.deepcopy(episodes), copy.deepcopy(episodes)
+    one = policy_iteration.refresh_retention_anchors(other, whole, chunk=len(whole))
+    many = policy_iteration.refresh_retention_anchors(other, chunked, chunk=2)
+    assert one.keys() == many.keys()
+    for head in one:
+        assert many[head]["rows"] == one[head]["rows"]
+        assert many[head]["kl_refreshed_stored"] == pytest.approx(
+            one[head]["kl_refreshed_stored"], rel=1e-6
+        )
+    a, b = _retention_anchors(whole), _retention_anchors(chunked)
+    assert len(a) == len(b) > 0
+    for x, y in zip(a, b):
+        assert y == pytest.approx(x, abs=1e-6)
+    assert a != _retention_anchors(episodes)
+
+
+def test_a_refused_corpus_leaves_every_anchor_as_stored():
+    """The refusal comes before any chunk is refreshed: a bad row in the
+    last episode leaves the first chunks' anchors untouched."""
+    agent = fresh_agent()
+    episodes = _leaster_searched_game(agent, 3)
+    with torch.no_grad():
+        for prm in agent.actor.parameters():
+            prm.add_(0.05 * torch.randn_like(prm))
+    play = next(
+        ev
+        for ev in episodes[-1]
+        if ev["kind"] == "action"
+        and len(ev["valid_actions"]) > 1
+        and all(ACTIONS[a - 1].startswith("PLAY ") for a in ev["valid_actions"])
+    )
+    play["distill_set"] = "retention"
+    stored = copy.deepcopy(_retention_anchors(episodes))
+    with pytest.raises(SystemExit, match="retention row comes after a play"):
+        policy_iteration.refresh_retention_anchors(agent, episodes, chunk=1)
+    assert _retention_anchors(episodes) == stored
+
+
 def _equal(a, b) -> bool:
     if isinstance(a, dict):
         return a.keys() == b.keys() and all(_equal(a[k], b[k]) for k in a)
