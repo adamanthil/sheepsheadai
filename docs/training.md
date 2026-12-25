@@ -93,8 +93,18 @@ sys.exit(0 if f.startswith(sys.argv[1] + os.sep) else f'imports {f}')" "$W")
 done
 ```
 
-Both lines must name a file under the worktree. Then launch from that
-worktree as above. Paths the orchestrator records are
+Both lines must name a file under the worktree. Before 2.1's first launch,
+the restart script archives 2.0's policy iteration into
+`pi_archive_2.0/` and rewrites the run's state and config for 2.1. It
+installs no corpus, so the run searches iteration 1 itself, from θ₀ with
+update 1's seed. Without `--apply` it prints the plan and changes nothing:
+
+```bash
+uv run --frozen python -m sheepshead.devtools.restart_policy_iteration adopt \
+    --run runs/202611_recall_v2 --no-corpus      # then again with --apply
+```
+
+Then launch from that worktree as above. Paths the orchestrator records are
 relative to it (`runs/...`), so they resolve the same from the main clone.
 
 ### Watching a run
@@ -159,7 +169,7 @@ Markers in `program.log`: `▶` stage start (command beneath), `✔` completion,
 | 0 Bootstrap | shaped-reward self-play, 400k episodes | 6–8 h | `bootstrap/final.pt` | last greedy probe's leaster rate below 50% |
 | 1 Oracle | fits the history oracle and the recurrent control at two seeds | ~4–6 h | `oracle/oracle_init.pt`, `oracle/gate/` | offline oracle gate |
 | 2 League | terminal-reward PPO against a snapshot population, 1M episodes per generation | ~16 h per generation (generation 1 ~21 h), 3–10 generations | `league/checkpoints/checkpoint_<g>000000.pt` | handoff rule, aux-head readiness, convention bounds, online oracle gate at 200k, tripwires |
-| 3 Policy iteration | updates (search a chunk, train on the window), then certification and a bidding fine-tune per iteration | about a day per update (C1's 7,000 games took 24 h before the search sharing), four updates per iteration after the first, up to 10 iterations | `pi/iter<k>/bidding/final.pt` | adoption cert per iteration, leaster-hand rule; stops when play-only gain stalls |
+| 3 Policy iteration | updates (search a chunk, train on the window), then certification and a bidding fine-tune per iteration | about 18 h of search per update's 7,000 games at 8 workers, then its training, four updates per iteration after the first, up to 10 iterations | `pi/iter<k>/bidding/final.pt` | adoption cert per iteration, leaster-hand rule; stops when play-only gain stalls |
 | 4 Final | head-to-head reads against references, release reads, convention battery, exploitability audit | | `final/release.pt` | recorded for operator review |
 
 Tripwires (`gates` in the config) halt for review when the run is a full

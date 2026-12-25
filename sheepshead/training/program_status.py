@@ -232,8 +232,8 @@ def void_follow_cells(check: dict | None, sharp: dict | None) -> dict[str, str]:
 
 def recipe_line(recipe: str, run_dir: str) -> str:
     """The recipe a run's config names, and, when its policy iteration was
-    restarted on an adopted corpus, the recipe its earlier phases ran under
-    (read from the adoption record)."""
+    restarted (on an adopted corpus or none), the recipe its earlier phases
+    ran under (read from the adoption record)."""
     adopted = os.path.join(run_dir, "pi", "iter1", "update1", "ADOPTED.json")
     if not os.path.exists(adopted):
         return f"recipe {recipe}"

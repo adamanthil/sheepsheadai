@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """One-off: restart a run's policy iteration on the rolling-update recipe,
-adopting a corpus already searched as its first update (the restart plan
-of 2026-12-24, section 5).
+either adopting a corpus already searched as its first update (the restart
+plan of 2026-12-24, section 5) or, with adopt --no-corpus, leaving the run
+to search its first update itself.
 
   scan      List the corpus games the current rules would search
             differently: every called-ace hand the picker played alone (an
@@ -25,16 +26,18 @@ of 2026-12-24, section 5).
             section to this code's defaults and its recipe to this
             code's (2.1), and install the researched
             corpus as pi/iter1/update1/corpus with the record the
-            orchestrator checks it by. Prints the plan and the diffs and
-            changes nothing without --apply. Refuses while any process has
-            a file open under the run, or names it on its command line.
+            orchestrator checks it by. With --no-corpus it installs none,
+            and the run searches iteration 1 itself, as any update. Prints
+            the plan and the diffs and changes nothing without --apply.
+            Refuses while any process has a file open under the run, or
+            names it on its command line.
 
 Usage:
   python -m sheepshead.devtools.restart_policy_iteration scan --corpus DIR
   python -m sheepshead.devtools.restart_policy_iteration research \\
       --corpus DIR --out NEW_DIR --workers 8
   python -m sheepshead.devtools.restart_policy_iteration adopt \\
-      --run runs/202611_recall_v2 --corpus NEW_DIR [--apply]
+      --run runs/202611_recall_v2 (--corpus NEW_DIR | --no-corpus) [--apply]
 """
 
 from __future__ import annotations
@@ -352,16 +355,24 @@ def links_into(root: str, target_dir: str) -> list[str]:
 
 STEPS = ("copies", "links", "moves", "corpus", "records", "state", "config", "panels")
 
+_ADOPTED_NOTE = (
+    "equal in distribution, not draw-identical, to what this "
+    "code would search from scratch: the action table's widening "
+    "changes torch's sampled plays; every search along the stored "
+    "plays reproduces (Blunder_Battery_202612 section 12.20)"
+)
+
 
 def _after_step(step: str) -> None:
     """Called once each adopt step is done (a seam for the interruption tests)."""
 
 
 def _plan_adoption(
-    run_dir: str, corpus_dir: str, runs_root: str
+    run_dir: str, corpus_dir: str | None, runs_root: str
 ) -> tuple[dict, list[str]]:
     """The adoption's journal (every path it moves, copies or repoints) and
-    the problems that block it."""
+    the problems that block it. Without ``corpus_dir`` nothing is installed
+    for iteration 1, and the run searches it."""
     pi_dir = os.path.join(run_dir, "pi")
     program = os.path.join(run_dir, "program")
     archive = os.path.join(run_dir, PI_ARCHIVE)
@@ -371,27 +382,14 @@ def _plan_adoption(
     # The orchestrator stores paths relative to the repo root it runs in,
     # the parent of the run's runs/; read them there, not from the cwd.
     theta0_file = os.path.join(os.path.dirname(os.path.dirname(run_dir)), theta0)
-    with open(os.path.join(corpus_dir, "manifest.json")) as f:
-        manifest = json.load(f)
     cfg = PolicyIterationConfig()
-    problems = []
-    if manifest["ckpt_sha256_16"] != file_sha16(theta0_file):
-        problems.append(f"the corpus's player is not theta_0 ({theta0})")
     seed = cfg.corpus_seed_base + cfg.update_number(1, 1)
-    if manifest["config"]["seed"] != seed:
-        problems.append(f"the corpus's seed {manifest['config']['seed']} is not {seed}")
-    if int(manifest["kept_games"]) != cfg.update_games:
-        problems.append(
-            f"the corpus has {manifest['kept_games']} games, not {cfg.update_games}"
-        )
     search = {key: getattr(cfg, key) for key in SEARCH_SETTINGS}
-    for key, want in search.items():
-        if manifest["config"].get(key) != want:
-            problems.append(
-                f"the corpus's {key} {manifest['config'].get(key)!r} is not {want!r}"
-            )
-    if not manifest.get("research", {}).get("complete"):
-        problems.append("the corpus was not researched in full (run research first)")
+    problems, manifest = [], {}
+    if corpus_dir is not None:
+        with open(os.path.join(corpus_dir, "manifest.json")) as f:
+            manifest = json.load(f)
+        problems += _corpus_problems(manifest, theta0, theta0_file, seed, search)
     problems += [f"in use: {line}" for line in _readers(run_dir)]
 
     moves = [[pi_dir, os.path.join(archive, "pi")]]
@@ -414,7 +412,7 @@ def _plan_adoption(
         links.append([link, old, new])
     journal = {
         "run": run_dir,
-        "corpus": os.path.realpath(corpus_dir),
+        "corpus": None if corpus_dir is None else os.path.realpath(corpus_dir),
         "theta_0": theta0,
         "theta_0_file": os.path.realpath(theta0_file),
         "seed": seed,
@@ -427,6 +425,30 @@ def _plan_adoption(
         "done": [],
     }
     return journal, problems
+
+
+def _corpus_problems(
+    manifest: dict, theta0: str, theta0_file: str, seed: int, search: dict
+) -> list[str]:
+    """Why the corpus of ``manifest`` cannot be iteration 1's first update."""
+    problems = []
+    if manifest["ckpt_sha256_16"] != file_sha16(theta0_file):
+        problems.append(f"the corpus's player is not theta_0 ({theta0})")
+    if manifest["config"]["seed"] != seed:
+        problems.append(f"the corpus's seed {manifest['config']['seed']} is not {seed}")
+    update_games = PolicyIterationConfig().update_games
+    if int(manifest["kept_games"]) != update_games:
+        problems.append(
+            f"the corpus has {manifest['kept_games']} games, not {update_games}"
+        )
+    for key, want in search.items():
+        if manifest["config"].get(key) != want:
+            problems.append(
+                f"the corpus's {key} {manifest['config'].get(key)!r} is not {want!r}"
+            )
+    if not manifest.get("research", {}).get("complete"):
+        problems.append("the corpus was not researched in full (run research first)")
+    return problems
 
 
 def _describe(journal: dict) -> list[str]:
@@ -446,20 +468,30 @@ def _describe(journal: dict) -> list[str]:
     lines.append(f"repoint {len(journal['links'])} symlinks into pi/ to the archive:")
     lines += [f"  {link}: {old} -> {new}" for link, old, new in journal["links"]]
     lines += [f"move {src} -> {dst}" for src, dst in journal["moves"]]
-    lines.append(
-        f"copy {journal['corpus']} -> {os.path.join(journal['update_dir'], 'corpus')}"
-    )
-    lines.append(
-        f"write {os.path.join(journal['update_dir'], 'corpus.inputs.json')} and ADOPTED.json"
-    )
+    if journal["corpus"] is None:
+        lines.append(
+            "no corpus: the run searches iteration 1 update 1 itself "
+            f"(seed {journal['seed']})"
+        )
+        lines.append(f"write {os.path.join(journal['update_dir'], 'ADOPTED.json')}")
+    else:
+        lines.append(
+            f"copy {journal['corpus']} -> "
+            f"{os.path.join(journal['update_dir'], 'corpus')}"
+        )
+        lines.append(
+            f"write {os.path.join(journal['update_dir'], 'corpus.inputs.json')} "
+            "and ADOPTED.json"
+        )
     lines += state_changes(state, cleared_state(state))
     lines += _diff(config, new_config(config), "config.json")
     lines.append("rebuild program/panel_reads.csv from the panel files left")
-    research = journal.get("research") or {}
-    lines.append(
-        f"researched games: {len(research.get('researched', []))} "
-        f"({len(research.get('sampled_from_call', []))} sampled from the call)"
-    )
+    if journal["corpus"] is not None:
+        research = journal.get("research") or {}
+        lines.append(
+            f"researched games: {len(research.get('researched', []))} "
+            f"({len(research.get('sampled_from_call', []))} sampled from the call)"
+        )
     return lines
 
 
@@ -493,7 +525,7 @@ def _run_step(step: str, journal: dict) -> None:
             shutil.move(src, dst)
     elif step == "corpus":
         dst = os.path.join(journal["update_dir"], "corpus")
-        if not os.path.exists(dst):
+        if journal["corpus"] is not None and not os.path.exists(dst):
             os.makedirs(journal["update_dir"], exist_ok=True)
             partial = dst + ".partial"
             if os.path.exists(partial):
@@ -502,13 +534,18 @@ def _run_step(step: str, journal: dict) -> None:
             os.replace(partial, dst)
     elif step == "records":
         theta0, theta0_file = journal["theta_0"], journal["theta_0_file"]
-        write_json_atomically(
-            os.path.join(journal["update_dir"], "corpus.inputs.json"),
-            {
-                "data": {"policy": file_sha16(theta0_file), "seed": journal["seed"]},
-                "settings": journal["search"],
-            },
-        )
+        if journal["corpus"] is not None:
+            write_json_atomically(
+                os.path.join(journal["update_dir"], "corpus.inputs.json"),
+                {
+                    "data": {
+                        "policy": file_sha16(theta0_file),
+                        "seed": journal["seed"],
+                    },
+                    "settings": journal["search"],
+                },
+            )
+        os.makedirs(journal["update_dir"], exist_ok=True)
         write_json_atomically(
             os.path.join(journal["update_dir"], "ADOPTED.json"),
             {
@@ -529,10 +566,10 @@ def _run_step(step: str, journal: dict) -> None:
                 f"{PI_ARCHIVE}/pi/...: they were written before the move, and "
                 f"pi/ now holds {RECIPE}'s networks (its theta_k are not "
                 f"{ARCHIVED_RECIPE}'s)",
-                "note": "equal in distribution, not draw-identical, to what this "
-                "code would search from scratch: the action table's widening "
-                "changes torch's sampled plays; every search along the stored "
-                "plays reproduces (Blunder_Battery_202612 section 12.20)",
+                "note": _ADOPTED_NOTE
+                if journal["corpus"] is not None
+                else "no corpus adopted: the run searches iteration 1 update 1 "
+                f"itself, from theta_0 with seed {journal['seed']}",
             },
         )
     elif step in ("state", "config"):
@@ -548,9 +585,10 @@ def _run_step(step: str, journal: dict) -> None:
 
 
 def adopt(
-    run_dir: str, corpus_dir: str, apply: bool, runs_root: str | None = None
+    run_dir: str, corpus_dir: str | None, apply: bool, runs_root: str | None = None
 ) -> list[str]:
-    """Plan or carry out the adoption (see the module docstring). Its journal
+    """Plan or carry out the adoption (see the module docstring); with no
+    ``corpus_dir``, the run searches iteration 1 itself. Its journal
     is written into the archive before anything moves, and --apply finishes
     an adoption an earlier --apply left part done. Every path it records
     or links to is under the run's real path, never through the worktree
@@ -614,7 +652,13 @@ def main(argv=None) -> int:
     r.add_argument("--only", default=None, help="research only these games (a check)")
     a = sub.add_parser("adopt")
     a.add_argument("--run", required=True)
-    a.add_argument("--corpus", required=True)
+    source = a.add_mutually_exclusive_group(required=True)
+    source.add_argument("--corpus")
+    source.add_argument(
+        "--no-corpus",
+        action="store_true",
+        help="install no corpus: the run searches iteration 1 itself",
+    )
     a.add_argument("--apply", action="store_true")
     args = ap.parse_args(argv)
     if args.cmd == "scan":

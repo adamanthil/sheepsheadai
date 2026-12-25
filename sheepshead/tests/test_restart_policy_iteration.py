@@ -320,3 +320,44 @@ def test_adopting_through_a_worktrees_runs_link_records_only_real_paths(
     assert adopted["theta_0_sha16"] == rpi.file_sha16(
         str(run / "league" / "checkpoints" / "checkpoint_8.pt")
     )
+
+
+def test_adopting_no_corpus_leaves_iteration_1_to_the_run(tmp_path):
+    """The archive, the cleared state and the new config as with a corpus,
+    but nothing in iteration 1's update directory the orchestrator would
+    take for a finished or partial corpus: it searches the update itself."""
+    runs, run, _ = _fake_run(tmp_path)
+    before = sorted(str(p) for p in tmp_path.rglob("*"))
+    lines = rpi.adopt(str(run), None, apply=False, runs_root=str(runs))
+    assert lines[0].startswith("DRY RUN")
+    assert not [line for line in lines if line.startswith("BLOCKER")]
+    assert any(line.startswith("no corpus: the run searches") for line in lines)
+    assert not any(line.startswith("researched games") for line in lines)
+    assert sorted(str(p) for p in tmp_path.rglob("*")) == before
+
+    assert rpi.adopt(str(run), None, apply=True, runs_root=str(runs))[0] == "ADOPTED"
+    update = run / "pi" / "iter1" / "update1"
+    assert sorted(p.name for p in update.iterdir()) == ["ADOPTED.json"]
+    adopted = json.loads((update / "ADOPTED.json").read_text())
+    assert adopted["corpus"] is None and adopted["research"] is None
+    assert adopted["recipes"] == {"through_handoff": "2.0", "policy_iteration": "2.1"}
+    assert "searches iteration 1 update 1 itself" in adopted["note"]
+    archive = run / "pi_archive_2.0"
+    assert (archive / "pi" / "iter1" / "targeted" / "corpus_0000.pt").exists()
+    state = json.loads((run / "program" / "state.json").read_text())
+    assert state["policy_iteration"]["iterations"] == {}
+    config = json.loads((run / "program" / "config.json").read_text())
+    assert config["recipe"] == "2.1"
+    journal = json.loads((archive / "journal.json").read_text())
+    assert journal["corpus"] is None and journal["done"] == list(rpi.STEPS)
+    again = rpi.adopt(str(run), None, apply=True, runs_root=str(runs))
+    assert again[0].startswith("already adopted")
+
+
+def test_adopt_takes_a_corpus_or_no_corpus_but_not_both(tmp_path):
+    for argv in (
+        ["adopt", "--run", "r"],
+        ["adopt", "--run", "r", "--corpus", "c", "--no-corpus"],
+    ):
+        with pytest.raises(SystemExit):
+            rpi.main(argv)
