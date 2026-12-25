@@ -64,8 +64,11 @@ from sheepshead.eval.league_progress_eval import (
     load_endpoint,
 )
 from sheepshead.eval.panel_reads import write_panel_reads
+from sheepshead.rl.atomic_files import write_json_atomically
+from sheepshead.rl.corpus_rows import TARGETED_SUBDIR
 from sheepshead.rl.entropy_controller import EntropyTargetController
 from sheepshead.training import program_stages as stages
+from sheepshead.training.distill_corpus import file_sha16
 from sheepshead.training.policy_iteration import CERT_BARS
 from sheepshead.training.program_config import ProgramConfig
 from sheepshead.training.program_reads import (
@@ -83,6 +86,7 @@ from sheepshead.training.program_run import (
     copy_atomically,
     latest_checkpoint_below,
 )
+from sheepshead.training.program_status import recipe_line
 from sheepshead.training.stop_rules import (
     HandoffRuleConfig,
     IterationRuleConfig,
@@ -115,6 +119,10 @@ class Program(ProgramRun):
             missing.append(
                 f"release_reference {cfg.final.release_reference!r} is not a reference"
             )
+        try:
+            cfg.policy_iteration.validate()
+        except ValueError as err:
+            raise SystemExit(str(err)) from None
         if missing:
             raise SystemExit(
                 "missing before launch: "
@@ -674,45 +682,402 @@ class Program(ProgramRun):
     # ------------------------------------------------------------------ #
     # Phase 3: policy iteration
     # ------------------------------------------------------------------ #
+    def run_update(self, k: int, j: int, policy: str, rec: dict) -> str:
+        """Update ``j`` of iteration ``k`` from ``policy``: search a chunk of
+        games with it, build the chunk's targets, then train. Returns the
+        trained policy, the next update's player."""
+        pi = self.cfg.policy_iteration
+        u = pi.update_number(k, j)
+        up_dir = self.paths.update_dir(k, j)
+        corpus_dir = os.path.join(up_dir, "corpus")
+        os.makedirs(up_dir, exist_ok=True)
+        seed = pi.corpus_seed_base + u
+        self._check_corpus_seed(k, j, seed, corpus_dir)
+        urec = rec.setdefault("updates", {}).setdefault(str(j), {})
+        urec.update(u=u, seed=seed, policy_in=policy)
+        name = f"iter {k} update {j}"
+        log_name = f"pi_iter{k}.log"
+        policy_sha = file_sha16(policy)
+        self._check_numbering()
+        # An update that finished every step keeps the settings it ran with;
+        # one still in progress must match the config throughout.
+        finished = all(
+            os.path.exists(os.path.join(up_dir, done))
+            for done in (
+                os.path.join("corpus", "manifest.json"),
+                os.path.join(TARGETED_SUBDIR, "manifest.json"),
+                "check.json",
+                "distill_best.json",
+                "sharpness.json",
+            )
+        )
+
+        # Each step records what it is built from before it runs: the data
+        # (hashes) must always match; its settings must match unless the
+        # update finished, when a change is logged and the update kept.
+        manifest = os.path.join(corpus_dir, "manifest.json")
+        search = self._search_settings()
+        done, search_ran = self._step_done(
+            name,
+            up_dir,
+            "corpus",
+            {"policy": policy_sha, "seed": seed},
+            search,
+            manifest,
+            finished,
+            partial_ok=True,
+        )
+        if done and self._corpus_incomplete(corpus_dir, pi.update_games):
+            done = False
+        if os.path.exists(manifest):
+            self._check_corpus_manifest(name, manifest, policy_sha, search_ran)
+        if done:
+            self.skip(f"{name} corpus", manifest)
+        else:
+            self._run(
+                f"{name} corpus",
+                stages.corpus(self.cfg, u, policy, corpus_dir),
+                log_name,
+            )
+            self._check_corpus_manifest(name, manifest, policy_sha, search)
+        self._check_stop(k, f"update{j}.corpus")
+
+        targeted = os.path.join(up_dir, TARGETED_SUBDIR, "manifest.json")
+        target_data = {"policy": policy_sha, "corpus": file_sha16(manifest)}
+        if self._step_done(
+            name, up_dir, "targets", target_data, {"eta": pi.eta}, targeted, finished
+        )[0]:
+            self.skip(f"{name} targets", targeted)
+        else:
+            self._run(
+                f"{name} targets",
+                stages.targets(self.cfg, policy, corpus_dir, up_dir),
+                log_name,
+            )
+        self._check_stop(k, f"update{j}.targets")
+
+        check_path = os.path.join(up_dir, "check.json")
+        targeted_dir = os.path.join(up_dir, TARGETED_SUBDIR)
+        previous = self._previous_player(k, j)
+        check_inputs = {
+            "policy": policy_sha,
+            "previous": file_sha16(previous) if previous else None,
+            "targets": file_sha16(targeted),
+        }
+        if self._step_done(
+            name, up_dir, "check", check_inputs, {}, check_path, finished
+        )[0]:
+            self.skip(f"{name} check", check_path)
+        else:
+            self._run(
+                f"{name} check",
+                stages.update_check(targeted_dir, policy, previous, check_path),
+                log_name,
+            )
+        with open(check_path) as f:
+            urec["check"] = _check_summary(json.load(f))
+
+        best_path = os.path.join(up_dir, "distill_best.json")
+        window = self._window(k, j)
+        now = window.replay
+        # The data hashes are of the window the distill recorded (its files
+        # must not have changed); its settings hold the window too, so a
+        # finished update keeps the one it trained on when window_games
+        # changes, and one still in progress must have the config's.
+        recorded = self._recorded_settings(up_dir, "distill")
+        ran = recorded if recorded and "window" in recorded else None
+        window_dirs = ran["window"] if ran else now
+        exclude = ran["exclude"] if ran else window.exclude
+        for d in window_dirs:
+            if not os.path.exists(os.path.join(d, "manifest.json")):
+                raise NeedsReview(f"{name}: its window's {d} has no targets")
+        distill_cmd = stages.distill(self.cfg, u, policy, corpus_dir, up_dir, window)
+        distill_data = {
+            "policy": policy_sha,
+            "targets": file_sha16(targeted),
+            "window": [
+                file_sha16(os.path.join(d, "manifest.json")) for d in window_dirs
+            ],
+            "exclude": [file_sha16(path) for path in exclude],
+        }
+        distill_settings = _flag_settings(distill_cmd[3:]) | {
+            "window": now,
+            "exclude": window.exclude,
+        }
+        if self._step_done(
+            name,
+            up_dir,
+            "distill",
+            distill_data,
+            distill_settings,
+            best_path,
+            finished,
+        )[0]:
+            self.skip(f"{name} distill", best_path)
+        else:
+            # A training cut short restarts from the update's start; the run
+            # is deterministic, so only time is lost.
+            for stale in glob.glob(os.path.join(up_dir, "distill_epoch*.pt")) + [
+                os.path.join(up_dir, "distill_log.jsonl"),
+                os.path.join(up_dir, "holdout_games.json"),
+            ]:
+                if os.path.exists(stale):
+                    os.remove(stale)
+            self._run(f"{name} distill", distill_cmd, log_name)
+        with open(best_path) as f:
+            urec["policy_out"] = json.load(f)["checkpoint"]
+        self._save_state()
+        self._check_stop(k, f"update{j}.distill")
+
+        sharp_path = os.path.join(up_dir, "sharpness.json")
+        # theta_0 is the first update's player.
+        theta0 = policy if (k, j) == (1, 1) else self._player(1, 1)
+        first = self.paths.update_dir(1, 1)
+        fixed = os.path.join(first, TARGETED_SUBDIR)
+        fixed_games = os.path.join(first, "holdout_games.json")
+        sharp_inputs = {
+            "policy_in": policy_sha,
+            "policy_out": file_sha16(urec["policy_out"]),
+            "theta0": file_sha16(theta0),
+            "targets": file_sha16(targeted),
+            "fixed": file_sha16(os.path.join(fixed, "manifest.json")),
+            "fixed_games": file_sha16(fixed_games),
+        }
+        if self._step_done(
+            name, up_dir, "sharpness", sharp_inputs, {}, sharp_path, finished
+        )[0]:
+            self.skip(f"{name} sharpness", sharp_path)
+        else:
+            self._run(
+                f"{name} sharpness",
+                stages.update_sharpness(
+                    targeted_dir,
+                    policy,
+                    urec["policy_out"],
+                    theta0,
+                    fixed,
+                    fixed_games,
+                    sharp_path,
+                ),
+                log_name,
+            )
+        with open(sharp_path) as f:
+            urec["sharpness"] = _sharpness_summary(json.load(f))
+        self.state["policy_iteration"].setdefault("numbering", self._numbering())
+        self._save_state()
+        return urec["policy_out"]
+
+    def _numbering(self) -> dict:
+        """The config fields that number updates and seed their corpora."""
+        pi = self.cfg.policy_iteration
+        return {key: getattr(pi, key) for key in NUMBERING}
+
+    def _check_numbering(self) -> None:
+        """Refuse a config that would renumber the updates already done."""
+        ran = self.state["policy_iteration"].get("numbering")
+        if ran is None:
+            return
+        now = self._numbering()
+        changed = [key for key in NUMBERING if ran.get(key) != now[key]]
+        if changed:
+            raise NeedsReview(
+                "policy_iteration "
+                + ", ".join(
+                    f"{key} {ran.get(key)!r} -> {now[key]!r}" for key in changed
+                )
+                + ": finished updates were numbered and seeded with the old "
+                "value; restore it to resume this run"
+            )
+
+    def _previous_player(self, k: int, j: int) -> str | None:
+        """The policy that played the chunk before update (k, j)'s, in run
+        order; None for the run's first update."""
+        pi = self.cfg.policy_iteration
+        if (k, j) == (1, 1):
+            return None
+        kk, jj = (k, j - 1) if j > 1 else (k - 1, pi.updates_in(k - 1))
+        return self._player(kk, jj)
+
+    def _player(self, k: int, j: int) -> str:
+        """The policy that played update (k, j)'s chunk, from the state."""
+        rec = self.state["policy_iteration"]["iterations"].get(str(k), {})
+        player = rec.get("updates", {}).get(str(j), {}).get("policy_in")
+        if not player:
+            raise NeedsReview(f"the state records no player for iter {k} update {j}")
+        return player
+
+    def _search_settings(self) -> dict:
+        """The config's settings that shape a corpus's rows."""
+        pi = self.cfg.policy_iteration
+        return {key: getattr(pi, key) for key in SEARCH_SETTINGS}
+
+    def _check_corpus_manifest(
+        self, name: str, manifest: str, policy_sha: str, search: dict
+    ) -> None:
+        """A corpus on disk was searched by this update's player with
+        ``search``'s settings: its manifest names the player's hash and
+        them."""
+        with open(manifest) as f:
+            made = json.load(f)
+        problems = []
+        if made.get("ckpt_sha256_16") != policy_sha:
+            problems.append(
+                f"player {made.get('ckpt_sha256_16')} is not this update's {policy_sha}"
+            )
+        config = made.get("config", {})
+        for key, want in search.items():
+            if config.get(key) != want:
+                problems.append(f"{key} {config.get(key)!r}, config {want!r}")
+        if problems:
+            raise NeedsReview(f"{name}: {manifest}: " + "; ".join(problems))
+
+    def _recorded_settings(self, up_dir: str, step: str) -> dict | None:
+        """The settings ``step`` of the update in ``up_dir`` recorded."""
+        path = os.path.join(up_dir, f"{step}.inputs.json")
+        if not os.path.exists(path):
+            return None
+        with open(path) as f:
+            return json.load(f)["settings"]
+
+    def _step_done(
+        self,
+        name: str,
+        up_dir: str,
+        step: str,
+        data: dict,
+        settings: dict,
+        done_path: str,
+        finished: bool,
+        partial_ok: bool = False,
+    ) -> tuple[bool, dict]:
+        """Whether an update's ``step`` is done, and the settings it was
+        built with. Its inputs are recorded (atomically) before it first
+        runs, as ``data`` (hashes of what it reads) and ``settings``.
+
+        Recorded data that differs, or a done step with nothing recorded,
+        halts for review: a step is never reused or rebuilt from what it
+        was not built from. Recorded settings that differ halt too while
+        the update is in progress; once it has finished every step it keeps
+        the settings it ran with, and each difference is logged.
+        ``partial_ok``: the step resumes its own partial output (the
+        corpus), so an unrecorded partial output is a review too."""
+        path = os.path.join(up_dir, f"{step}.inputs.json")
+        recorded = None
+        if os.path.exists(path):
+            with open(path) as f:
+                recorded = json.load(f)
+        if recorded is not None:
+            if recorded["data"] != data:
+                changed = sorted(
+                    key
+                    for key in data.keys() | recorded["data"].keys()
+                    if data.get(key) != recorded["data"].get(key)
+                )
+                raise NeedsReview(
+                    f"{up_dir}: {step} was built from other inputs "
+                    f"({', '.join(changed)} differ from {path})"
+                )
+            ran = recorded["settings"]
+            changed = sorted(
+                key
+                for key in settings.keys() | ran.keys()
+                if settings.get(key) != ran.get(key)
+            )
+            if changed and not finished:
+                raise NeedsReview(
+                    f"{up_dir}: {step} was started with other settings "
+                    + "; ".join(
+                        f"{key} {ran.get(key)!r}, config now {settings.get(key)!r}"
+                        for key in changed
+                    )
+                    + " (an update keeps its settings until it finishes)"
+                )
+            for key in changed:
+                was, now = ran.get(key), settings.get(key)
+                if isinstance(was, list) and isinstance(now, list):
+                    was, now = f"{len(was)} entries", f"{len(now)}"
+                else:
+                    was, now = repr(was), repr(now)
+                self.log(f"{name} {step} ran with {key} {was}; config now {now}")
+        if os.path.exists(done_path):
+            if recorded is None:
+                raise NeedsReview(f"{done_path} exists with no record of its inputs")
+            return True, recorded["settings"]
+        if recorded is None:
+            parent = os.path.dirname(done_path)
+            if partial_ok and os.path.isdir(parent) and os.listdir(parent):
+                raise NeedsReview(
+                    f"{parent} holds a partial {step} with no record of its inputs"
+                )
+            write_json_atomically(path, {"data": data, "settings": settings})
+            return False, settings
+        return False, recorded["settings"]
+
+    def _window(self, k: int, j: int) -> stages.Window:
+        """Update (k, j)'s window before its own chunk: the updates just
+        before it in run order, whole updates, up to window_updates in all.
+        The first update's held-out games stay out of all of them."""
+        pi = self.cfg.policy_iteration
+        order = [
+            (kk, jj)
+            for kk in range(1, k + 1)
+            for jj in range(1, pi.updates_in(kk) + 1)
+            if (kk, jj) < (k, j)
+        ]
+        earlier = order[max(0, len(order) - (pi.window_updates() - 1)) :]
+        held = os.path.join(self.paths.update_dir(1, 1), "holdout_games.json")
+        return stages.Window(
+            replay=[
+                os.path.join(self.paths.update_dir(kk, jj), TARGETED_SUBDIR)
+                for kk, jj in earlier
+            ],
+            exclude=[held] if (1, 1) in earlier and os.path.exists(held) else [],
+        )
+
+    def _check_corpus_seed(self, k: int, j: int, seed: int, corpus_dir: str) -> None:
+        """Every update deals games of its own: refuse ``seed`` when another
+        update of the run has it, or when a corpus already on disk for this
+        update was made with another seed."""
+        for kk, irec in self.state["policy_iteration"]["iterations"].items():
+            for jj, urec in irec.get("updates", {}).items():
+                if urec.get("seed") == seed and (int(kk), int(jj)) != (k, j):
+                    raise NeedsReview(
+                        f"iter {k} update {j}: corpus seed {seed} is already "
+                        f"iter {kk} update {jj}'s"
+                    )
+        manifest = os.path.join(corpus_dir, "manifest.json")
+        if os.path.exists(manifest):
+            with open(manifest) as f:
+                made = json.load(f).get("config", {}).get("seed")
+            if made != seed:
+                raise NeedsReview(
+                    f"iter {k} update {j}: {manifest} was made with seed {made}, "
+                    f"not this update's {seed}"
+                )
+
     def run_iteration(self, k: int, theta_k: str) -> tuple[str, dict]:
-        """One iteration from theta_k; returns (theta_{k+1}, record)."""
+        """One iteration from theta_k: its updates, then the cert of the last
+        update's policy against theta_k and the bidding phase; returns
+        (theta_{k+1}, record)."""
         pi = self.cfg.policy_iteration
         it_dir = self.paths.iter_dir(k)
-        corpus_dir = os.path.join(it_dir, "corpus")
         os.makedirs(it_dir, exist_ok=True)
         rec = self.state["policy_iteration"]["iterations"].setdefault(str(k), {})
         rec["theta_k"] = theta_k
         self.section(f"policy iteration {k}: theta_{k - 1} = {theta_k}")
-        if not os.path.exists(os.path.join(corpus_dir, "manifest.json")) or (
-            self._corpus_incomplete(corpus_dir, pi.games)
-        ):
-            self._run(
-                f"iter {k} corpus",
-                stages.corpus(self.cfg, k, theta_k, corpus_dir),
-                f"pi_iter{k}.log",
-            )
-        else:
-            self.skip(f"iter {k} corpus", os.path.join(corpus_dir, "manifest.json"))
-        self._check_stop(k, "corpus")
-        if os.path.exists(os.path.join(it_dir, "distill_best.json")):
-            self.skip(
-                f"iter {k} target/distill",
-                os.path.join(it_dir, "distill_best.json"),
-            )
-        else:
-            self._run(
-                f"iter {k} target/distill",
-                stages.distill(self.cfg, theta_k, corpus_dir, it_dir),
-                f"pi_iter{k}.log",
-            )
-        self._check_stop(k, "distill")
+        policy = theta_k
+        for j in range(1, pi.updates_in(k) + 1):
+            policy = self.run_update(k, j, policy, rec)
+        candidate = policy
         cert_path = os.path.join(it_dir, "cert.json")
         if os.path.exists(cert_path):
             self.skip(f"iter {k} cert", cert_path)
         else:
             self._run(
                 f"iter {k} cert",
-                stages.cert(self.cfg, theta_k, it_dir, routed=True),
+                stages.cert(
+                    self.cfg, theta_k, it_dir, candidate=candidate, routed=True
+                ),
                 f"pi_iter{k}.log",
             )
         with open(cert_path) as f:
@@ -760,7 +1125,6 @@ class Program(ProgramRun):
                 "iteration-1 play-only gain",
             )
         self._check_stop(k, "cert")
-        candidate = cert["candidate"]
         theta_next = self.run_bidding_phase(k, candidate, it_dir, rec)
         self._save_state()
         self._check_stop(k, "bidding")
@@ -1035,7 +1399,12 @@ class Program(ProgramRun):
         return review
 
     def _write_report(self) -> None:
-        lines = report_lines(self.state, self.cfg.run_name, self.phase_time_lines())
+        lines = report_lines(
+            self.state,
+            self.cfg.run_name,
+            self.phase_time_lines(),
+            recipe_line(self.cfg.recipe, self.paths.run_dir),
+        )
         with open(os.path.join(self.program_dir, "report.md"), "w") as f:
             f.write("\n".join(lines) + "\n")
 
@@ -1119,7 +1488,9 @@ class Program(ProgramRun):
             self.begin_phase(
                 "policy_iteration",
                 f"theta_0 = {theta_0}",
-                f"{pi.games:,} policy-sampled games/iteration ("
+                f"{pi.update_games:,} policy-sampled games per update, "
+                f"{pi.updates_per_iteration} updates per iteration after the first, "
+                f"window {pi.window_games:,} games ("
                 + (
                     "leasters searched"
                     if pi.search_leasters
@@ -1127,7 +1498,9 @@ class Program(ProgramRun):
                 )
                 + f", eta {pi.eta:g}) at {pi.iters} iters"
                 + (f" ({pi.iters_schedule})" if pi.iters_schedule else "")
-                + f", {pi.trunk_epochs} trunk epochs @ {pi.lr:g}, lambda_ret {pi.lambda_ret:g}",
+                + f", {pi.replicates} replicate(s); {pi.passes_per_new_game} passes per "
+                f"new game ({pi.first_update_passes} for the first update) @ {pi.lr:g} "
+                f"{pi.lr_schedule}, q_weight {pi.q_weight:g}, lambda_ret {pi.lambda_ret:g}",
                 f"stop: play-only gain < {pi.stop_se_multiple:g} SE for "
                 f"{pi.stop_flat_iterations} iterations, cap {pi.max_iterations}",
             )
@@ -1183,26 +1556,135 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument(
         "--stop-after",
         default=None,
-        metavar="bootstrap|oracle|iter<k>.<stage>",
+        metavar="bootstrap|oracle|iter<k>.<stage>|iter<k>.update<j>.<stage>",
         help="pause after the bootstrap, after oracle pretraining and its "
-        "offline gate, or after a phase-3 boundary (corpus, distill, cert, "
-        "bidding) for operator work; re-run without it to resume",
+        "offline gate, after an iteration's cert or bidding phase, or after "
+        "an update's corpus, targets or distill, for operator work; re-run "
+        "without it to resume",
     )
     return p.parse_args(argv)
 
 
-STOP_STAGES = ("corpus", "distill", "cert", "bidding")
+def _check_summary(check: dict) -> dict:
+    """What the state keeps of an update's check: each group's means, and
+    each void-follow class's (a check.json from before those were read has
+    none)."""
+    out = {
+        group: {name: stats.get("mean") for name, stats in check[group].items()}
+        | {
+            "in_minus_prev_se": check[group].get("in_minus_prev", {}).get("se"),
+            "rows": check[group]["in"]["rows"],
+        }
+        for group in ("all", "called_trick")
+    }
+    if "void_follows" in check:
+        out["void_follows"] = {
+            cls: {"rows": v["rows"], "games": v["games"]}
+            | {f"fail_off_{name}": m["mean"] for name, m in v["fail_off"].items()}
+            | {
+                "in_minus_target": v["in_minus_target"]["mean"],
+                "in_minus_target_se": v["in_minus_target"]["se"],
+            }
+            | {f"miss_{name}": m["mean"] for name, m in v["miss"].items()}
+            for cls, v in check["void_follows"].items()
+        }
+    return out
+
+
+def _sharpness_summary(sharp: dict) -> dict:
+    """What the state keeps of an update's sharpness read."""
+    return {
+        "all": sharp["all"],
+        "called_trick": sharp["called_trick"],
+        "bidding_kl_out_in": {
+            head: v["mean"] for head, v in sharp["bidding_kl_out_in"].items()
+        },
+        "fixed": sharp.get("fixed"),
+        "void_follows": sharp.get("void_follows"),
+    }
+
+
+def _flag_settings(args: list[str]) -> dict:
+    """A stage's flags as {flag: value}, without the ones naming paths
+    (their content is in the step's data)."""
+    settings: dict = {}
+    i = 0
+    while i < len(args):
+        flag = args[i]
+        if i + 1 < len(args) and not args[i + 1].startswith("--"):
+            value, i = args[i + 1], i + 2
+        else:
+            value, i = True, i + 1
+        if flag not in PATH_FLAGS:
+            settings[flag] = value
+    return settings
+
+
+PATH_FLAGS = frozenset(
+    {
+        "--corpus-dir",
+        "--ckpt",
+        "--out-dir",
+        "--replay-dirs",
+        "--exclude-games",
+    }
+)
+
+# The fields that number updates and seed their corpora: a finished update
+# cannot be renumbered, so they are fixed once one has finished.
+NUMBERING = (
+    "first_iteration_updates",
+    "updates_per_iteration",
+    "update_games",
+    "corpus_seed_base",
+)
+
+# The policy-iteration settings that shape a corpus's rows: a corpus on
+# disk must have been searched with the config's.
+SEARCH_SETTINGS = (
+    "replicates",
+    "iters",
+    "iters_schedule",
+    "search_leasters",
+    "play_weight_exponent",
+    "pool_ess_fraction",
+    "pool_max_worlds",
+    "policy_discards",
+    "p_base",
+    "boost_lead",
+    "boost_cs",
+    "p_min",
+    "p_max",
+)
+
+STOP_STAGES = ("cert", "bidding")
+UPDATE_STOP_STAGES = ("corpus", "targets", "distill")
 STOP_PHASES = ("bootstrap", "oracle")
 
 
 def _validate_stop_after(value: str | None) -> str | None:
     if value is None or value in STOP_PHASES:
         return value
-    head, _, stage = value.partition(".")
-    if not (head.startswith("iter") and head[4:].isdigit() and stage in STOP_STAGES):
+    parts = value.split(".")
+    head = parts[0]
+    ok = head.startswith("iter") and head[4:].isdigit()
+    if len(parts) == 2:
+        ok = ok and parts[1] in STOP_STAGES
+    elif len(parts) == 3:
+        update = parts[1]
+        ok = (
+            ok
+            and update.startswith("update")
+            and update[6:].isdigit()
+            and parts[2] in UPDATE_STOP_STAGES
+        )
+    else:
+        ok = False
+    if not ok:
         raise SystemExit(
-            f"--stop-after must be {'|'.join(STOP_PHASES)} or "
-            f"iter<k>.<{'|'.join(STOP_STAGES)}>, got {value!r}"
+            f"--stop-after must be {'|'.join(STOP_PHASES)}, "
+            f"iter<k>.<{'|'.join(STOP_STAGES)}> or "
+            f"iter<k>.update<j>.<{'|'.join(UPDATE_STOP_STAGES)}>, got {value!r}"
         )
     return value
 

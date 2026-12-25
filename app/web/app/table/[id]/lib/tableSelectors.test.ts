@@ -21,6 +21,8 @@ const lookup: Record<string, string> = {
   "11": "CALL AH UNDER",
   "12": "ALONE",
   "13": "JD PARTNER",
+  "8": "CALL 10H",
+  "113": "CALL KH",
 };
 
 describe("buildCallOptions", () => {
@@ -39,6 +41,18 @@ describe("buildCallOptions", () => {
         label: "JD PARTNER",
         code: "JD",
         display: "Jack of Diamonds",
+      },
+    ]);
+  });
+
+  it("names a called 10 or King by its card", () => {
+    expect(buildCallOptions([8, 113], lookup)).toEqual([
+      { actionId: 8, label: "CALL 10H", code: "10H", display: "10 of Hearts" },
+      {
+        actionId: 113,
+        label: "CALL KH",
+        code: "KH",
+        display: "King of Hearts",
       },
     ]);
   });

@@ -25,6 +25,11 @@ them. Two kinds of source feed it:
 
     uv run python -m sheepshead.research.build_panel_reference
 
+A program directory whose ``config.json`` names a recipe labels its
+policy-iteration and release rows with it: 202611_recall_v2 has a theta_1
+under 2.0 (archived in ``pi_archive_2.0/``) and another under 2.1, read
+into the same run directory.
+
 Rows are distinct per (agent, panel, deal hash), so the same agent read on
 both seat draws appears twice; pair only rows that share a ``deal_hash``.
 Missing sources are reported and skipped so the table can be rebuilt while
@@ -35,6 +40,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -213,39 +219,77 @@ def sources() -> list[Source]:
 class RunTable:
     """A directory's ``panel_reads.csv``. Program points (``seed``,
     ``boot<N>``, ``gen<G>``, ``iter<K>``, ``final``) are named after
-    ``agent_prefix``; any other point is the agent name as it stands."""
+    ``agent_prefix``, with the recipe its ``config.json`` names on
+    ``iter``/``final`` points; any other point is the agent name as it
+    stands. ``phases``, when given, keeps only those program phases (an
+    archive's copy of a table also lists the shared phases' reads)."""
 
     directory: Path
     agent_prefix: str
     lineage: str
+    phases: tuple[str, ...] | None = None
+
+    def recipe(self) -> str | None:
+        config = self.directory / "config.json"
+        if not config.exists():
+            return None
+        return json.loads(config.read_text()).get("recipe")
+
+    def handoff_episodes(self) -> int | None:
+        """The league episodes behind the run's policy iteration: its
+        handoff generation's, as a league generation row counts them. The
+        iteration and release rows carry it, as the fresh run's do."""
+        state = self.directory / "state.json"
+        if not state.exists():
+            return None
+        handoff = json.loads(state.read_text()).get("league", {}).get("handoff")
+        return None if not handoff else int(handoff["generation"]) * 1_000_000
 
 
 V2_RUN = Path("runs/202611_recall_v2/program")
+V2_ARCHIVE = Path("runs/202611_recall_v2/pi_archive_2.0/program")
+V2_LINEAGE = "perceiver-recall-v2 (202611_recall_v2)"
 
 
 def run_tables() -> list[RunTable]:
-    return [
+    tables = [
         RunTable(
             Path("runs/202609_recall_rc/panel_rereads_202611"),
             "202609_recall_rc",
             "perceiver-recall (fresh run 202609_recall_rc)",
         ),
-        RunTable(V2_RUN, "202611_recall_v2", "perceiver-recall-v2 (202611_recall_v2)"),
+        RunTable(V2_RUN, "202611_recall_v2", V2_LINEAGE),
+    ]
+    if V2_ARCHIVE.exists():  # 2.0's policy iteration, once 2.1 is adopted
+        tables.append(RunTable(V2_ARCHIVE, "202611_recall_v2", V2_LINEAGE, ("iter",)))
+    return [
+        *tables,
         RunTable(Path("runs/reference_panels"), "", "reference checkpoint"),
     ]
 
 
-def _describe(point: str) -> tuple[str | None, int | None]:
+def _phase(point: str) -> str | None:
+    if point in ("seed", "final"):
+        return point
+    for phase in ("boot", "gen", "iter"):
+        if point.startswith(phase) and point[len(phase) :].isdigit():
+            return phase
+    return None
+
+
+def _describe(point: str, recipe: str | None = None) -> tuple[str | None, int | None]:
     """A program point's agent suffix and league episodes; (None, None) for
-    a point that is not a program phase."""
+    a point that is not a program phase. ``recipe`` labels the points that
+    are the recipe's own (policy iteration and the release)."""
+    tag = f"{recipe} " if recipe else ""
     if point == "seed":
         return "bootstrap seed", 0
     if point == "final":
-        return "release", None
+        return f"{tag}release", None
     for phase, fmt in (
         ("boot", lambda n: (f"bootstrap {n // 1000}k", 0)),
         ("gen", lambda n: (f"league gen {n}", n * 1_000_000)),
-        ("iter", lambda n: (f"iteration {n} (theta_{n})", None)),
+        ("iter", lambda n: (f"{tag}iteration {n} (theta_{n})", None)),
     ):
         if point.startswith(phase) and point[len(phase) :].isdigit():
             return fmt(int(point[len(phase) :]))
@@ -254,8 +298,13 @@ def _describe(point: str) -> tuple[str | None, int | None]:
 
 def table_rows(t: RunTable) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
+    recipe, handoff = t.recipe(), t.handoff_episodes()
     for r in read_panel_reads(t.directory / TABLE_NAME):
-        suffix, episodes = _describe(r["point"])
+        if t.phases is not None and _phase(r["point"]) not in t.phases:
+            continue
+        suffix, episodes = _describe(r["point"], recipe)
+        if _phase(r["point"]) in ("iter", "final"):
+            episodes = handoff
         if suffix is None or not t.agent_prefix:
             agent, episodes = r["point"], None
         else:

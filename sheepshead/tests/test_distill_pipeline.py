@@ -6,8 +6,10 @@ loss masking and the retention anchor's zero-gradient-at-init property are
 tested on real generated corpora with the same agent that produced them.
 """
 
+import copy
 import random
 
+import numpy as np
 import pytest
 import torch
 
@@ -34,6 +36,7 @@ from sheepshead.training.policy_iteration import (
     flat_channels,
     kd_kl,
     store_episodes,
+    student_regret,
 )
 
 
@@ -155,6 +158,141 @@ def test_unsearched_play_is_no_loss_not_retention():
     assert all(e["anchor_probs"] is not None for e in play_rows)
 
 
+def _leaster_searched_game(agent, game_idx):
+    return as_targeted(generate_game(agent, game_idx, search_leasters=True)["episodes"])
+
+
+def test_refreshing_with_the_player_reproduces_its_anchors():
+    """Retention anchors recomputed from the network that played the chunk
+    are the anchors it stored (episode openings, zero memory)."""
+    agent = fresh_agent()
+    episodes = []
+    for g in (3, 4, 5):
+        episodes += _leaster_searched_game(agent, g)
+    stored = {
+        id(ev): list(ev["anchor_probs"])
+        for ep in episodes
+        for ev in ep
+        if ev["kind"] == "action" and ev.get("distill_set") == "retention"
+    }
+    assert stored
+    stats = policy_iteration.refresh_retention_anchors(agent, episodes)
+    assert sum(v["rows"] for v in stats.values()) == len(stored)
+    assert set(stats) <= {"pick", "partner", "bury"}
+    for ep in episodes:
+        for ev in ep:
+            if id(ev) in stored:
+                assert ev["anchor_probs"] == pytest.approx(stored[id(ev)], abs=1e-5)
+
+
+def test_refreshing_with_another_network_moves_only_the_retention_anchors():
+    played_by = fresh_agent()
+    episodes = _leaster_searched_game(played_by, 3)
+    before = copy.deepcopy(episodes)
+    other = fresh_agent()
+    with torch.no_grad():
+        for prm in other.actor.parameters():
+            prm.add_(0.05 * torch.randn_like(prm))
+    policy_iteration.refresh_retention_anchors(other, episodes)
+    moved = 0
+    for ep_new, ep_old in zip(episodes, before):
+        for new, old in zip(ep_new, ep_old):
+            retention = (
+                new["kind"] == "action" and new.get("distill_set") == "retention"
+            )
+            assert new.keys() == old.keys()
+            for key in new:
+                if retention and key == "anchor_probs":
+                    moved += new[key] != pytest.approx(old[key], abs=1e-6)
+                else:
+                    assert _equal(new[key], old[key]), key
+    assert moved > 0
+
+
+def _retention_anchors(episodes) -> list:
+    return [
+        ev["anchor_probs"]
+        for ep in episodes
+        for ev in ep
+        if ev["kind"] == "action" and ev.get("distill_set") == "retention"
+    ]
+
+
+def test_refreshing_in_chunks_matches_one_batch():
+    """Chunks of two episodes cross several boundaries, mid-game included,
+    and give the anchors and per-head statistics of one batch."""
+    played_by = fresh_agent()
+    episodes = []
+    for g in (3, 4, 5):
+        episodes += _leaster_searched_game(played_by, g)
+    other = fresh_agent()
+    with torch.no_grad():
+        for prm in other.actor.parameters():
+            prm.add_(0.05 * torch.randn_like(prm))
+    whole, chunked = copy.deepcopy(episodes), copy.deepcopy(episodes)
+    one = policy_iteration.refresh_retention_anchors(other, whole, chunk=len(whole))
+    many = policy_iteration.refresh_retention_anchors(other, chunked, chunk=2)
+    assert one.keys() == many.keys()
+    for head in one:
+        assert many[head]["rows"] == one[head]["rows"]
+        assert many[head]["kl_refreshed_stored"] == pytest.approx(
+            one[head]["kl_refreshed_stored"], rel=1e-6
+        )
+    a, b = _retention_anchors(whole), _retention_anchors(chunked)
+    assert len(a) == len(b) > 0
+    for x, y in zip(a, b):
+        assert y == pytest.approx(x, abs=1e-6)
+    assert a != _retention_anchors(episodes)
+
+
+def test_a_refused_corpus_leaves_every_anchor_as_stored():
+    """The refusal comes before any chunk is refreshed: a bad row in the
+    last episode leaves the first chunks' anchors untouched."""
+    agent = fresh_agent()
+    episodes = _leaster_searched_game(agent, 3)
+    with torch.no_grad():
+        for prm in agent.actor.parameters():
+            prm.add_(0.05 * torch.randn_like(prm))
+    play = next(
+        ev
+        for ev in episodes[-1]
+        if ev["kind"] == "action"
+        and len(ev["valid_actions"]) > 1
+        and all(ACTIONS[a - 1].startswith("PLAY ") for a in ev["valid_actions"])
+    )
+    play["distill_set"] = "retention"
+    stored = copy.deepcopy(_retention_anchors(episodes))
+    with pytest.raises(SystemExit, match="retention row comes after a play"):
+        policy_iteration.refresh_retention_anchors(agent, episodes, chunk=1)
+    assert _retention_anchors(episodes) == stored
+
+
+def _equal(a, b) -> bool:
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(_equal(a[k], b[k]) for k in a)
+    if isinstance(a, (list, tuple)):
+        return len(a) == len(b) and all(_equal(x, y) for x, y in zip(a, b))
+    if isinstance(a, np.ndarray):
+        return np.array_equal(a, b)
+    return a == b
+
+
+def test_a_play_row_marked_retention_is_refused():
+    agent = fresh_agent()
+    episodes = _leaster_searched_game(agent, 3)
+    play = next(
+        ev
+        for ep in episodes
+        for ev in ep
+        if ev["kind"] == "action"
+        and len(ev["valid_actions"]) > 1
+        and all(ACTIONS[a - 1].startswith("PLAY ") for a in ev["valid_actions"])
+    )
+    play["distill_set"] = "retention"
+    with pytest.raises(SystemExit, match="retention row comes after a play"):
+        policy_iteration.refresh_retention_anchors(agent, episodes)
+
+
 # --------------------------------------------------------------------------- #
 # Trainer: channel alignment, loss masking, zero-gradient anchors
 # --------------------------------------------------------------------------- #
@@ -192,7 +330,7 @@ def test_channel_alignment_and_loss_masking():
     as_targeted(res["episodes"])
     with torch.no_grad():
         minibatch, forward, flat, dchan = _store_and_batch(agent, res["episodes"])
-        set_flat, weight_flat, anchor_flat = dchan
+        set_flat, weight_flat, anchor_flat, _ = dchan
 
         src = [e for ep in res["episodes"] for e in ep if e["kind"] == "action"]
         # Row counts per partition match the source events exactly.
@@ -235,6 +373,79 @@ def test_channel_alignment_and_loss_masking():
         # from THIS agent's own act() calls, and the replayed unroll
         # reproduces them — the retention KL starts ~0.
         assert stats["retention_kl"] < 1e-3
+
+
+def test_student_regret_reads_only_the_legal_set():
+    """sum_a pi(a) (Q_max - Q(a)): an illegal action neither takes mass
+    nor sets Q_max, however high its Q."""
+    logits = torch.tensor([[0.0, 0.0, -1e8], [50.0, 0.0, -1e8]])
+    q = torch.tensor([[1.0, 0.0, 5.0], [1.0, 0.0, 5.0]])
+    regret = student_regret(logits, q)
+    assert regret[0].item() == pytest.approx(0.5)
+    assert regret[1].item() == pytest.approx(0.0, abs=1e-6)
+
+
+def test_search_q_channel_carries_the_legal_q():
+    """Targeted rows carry their search Q on the legal set, in order."""
+    agent = fresh_agent()
+    res = generate_game(agent, game_idx=3)
+    as_targeted(res["episodes"])
+    with torch.no_grad():
+        _, _, _, dchan = _store_and_batch(agent, res["episodes"])
+    tg = dchan.set == SET_CODES["targeted"]
+    src = [
+        e
+        for ep in res["episodes"]
+        for e in ep
+        if e["kind"] == "action" and e.get("distill_set") == "targeted"
+    ]
+    assert src
+    for row, ev in zip(dchan.search_q[tg], src, strict=True):
+        valid = sorted(ev["valid_actions"])
+        assert row[[a - 1 for a in valid]].tolist() == pytest.approx(ev["search_q"])
+
+
+def test_expected_q_term():
+    """--q-weight adds q_weight * E_pi[Q_max - Q] / eta per targeted row to
+    the CE, leaving the CE itself unchanged."""
+    agent = fresh_agent()
+    res = generate_game(agent, game_idx=3)
+    as_targeted(res["episodes"])
+    with torch.no_grad():
+        minibatch, forward, flat, dchan = _store_and_batch(agent, res["episodes"])
+        tg = dchan.set == SET_CODES["targeted"]
+        args = _trainer_args(q_weight=0.5)
+        plain = distill_losses(agent, minibatch, forward, flat, dchan, _trainer_args())
+        with_q = distill_losses(agent, minibatch, forward, flat, dchan, args)
+        miss = student_regret(flat.logits_flat[tg], dchan.search_q[tg])
+    assert "expected_miss" not in plain[1]
+    assert with_q[1]["expected_miss"] == pytest.approx(float(miss.mean()))
+    assert with_q[1]["target_ce"] == pytest.approx(plain[1]["target_ce"])
+    extra = args.lambda_ce * 0.5 / args.eta * float(miss.mean())
+    assert float(with_q[0]) - float(plain[0]) == pytest.approx(extra, rel=1e-4)
+
+
+def test_cosine_schedule_steps_the_rate():
+    assert policy_iteration.cosine_scale(0.0) == 1.0
+    assert policy_iteration.cosine_scale(0.5) == pytest.approx(0.5)
+    assert policy_iteration.cosine_scale(1.0) == pytest.approx(0.0)
+    agent = fresh_agent()
+    episodes = []
+    for g in range(10, 14):
+        episodes.extend(as_targeted(generate_game(agent, game_idx=g)["episodes"]))
+    args = _trainer_args(batch_segments=4, buffer_episodes=8)
+    seen = []
+
+    def lr_at(frac):
+        seen.append(frac)
+        agent.set_learning_rates(actor_lr=1e-3 * policy_iteration.cosine_scale(frac))
+
+    _, steps = policy_iteration.run_epoch(agent, episodes, args, True, lr_at=lr_at)
+    assert len(seen) == steps > 1
+    assert seen[0] == 0.0 and all(0.0 <= f < 1.0 for f in seen)
+    assert seen == sorted(seen)
+    lr = agent.actor_optimizer.param_groups[0]["lr"]
+    assert lr == pytest.approx(1e-3 * policy_iteration.cosine_scale(seen[-1]))
 
 
 def test_convention_telemetry_rates():

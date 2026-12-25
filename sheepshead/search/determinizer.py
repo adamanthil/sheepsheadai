@@ -4,12 +4,20 @@ A deal is consistent with everything the observer knows: its own cards, how
 many cards each seat holds, and what the plays so far give away. Replaying the
 hand's public record in it is legal at every step (``test_determinizer``).
 
+Deals are not drawn equally often: a seat that has shown a void leaves more
+of the other cards to the seats after it, and the called card goes to any
+seat that may hold it with the same chance however much room each has. Each
+deal therefore carries ``log_q``, the log of the probability of the draws
+that dealt it. A world weighted by ``exp(-log_q)`` counts as if every deal
+consistent with the record were equally likely (``world_pool``).
+
 Determinization for imperfect-information search: Cowling, Powley & Whitehouse,
 "Information Set Monte Carlo Tree Search," IEEE TCIAIG 4(2), 2012.
 """
 
 from __future__ import annotations
 
+import math
 from itertools import permutations
 from typing import TypedDict
 
@@ -18,6 +26,7 @@ from sheepshead.game import (
     PARTNER_BY_CALLED_ACE,
     UNDER_TOKEN,
     Game,
+    cards_a_call_proves_held,
     filter_by_suit,
     get_callable_cards,
     get_card_suit,
@@ -33,6 +42,9 @@ class Deal(TypedDict):
     blind: list[str]
     bury: list[str]  # the picker's; empty without one
     under_card: str | None
+    # The log-probability of the draws that dealt it, leaving out factors
+    # that are the same for every deal of the decision.
+    log_q: float
 
 
 class NoConsistentDeal(Exception):
@@ -48,7 +60,9 @@ class Determinizer:
     * the called card's holder must play it when its suit is led, and may lead
       no other card of that suit;
     * the picker may not throw off its last card of the called suit before
-      that suit is led."""
+      that suit is led;
+    * a 10 or King call proves the picker held every fail ace (and, for a
+      King, every fail 10)."""
 
     def __init__(self, game: Game, observer: int, max_tries: int = 2000):
         self._game = game
@@ -71,6 +85,18 @@ class Determinizer:
             and not game.partner
             and game.called_card in self._unseen
             else None
+        )
+        # The unseen cards the call proves were among the picker's eight.
+        self._picker_proven = (
+            [
+                card
+                for card in cards_a_call_proves_held(game.called_card)
+                if card in self._unseen
+            ]
+            if game.partner_mode_flag == PARTNER_BY_CALLED_ACE
+            and game.picker
+            and game.picker != observer
+            else []
         )
 
     def deal(self, rng) -> Deal:
@@ -190,23 +216,20 @@ class Determinizer:
         return known
 
     @staticmethod
-    def _draw_avoiding(pool, need, void_suits):
-        """Pull ``need`` cards from ``pool`` (in order) whose suit is not in
-        ``void_suits``. Returns (drawn, remaining), or (None, pool) if ``pool``
-        cannot supply enough void-respecting cards."""
-        drawn, rest = [], []
-        for card in pool:
-            if len(drawn) < need and get_card_suit(card) not in void_suits:
-                drawn.append(card)
-            else:
-                rest.append(card)
-        if len(drawn) < need:
-            return None, pool
-        return drawn, rest
+    def _draw(rng, pool, need, void_suits):
+        """``need`` cards of ``pool`` whose suit is not in ``void_suits``, every
+        such set equally likely. Returns (drawn, the rest of the pool, the log
+        of the number of such sets), or None if too few cards are eligible."""
+        eligible = [card for card in pool if get_card_suit(card) not in void_suits]
+        if len(eligible) < need:
+            return None
+        drawn = rng.sample(eligible, need)
+        rest = [card for card in pool if card not in drawn]
+        return drawn, rest, math.log(math.comb(len(eligible), need))
 
     def _prepick_deal(self, rng) -> Deal:
         """Nobody has picked: nothing has been played or called, so every
-        split of the unseen cards is possible."""
+        split of the unseen cards is possible, and equally likely."""
         unseen = self._unseen[:]
         rng.shuffle(unseen)
         initial_hands = {self._observer: self._observer_hand[:]}
@@ -220,36 +243,45 @@ class Determinizer:
             blind=unseen[start : start + 2],
             bury=[],
             under_card=None,
+            log_q=0.0,
         )
 
     def _leaster_attempt(self, rng) -> Deal | None:
         """Everyone passed: no picker, call or bury. The blind sits face down."""
         pool = self._unseen[:]
-        rng.shuffle(pool)
+        log_q = 0.0
         dealt = {}
         for seat in self._seats:
-            dealt[seat], pool = self._draw_avoiding(
-                pool, self._counts[seat], self.voids[seat]
-            )
-            if dealt[seat] is None:
+            draw = self._draw(rng, pool, self._counts[seat], self.voids[seat])
+            if draw is None:
                 return None
+            dealt[seat], pool, log_sets = draw
+            log_q -= log_sets
         if len(pool) != 2:
             return None
+        rng.shuffle(pool)
         initial_hands = {
             seat: self._played_by[seat] + cards for seat, cards in dealt.items()
         }
         initial_hands[self._observer] = self._observer_hand[:]
-        return Deal(initial_hands=initial_hands, blind=pool, bury=[], under_card=None)
+        return Deal(
+            initial_hands=initial_hands,
+            blind=pool,
+            bury=[],
+            under_card=None,
+            log_q=log_q,
+        )
 
     def _picked_attempt(self, rng) -> Deal | None:
-        """One shuffle, split between the hidden hands and the picker's
-        discards. None if it breaks a constraint."""
+        """The hidden hands drawn seat by seat, what is left being the
+        picker's discards. None if it breaks a constraint."""
         game, picker = self._game, self._game.picker
         called = self._hidden_called_card
         pool = self._unseen[:]
-        rng.shuffle(pool)
+        log_q = 0.0
 
-        # Place the hidden called card with one eligible secret partner.
+        # Place the hidden called card with one eligible secret partner. Every
+        # deal pays the same 1 / len(candidates), left out of log_q.
         forced = {}
         if called is not None:
             candidates = [
@@ -265,16 +297,31 @@ class Determinizer:
             forced[rng.choice(candidates)] = called
             pool.remove(called)
 
+        # Cards the call proves the picker held sit out the other seats'
+        # draws, then join the picker's: its hand or its discards. Waiting
+        # for rejection to put them there fails nearly every try after a
+        # King call (all six aces and 10s).
+        proven = self._picker_proven
+        seats = self._seats
+        if proven:
+            pool = [card for card in pool if card not in proven]
+            seats = [seat for seat in seats if seat != picker] + [picker]
+
         # Deal each hidden seat its current hand, respecting voids.
         dealt = {}
-        for seat in self._seats:
+        for seat in seats:
+            if proven and seat == picker:
+                pool = pool + proven
             seeded = [forced[seat]] if seat in forced else []
-            drawn, pool = self._draw_avoiding(
-                pool, self._counts[seat] - len(seeded), self.voids[seat]
+            draw = self._draw(
+                rng, pool, self._counts[seat] - len(seeded), self.voids[seat]
             )
-            if drawn is None:
+            if draw is None:
                 return None
+            drawn, pool, log_sets = draw
+            log_q -= log_sets
             dealt[seat] = seeded + drawn
+        rng.shuffle(pool)
 
         initial_hands = {
             seat: self._played_by[seat] + cards for seat, cards in dealt.items()
@@ -289,6 +336,7 @@ class Determinizer:
                 blind=list(game.blind),
                 bury=list(game.bury),
                 under_card=under_card,
+                log_q=log_q,
             )
 
         # What is left is the picker's discards.
@@ -309,7 +357,11 @@ class Determinizer:
         blind = rng.sample(eight, 2)
         initial_hands[picker] = [card for card in eight if card not in blind]
         return Deal(
-            initial_hands=initial_hands, blind=blind, bury=bury, under_card=under
+            initial_hands=initial_hands,
+            blind=blind,
+            bury=bury,
+            under_card=under,
+            log_q=log_q,
         )
 
     def _call_legal(self, eight) -> bool:

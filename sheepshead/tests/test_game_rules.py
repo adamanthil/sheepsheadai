@@ -14,6 +14,7 @@ These are the regression guards for refactors of ``sheepshead.py``:
 * Branch tests cover the under-call play rules that random playouts rarely hit.
 """
 
+import random
 import sys
 
 import numpy as np
@@ -24,6 +25,7 @@ from sheepshead.game import (
     ACTIONS,
     CALLED_10S,
     CALLED_ACES,
+    CALLED_KINGS,
     CALLED_PARTNER_CARDS,
     DECK,
     DECK_IDS,
@@ -32,6 +34,8 @@ from sheepshead.game import (
     TRUMP,
     UNDER_CARD_ID,
     UNDER_TOKEN,
+    called_card_takes_suit,
+    cards_a_call_proves_held,
     filter_by_suit,
     get_callable_cards,
     get_card_points,
@@ -40,6 +44,7 @@ from sheepshead.game import (
     get_playable_called_picker_cards,
     get_trick_points,
     get_trick_winner,
+    turns,
 )
 from sheepshead.tests.game_test_utils import (
     act,
@@ -73,7 +78,8 @@ class TestFrozenContracts:
 
     def test_action_space_frozen(self):
         # 4 fixed + 9 calls + 32 UNDER + 32 BURY + 33 PLAY (incl. PLAY UNDER)
-        assert len(ACTIONS) == 110
+        # + 3 King calls, added last (test_action_table_pin)
+        assert len(ACTIONS) == 113
         assert ACTIONS[:4] == ["PICK", "PASS", "ALONE", "JD PARTNER"]
         assert ACTIONS[4:10] == [f"CALL {c}" for c in CALLED_PARTNER_CARDS]
         assert ACTIONS[10:13] == [f"CALL {c} UNDER" for c in ["AC", "AS", "AH"]]
@@ -81,6 +87,7 @@ class TestFrozenContracts:
         assert ACTIONS[45:77] == [f"BURY {c}" for c in DECK]
         assert ACTIONS[77:109] == [f"PLAY {c}" for c in DECK]
         assert ACTIONS[109] == f"PLAY {UNDER_TOKEN}"
+        assert ACTIONS[110:] == [f"CALL {c}" for c in CALLED_KINGS]
 
     def test_action_id_bijection(self):
         assert ACTION_IDS["PICK"] == 1
@@ -159,12 +166,35 @@ class TestTrickWinner:
 
     def test_called_10_takes_suit_over_ace(self):
         trick = ["AH", "10H", "9H", "8H", "7H"]
-        assert get_trick_winner(trick, "H", is_called_10_suit=True) == 2
-        # Without the called-10 rule the ace wins.
-        assert get_trick_winner(trick, "H", is_called_10_suit=False) == 1
+        assert get_trick_winner(trick, "H", suit_taker="10H") == 2
+        # Without the called-card rule the ace wins.
+        assert get_trick_winner(trick, "H") == 1
 
     def test_trump_still_beats_called_10(self):
-        assert get_trick_winner(["AH", "10H", "7D", "8H", "9H"], "H", True) == 3
+        assert get_trick_winner(["AH", "10H", "7D", "8H", "9H"], "H", "10H") == 3
+
+    def test_suit_taker_only_counts_in_its_own_suit(self):
+        # A taker of another suit is just an off-suit fail card.
+        assert get_trick_winner(["7H", "10S", "8H", "9S", "KS"], "H", "10S") == 3
+
+
+class TestCalledCardTakesSuit:
+    def test_the_first_time_its_suit_is_led(self):
+        assert called_card_takes_suit("10H", False, "H") == "10H"
+        assert called_card_takes_suit("KC", False, "C") == "KC"
+
+    def test_not_once_the_suit_has_been_played(self):
+        assert called_card_takes_suit("10H", True, "H") is None
+
+    def test_not_on_another_suit_or_trump(self):
+        assert called_card_takes_suit("10H", False, "S") is None
+        assert called_card_takes_suit("10H", False, "T") is None
+        assert called_card_takes_suit(None, False, "H") is None
+
+    def test_a_called_ace_wins_its_suit_either_way(self):
+        trick = ["9C", "AC", "10C", "KC", "7C"]
+        taker = called_card_takes_suit("AC", False, "C")
+        assert get_trick_winner(trick, "C", taker) == get_trick_winner(trick, "C") == 2
 
 
 # ---------------------------------------------------------------------------
@@ -193,6 +223,51 @@ class TestCallableCards:
     def test_all_aces_held_falls_back_to_10s(self):
         hand = ["AC", "AS", "AH", "QC", "QS", "JD", "7D", "8D"]
         assert get_callable_cards(hand) == CALLED_10S
+
+    def test_a_held_10_is_never_callable(self):
+        aces = ["AC", "AS", "AH"]
+        assert get_callable_cards([*aces, "10C", "QC", "QS", "JD", "7D"]) == [
+            "10S",
+            "10H",
+        ]
+        assert get_callable_cards([*aces, "10C", "10H", "QC", "QS", "JD"]) == ["10S"]
+
+    def test_every_ace_and_10_held_falls_back_to_kings(self):
+        held = ["AC", "AS", "AH", "10C", "10S", "10H"]
+        assert get_callable_cards([*held, "QC", "JD"]) == CALLED_KINGS
+        assert get_callable_cards([*held, "KC", "QC"]) == ["KS", "KH"]
+        # Two Kings is the most the other two cards can be.
+        assert get_callable_cards([*held, "KC", "KH"]) == ["KS"]
+
+    def test_no_eight_card_hand_lacks_a_call(self):
+        """Every way of holding all three aces leaves a call that is not in
+        the hand: the 10s and Kings are the only fallbacks."""
+        from itertools import combinations
+
+        aces = ["AC", "AS", "AH"]
+        rest = [c for c in DECK if c not in aces]
+        for five in combinations(rest, 5):
+            hand = [*aces, *five]
+            calls = get_callable_cards(hand)
+            assert calls and not set(calls) & set(hand)
+
+    def test_a_call_proves_only_cards_its_hand_held(self):
+        """What a call proves the picker held (used to deal search worlds) is
+        in every hand that can make it, and nothing for an ace call."""
+        rng = random.Random(0)
+        aces = ["AC", "AS", "AH"]
+        tens = ["10C", "10S", "10H"]
+        rest = [c for c in DECK if c not in aces + tens]
+        for _ in range(3000):
+            hand = rng.sample(DECK, 8)
+            if rng.random() < 0.5:  # many three-ace hands, some with the 10s
+                extra = tens if rng.random() < 0.3 else []
+                hand = aces + extra + rng.sample(rest, 5 - len(extra))
+            for call in get_callable_cards(hand):
+                card = call.split()[0]
+                proven = cards_a_call_proves_held(card)
+                assert set(proven) <= set(hand)
+                assert bool(proven) == (card not in CALLED_ACES)
 
     def test_pure_trump_hand_gets_all_unders(self):
         hand = ["QC", "QS", "QH", "QD", "JC", "JS", "JH", "JD"]
@@ -417,7 +492,61 @@ class TestUnderCallBranches:
 
 
 # ---------------------------------------------------------------------------
-# Observation dict contract
+# King calls: random games from every fail ace and 10
+# ---------------------------------------------------------------------------
+class TestKingCallGames:
+    HELD = ["AC", "AS", "AH", "10C", "10S", "10H"]
+
+    def test_random_games_keep_the_rules(self):
+        """Seat 1 is dealt every fail ace and 10 and picks; the rest of the
+        deck is dealt at random and every seat plays a random legal action.
+        The calls are the Kings seat 1 lacks; the King takes the first trick
+        of its suit unless it is trumped; the hand accounts for 120 points
+        and the scores sum to zero."""
+        rest = [c for c in DECK if c not in self.HELD]
+        kings_called = 0
+        for seed in range(300):
+            rng = random.Random(seed)
+            cards = rest[:]
+            rng.shuffle(cards)
+            hands = [self.HELD] + [cards[6 * i : 6 * i + 6] for i in range(4)]
+            game = make_game(hands, cards[24:])
+            act(game, 1, "PICK")
+            picker_hand = game.players[0].hand
+            assert valid_action_names(game, 1) - {"ALONE"} == {
+                f"CALL {k}" for k in CALLED_KINGS if k not in picker_hand
+            }
+            holder = 0
+            for player, valid in turns(game):
+                action = rng.choice(sorted(valid))
+                if ACTION_LOOKUP[action].startswith("CALL "):
+                    called = ACTION_LOOKUP[action][5:]
+                    holder = next(p.position for p in game.players if called in p.hand)
+                    kings_called += 1
+                player.act(action)
+            assert game.is_done()
+            points = sum(game.points_taken) + get_trick_points(game.bury)
+            assert points == 120
+            assert sum(p.get_score() for p in game.players) == 0
+            if holder:
+                self._king_took_its_first_trick(game, holder)
+        assert kings_called > 200
+
+    @staticmethod
+    def _king_took_its_first_trick(game, holder):
+        # Playing the King reveals its holder, whether or not its suit
+        # was ever led (the last trick may fail it off).
+        assert game.partner == holder
+        suit = get_card_suit(game.called_card)
+        for t, cards in enumerate(game.history):
+            if get_card_suit(cards[game.leaders[t] - 1]) != suit:
+                continue
+            assert cards[holder - 1] == game.called_card
+            if not any(c in TRUMP for c in cards):
+                assert game.trick_winners[t] == holder
+            return
+
+
 # ---------------------------------------------------------------------------
 class TestStateDictContract:
     EXPECTED_KEYS = {

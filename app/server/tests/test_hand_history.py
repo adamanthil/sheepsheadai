@@ -99,7 +99,6 @@ CASES = [
     pytest.param(PARTNER_BY_CALLED_ACE, 1, id="called-ace-alone"),
     pytest.param(PARTNER_BY_CALLED_ACE, 6, id="picker-team-takes-nothing"),
     pytest.param(PARTNER_BY_CALLED_ACE, 16, id="leaster"),
-    pytest.param(PARTNER_BY_CALLED_ACE, 188, id="picker-is-partner"),
     pytest.param(PARTNER_BY_JD, 0, id="jd"),
     pytest.param(PARTNER_BY_JD, 1, id="jd-alone"),
     pytest.param(PARTNER_BY_JD, 6, id="jd-picker-holds-jd"),
@@ -134,8 +133,6 @@ async def test_seeds_still_reach_their_cases(db_app):
     assert game.partner == game.picker and "JD" not in game.bury
     game, _ = await _play_hand(pool, 7, PARTNER_BY_JD)
     assert game.partner == game.picker and "JD" in game.bury
-    game, _ = await _play_hand(pool, 188, PARTNER_BY_CALLED_ACE)
-    assert game.partner == game.picker and not game.alone_called
     game, _ = await _play_hand(pool, 21, PARTNER_BY_JD)
     assert not game.is_leaster and not game.get_final_picker_points()
     game, _ = await _play_hand(pool, 16, PARTNER_BY_CALLED_ACE)

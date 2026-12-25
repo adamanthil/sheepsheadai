@@ -10,8 +10,14 @@ theta_k corpus to a certified candidate.
              target_report.json.
     distill  PG-off supervised projection: --trunk-epochs at --lr
              (everything trains), then --head-epochs bilinear-only epochs
-             at --head-lr with the encoder frozen. Retention KL to theta_k
-             on the rows search did not label (the bidding heads); value /
+             at --head-lr with the encoder frozen. An epoch is a pass over
+             the current corpus's training episodes; with --replay-dirs
+             each phase draws that many episodes from the whole window,
+             in full shuffles back to back, the last cut short
+             (``pass_slices``). Retention KL to theta_k
+             on the rows search did not label (the bidding heads), the
+             replayed chunks' anchors refreshed from --ckpt in memory
+             (``refresh_retention_anchors``); value /
              aux / oracle regression on every row. Checkpoints + greedy
              probes per epoch; the candidate is the LAST epoch of the
              schedule (distill_best.json) — held-out target KL is logged
@@ -51,11 +57,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import random
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import numpy as np
 import torch
@@ -66,12 +75,16 @@ from sheepshead.agent.ppo import load_agent
 from sheepshead.eval.health_probe import greedy_health_probe, pooled_jd_reveal
 from sheepshead.game import ACTIONS, TRUMP
 from sheepshead.rewards import RETURN_SCALE
+from sheepshead.rl.atomic_files import write_json_atomically
 from sheepshead.rl.corpus_rows import (
     TARGETED_SUBDIR,
     load_shard,
     shard_paths,
     sorted_valid_to_dense,
 )
+from sheepshead.search.decisions import infer_head
+from sheepshead.search.seat_models import masked_actor_probs
+from sheepshead.training.distill_corpus import file_sha16
 from sheepshead.training.stage_args import default_of, parse
 
 # Rows per tilt batch in the target stage.
@@ -151,6 +164,125 @@ def load_episodes(corpus_dir: str) -> list:
     for p in shard_paths(corpus_dir):
         episodes.extend(load_shard(p)["episodes"])
     return episodes
+
+
+def load_games(corpus_dir: str) -> list[tuple[int, list]]:
+    """Every game of a corpus in shard order: its number and its five
+    per-seat episodes."""
+    games = []
+    for p in shard_paths(corpus_dir):
+        shard = load_shard(p)
+        numbers = game_indices_of(shard)[::5]
+        episodes = shard["episodes"]
+        games.extend((n, episodes[5 * i : 5 * i + 5]) for i, n in enumerate(numbers))
+    return games
+
+
+def held_out_games(paths: str) -> dict[str, set[int]]:
+    """The games each earlier distillation held out, by the real path of
+    the targeted corpus they came from (``holdout_games.json`` files,
+    separated like PATH)."""
+    held: dict[str, set[int]] = {}
+    for path in filter(None, paths.split(os.pathsep)):
+        with open(path) as f:
+            rec = json.load(f)
+        held.setdefault(os.path.realpath(rec["targeted"]), set()).update(rec["games"])
+    return held
+
+
+def window_episodes(corpus_dir: str, skip: dict[str, set[int]]) -> tuple[list, int]:
+    """A window corpus's episodes without the games ``skip`` names for it,
+    and how many games were left out."""
+    games = load_games(corpus_dir)
+    left_out = skip.get(os.path.realpath(corpus_dir), set())
+    kept = [ep for n, eps in games if n not in left_out for ep in eps]
+    return kept, len(games) - len(kept) // 5
+
+
+# Episodes refreshed per batch: one batch over a full window's 420,000
+# episodes peaked at a 39 GB footprint, for a step of about 40 s.
+REFRESH_CHUNK_EPISODES = 20_000
+
+
+def refresh_retention_anchors(
+    agent, episodes: list, chunk: int = REFRESH_CHUNK_EPISODES
+) -> dict:
+    """Recompute, in memory, the retention anchors of replayed episodes
+    from ``agent``: the network an update starts from. A replayed chunk was
+    played by an earlier policy, and the bidding heads have moved since
+    (a bidding phase between iterations, the updates' own drift); refreshed,
+    its retention rows hold bidding where it is now instead of pulling it
+    back. Files on disk and every other row are untouched.
+
+    Retention rows are bidding decisions (pick, partner, bury: leasters are
+    searched), which come before a seat's first play and first trick
+    observation, so each episode's prefix up to its last retention row is
+    encoded from zero memory, batched by step across up to ``chunk``
+    episodes at a time (each prefix starts from zero memory, so the chunks
+    are independent). A retention row after a play or observation row (a
+    corpus made without searched leasters) is refused, before any anchor
+    is rewritten. Returns per-head row counts and the mean
+    KL(refreshed || stored) per head over every row."""
+    prefixes = []
+    for ep in episodes:
+        last = max(
+            (
+                i
+                for i, ev in enumerate(ep)
+                if ev["kind"] == "action" and ev.get("distill_set") == "retention"
+            ),
+            default=-1,
+        )
+        if last < 0:
+            continue
+        for ev in ep[: last + 1]:
+            if ev["kind"] != "action" or infer_head(ev["valid_actions"]) == "play":
+                raise SystemExit(
+                    "a retention row comes after a play or trick observation: only "
+                    "bidding rows can be refreshed from an episode's opening (was "
+                    "the corpus made without --search-leasters?)"
+                )
+        prefixes.append(ep[: last + 1])
+    stats: dict[str, list[float]] = {}
+    for start in range(0, len(prefixes), chunk):
+        _refresh_prefixes(agent, prefixes[start : start + chunk], stats)
+    return {
+        head: {"rows": len(kls), "kl_refreshed_stored": float(np.mean(kls))}
+        for head, kls in sorted(stats.items())
+    }
+
+
+def _refresh_prefixes(agent, prefixes: list, stats: dict[str, list[float]]) -> None:
+    """Refresh the retention anchors of ``prefixes`` (episode openings) in
+    one batch per step, appending each row's KL(refreshed || stored) to
+    ``stats`` under its head."""
+    device = ppo_module.device
+    memory = torch.zeros(len(prefixes), agent.state_size, device=device)
+    with torch.no_grad():
+        for step in range(max((len(p) for p in prefixes), default=0)):
+            live = [i for i, p in enumerate(prefixes) if len(p) > step]
+            events = [prefixes[i][step] for i in live]
+            states = [ev["state"] for ev in events]
+            encoded = agent.encoder.encode_batch(
+                states, memory_in=memory[live], device=device
+            )
+            memory[live] = encoded["memory_out"]
+            valid = [ev["valid_actions"] for ev in events]
+            probs = masked_actor_probs(
+                agent, encoded, states, valid, agent.action_size, device
+            ).cpu()
+            for row, ev in enumerate(events):
+                if ev.get("distill_set") != "retention":
+                    continue
+                legal = sorted(ev["valid_actions"])
+                new = probs[row, [a - 1 for a in legal]].double().clamp(min=1e-12)
+                new = new / new.sum()
+                old = torch.tensor(ev["anchor_probs"], dtype=torch.float64).clamp(
+                    min=1e-12
+                )
+                kl = float((new * (new.log() - old.log())).sum())
+                stats.setdefault(infer_head(ev["valid_actions"]), []).append(kl)
+                ev["anchor_probs"] = [float(x) for x in new]
 
 
 def split_by_game(episodes: list, holdout_frac: float, seed: int) -> tuple[list, list]:
@@ -318,16 +450,14 @@ def stage_target(args: PolicyIterationArgs) -> dict:
                 "kl_p50": float(kl_prior[sub].median()),
                 "z_max_p50": float(z_abs[sub].median()),
             }
-    with open(os.path.join(out_dir, "manifest.json"), "w") as f:
-        json.dump(
-            {
-                **manifest,
-                "targeted_from": os.path.abspath(corpus_dir),
-                "policy_iteration_target": report,
-            },
-            f,
-            indent=2,
-        )
+    write_json_atomically(
+        os.path.join(out_dir, "manifest.json"),
+        {
+            **manifest,
+            "targeted_from": os.path.abspath(corpus_dir),
+            "policy_iteration_target": report,
+        },
+    )
     with open(os.path.join(args.out_dir, "target_report.json"), "w") as f:
         json.dump(report, f, indent=2)
     log(
@@ -369,9 +499,9 @@ def densify(probs, valid_actions, action_size: int) -> list:
 def store_episodes(agent, episodes: list) -> None:
     """Store corpus episodes into the agent's event buffer and annotate the
     stored action records with the distill channels (partition code, CE
-    weight, act-time anchor, telemetry class) and the supervised value
-    targets: return = final_score / RETURN_SCALE at every action row (MC
-    target, terminal gamma = 1)."""
+    weight, act-time anchor, search Q, telemetry class) and the supervised
+    value targets: return = final_score / RETURN_SCALE at every action row
+    (MC target, terminal gamma = 1)."""
     for ep in episodes:
         start = len(agent.events)
         agent.store_episode_events(ep)
@@ -387,6 +517,9 @@ def store_episodes(agent, episodes: list) -> None:
             rec["anchor_probs"] = densify(
                 src.get("anchor_probs"), src["valid_actions"], agent.action_size
             )
+            rec["search_q"] = densify(
+                src.get("search_q"), src["valid_actions"], agent.action_size
+            )
             ret = rec["final_return"] / RETURN_SCALE
             rec["return"] = ret
             rec["advantage"] = 0.0
@@ -394,17 +527,32 @@ def store_episodes(agent, episodes: list) -> None:
             rec["value_oracle"] = 0.0
 
 
-def flat_channels(agent, batch, kinds):
-    """(set_flat, weight_flat, anchor_flat) aligned with the agent's
-    ``_flatten_action_steps`` row order (same per-segment padding, same
-    is-action selection). Rows without an explicit weight get 1."""
+class DistillChannels(NamedTuple):
+    """The per-row distill channels, aligned with ``_flatten_action_steps``.
+
+    set: partition code; weight: the row's CE weight (``search_weight``, 1
+    if absent); anchor: theta_k's act-time policy, dense; search_q: the
+    committee's pooled Q, dense (zero off the legal set and on unsearched
+    rows)."""
+
+    set: torch.Tensor
+    weight: torch.Tensor
+    anchor: torch.Tensor
+    search_q: torch.Tensor
+
+
+def flat_channels(agent, batch, kinds) -> DistillChannels:
+    """The distill channels aligned with the agent's ``_flatten_action_steps``
+    row order (same per-segment padding, same is-action selection). Rows
+    without an explicit weight get 1."""
     device = ppo_module.device
+    zeros = [0.0] * agent.action_size
     lengths = []
-    set_list, weight_list, anchor_list, is_act_list = [], [], [], []
+    set_list, weight_list, anchor_list, q_list, is_act_list = [], [], [], [], []
     for seg_start, seg_end in batch:
         ev_range = range(seg_start, seg_end + 1)
         lengths.append(seg_end - seg_start + 1)
-        sets, weights, anchors, is_act = [], [], [], []
+        sets, weights, anchors, qs, is_act = [], [], [], [], []
         for i in ev_range:
             ev = agent.events[i]
             action = kinds[i] == "action"
@@ -414,23 +562,41 @@ def flat_channels(agent, batch, kinds):
             weights.append(float(w) if w is not None else 1.0)
             anchor = ev.get("anchor_probs") if action else None
             anchors.append(
-                torch.tensor(
-                    anchor or [0.0] * agent.action_size,
-                    dtype=torch.float32,
-                    device=device,
-                )
+                torch.tensor(anchor or zeros, dtype=torch.float32, device=device)
             )
+            q = ev.get("search_q") if action else None
+            qs.append(torch.tensor(q or zeros, dtype=torch.float32, device=device))
         set_list.append(torch.tensor(sets, dtype=torch.float32, device=device))
         weight_list.append(torch.tensor(weights, dtype=torch.float32, device=device))
         anchor_list.append(torch.stack(anchors, dim=0))
+        q_list.append(torch.stack(qs, dim=0))
         is_act_list.append(torch.tensor(is_act, dtype=torch.bool, device=device))
     pad = agent._pad_to_bt
     flat_mask = pad(is_act_list, lengths, False).view(-1)
-    set_flat = pad(set_list, lengths, 0.0).view(-1)[flat_mask]
-    weight_flat = pad(weight_list, lengths, 1.0).view(-1)[flat_mask]
-    anchor_bt = pad(anchor_list, lengths, 0.0)
-    anchor_flat = anchor_bt.view(-1, anchor_bt.size(-1))[flat_mask]
-    return set_flat, weight_flat, anchor_flat
+
+    def per_row(tensors: list, fill: float) -> torch.Tensor:
+        bt = pad(tensors, lengths, fill)
+        if bt.dim() == 3:
+            return bt.view(-1, bt.size(-1))[flat_mask]
+        return bt.view(-1)[flat_mask]
+
+    return DistillChannels(
+        set=per_row(set_list, 0.0),
+        weight=per_row(weight_list, 1.0),
+        anchor=per_row(anchor_list, 0.0),
+        search_q=per_row(q_list, 0.0),
+    )
+
+
+def student_regret(logits_flat: torch.Tensor, q_flat: torch.Tensor) -> torch.Tensor:
+    """Per row, the score the student's own policy expects to miss,
+    sum_a pi(a) (Q_max - Q(a)) over the legal set, read off the masked
+    logits: illegal actions sit at -1e8, so pi gives them nothing and they
+    never set Q_max."""
+    legal = logits_flat > -1e7
+    pi = F.softmax(logits_flat, dim=-1)
+    q_max = q_flat.masked_fill(~legal, float("-inf")).amax(dim=-1, keepdim=True)
+    return (pi * (q_max - q_flat)).masked_fill(~legal, 0.0).sum(dim=-1)
 
 
 _IS_PLAY = [name.startswith("PLAY ") for name in ACTIONS]
@@ -526,7 +692,7 @@ def distill_losses(agent, minibatch, forward, flat, dchan, args: PolicyIteration
     """Total loss + telemetry for one minibatch: weighted CE on targeted
     rows, retention KL on retention rows, value / aux / oracle regression
     on every row."""
-    set_flat, weight_flat, anchor_flat = dchan
+    set_flat, weight_flat, anchor_flat, q_flat = dchan
     stats = {}
     logp = F.log_softmax(flat.logits_flat, dim=-1)
     zero = flat.logits_flat.new_zeros(())
@@ -535,7 +701,25 @@ def distill_losses(agent, minibatch, forward, flat, dchan, args: PolicyIteration
     if tg.any():
         target = flat.search_target_flat[tg]
         ce = -(target * logp[tg]).sum(dim=-1)
-        target_loss = (weight_flat[tg] * ce).mean()
+        row_loss = ce
+        if args.q_weight:
+            # The expected score missed under the search's Q, at the target's
+            # own temperature (Blunder_Battery_202612 §12.20.6). Cross-entropy
+            # toward the tilt is forward KL(t || pi): its logit gradient pi - t
+            # weighs a probability error alike whether the card costs nothing
+            # or a point, so what the student cannot fit is left by
+            # probability. This term, E_pi[Q_max - Q] / eta, is the expected-Q
+            # part of the reverse KL(pi || t) and places that error by score
+            # instead, with the target as the regulariser beside it (Muesli's
+            # shape, Hessel et al. 2021). The sum's minimiser is not the tilt
+            # but t(a) / (mu + (q_weight / eta) (Q_max - Q(a))), sharper
+            # toward the best card; CE toward a sharper target does not do
+            # the same (§12.20.7). Each student is the next prior, so watch
+            # the entropy and the KL to the prior across updates.
+            miss = student_regret(flat.logits_flat[tg], q_flat[tg])
+            row_loss = ce + (args.q_weight / args.eta) * miss
+            stats["expected_miss"] = float(miss.detach().mean())
+        target_loss = (weight_flat[tg] * row_loss).mean()
         with torch.no_grad():
             ent = -(target.clamp(min=1e-12) * target.clamp(min=1e-12).log()).sum(-1)
             stats["target_ce"] = float(ce.mean())
@@ -600,9 +784,37 @@ def oracle_loss_for_batch(agent, batch, kinds, minibatch):
     return loss
 
 
-def run_epoch(agent, episodes, args: PolicyIterationArgs, train: bool):
+def cosine_scale(progress: float) -> float:
+    """The cosine schedule's multiplier on the learning rate, 1 at the start
+    of the distillation and 0 at its end (Loshchilov & Hutter 2017, without
+    restarts)."""
+    return 0.5 * (1.0 + math.cos(math.pi * min(max(progress, 0.0), 1.0)))
+
+
+def pass_slices(budget: int, window: int) -> list[int]:
+    """Episodes per training pass to draw ``budget`` episodes from a
+    ``window`` of them: full shuffles back to back, the last one cut short.
+    Without replay the budget is whole passes over the window, so every
+    slice is a full one."""
+    if window <= 0:
+        raise ValueError("an empty window has nothing to draw")
+    full, rest = divmod(budget, window)
+    return [window] * full + ([rest] if rest else [])
+
+
+def run_epoch(
+    agent,
+    episodes,
+    args: PolicyIterationArgs,
+    train: bool,
+    lr_at: Callable[[float], None] | None = None,
+    limit: int | None = None,
+):
     """One pass over ``episodes`` in buffer-sized chunks; returns the
-    row-weighted mean telemetry and the step count."""
+    row-weighted mean telemetry and the step count. ``lr_at``, when given,
+    is called before every optimizer step with the fraction of the pass's
+    episodes already passed, in [0, 1). ``limit`` cuts a training pass to
+    the first ``limit`` episodes of its shuffle."""
     totals: dict[str, float] = {}
     weights: dict[str, float] = {}
     conv_counts: dict = {}
@@ -610,6 +822,8 @@ def run_epoch(agent, episodes, args: PolicyIterationArgs, train: bool):
     order = list(range(len(episodes)))
     if train:
         random.shuffle(order)
+        if limit is not None:
+            order = order[:limit]
     for chunk_start in range(0, len(order), args.buffer_episodes):
         chunk = [
             episodes[i] for i in order[chunk_start : chunk_start + args.buffer_episodes]
@@ -652,6 +866,9 @@ def run_epoch(agent, episodes, args: PolicyIterationArgs, train: bool):
                     total = total + agent.oracle_value_loss_coeff * o_loss
                     stats["oracle_loss"] = float(o_loss.detach())
             if train:
+                if lr_at is not None:
+                    done = mb_start / max(len(seg_order), 1) * len(chunk)
+                    lr_at((chunk_start + done) / len(order))
                 agent.actor_optimizer.zero_grad()
                 agent.critic_optimizer.zero_grad()
                 if agent.oracle_optimizer is not None:
@@ -679,12 +896,14 @@ def run_epoch(agent, episodes, args: PolicyIterationArgs, train: bool):
                 "target_ce": stats["target_rows"],
                 "target_kl": stats["target_rows"],
                 "target_weight": stats["target_rows"],
+                "expected_miss": stats["target_rows"],
                 "retention_kl": stats["retention_rows"],
             }
             for key in (
                 "target_ce",
                 "target_kl",
                 "target_weight",
+                "expected_miss",
                 "retention_kl",
                 "value_mse",
                 "oracle_loss",
@@ -709,6 +928,7 @@ def fmt_stats(stats: dict) -> str:
         "target_ce",
         "target_kl",
         "target_weight",
+        "expected_miss",
         "retention_kl",
         "value_mse",
         "oracle_loss",
@@ -743,7 +963,8 @@ def stage_distill(args: PolicyIterationArgs) -> list[str]:
             "the standing projection trains the play pointer's bilinear term; "
             f"{args.ckpt} ({agent.arch_name}) has none"
         )
-    episodes = load_episodes(targeted_dir)
+    games = load_games(targeted_dir)
+    episodes = [ep for _, eps in games for ep in eps]
     frac = args.holdout_frac
     train_eps, holdout = split_by_game(episodes, frac, args.seed)
     log(
@@ -751,6 +972,53 @@ def stage_distill(args: PolicyIterationArgs) -> list[str]:
         f"(holdout {100 * frac:.1f}%; the held-out target KL is a fidelity read, "
         "it selects nothing)"
     )
+    if holdout:
+        # Later updates replay this corpus without these games, so they
+        # stay unseen: the fixed positions of the sharpening read.
+        held = {id(ep) for ep in holdout}
+        write_json_atomically(
+            os.path.join(args.out_dir, "holdout_games.json"),
+            {
+                "targeted": os.path.realpath(targeted_dir),
+                "games": sorted(n for n, eps in games if id(eps[0]) in held),
+            },
+        )
+    n_new = len(train_eps)
+    skip = held_out_games(args.exclude_games)
+    replay_dirs = list(filter(None, args.replay_dirs.split(os.pathsep)))
+    replayed_all = []
+    for replay_dir in replay_dirs:
+        # Earlier corpora train every row, the holdout's games left out:
+        # the holdout stays the current corpus's, against this prior.
+        replayed, left_out = window_episodes(replay_dir, skip)
+        replayed_all += replayed
+        log(
+            f"[distill] replay {replay_dir}: {len(replayed)} train episodes"
+            + (f" ({left_out} held-out games left out)" if left_out else "")
+        )
+    refresh = None
+    if replay_dirs:
+        # The current chunk's anchors are already this network's: it played
+        # the chunk. The replayed chunks' are refreshed from it.
+        with open(os.path.join(targeted_dir, "manifest.json")) as f:
+            player = json.load(f).get("ckpt_sha256_16")
+        if player != file_sha16(args.ckpt):
+            raise SystemExit(
+                f"the current chunk was played by {player}, not by --ckpt "
+                f"({file_sha16(args.ckpt)}): its stored retention anchors would "
+                "not be the network the replayed chunks are refreshed from"
+            )
+        t0 = time.time()
+        refresh = refresh_retention_anchors(agent, replayed_all)
+        log(
+            f"[distill] refreshed the replayed retention anchors from --ckpt in "
+            f"{time.time() - t0:.1f} s: "
+            + ", ".join(
+                f"{head} {v['rows']} rows (KL refreshed||stored {v['kl_refreshed_stored']:.4f})"
+                for head, v in refresh.items()
+            )
+        )
+        train_eps = train_eps + replayed_all
     log_path = os.path.join(args.out_dir, "distill_log.jsonl")
     saved = []
     with open(log_path, "a") as log_f:
@@ -760,29 +1028,60 @@ def stage_distill(args: PolicyIterationArgs) -> list[str]:
             log_f.flush()
 
         log_row({"kind": "config", **{k: str(v) for k, v in vars(args).items()}})
+        if refresh is not None:
+            log_row({"kind": "refresh", "heads": refresh})
         best_kl, best_epoch = float("inf"), 0
         if holdout:
             init_stats, _ = run_epoch(agent, holdout, args, train=False)
             best_kl = float(init_stats.get("target_kl", float("inf")))
             log(f"[distill epoch 0] holdout: {fmt_stats(init_stats)}")
             log_row({"kind": "holdout", "epoch": 0, **init_stats})
-        n_epochs = args.trunk_epochs + args.head_epochs
-        for epoch in range(1, n_epochs + 1):
+        # Each phase draws its epochs' worth of the current corpus's
+        # episodes from the whole window (the corpus and any replay), so a
+        # replayed corpus adds variety, not steps. Progress is counted in
+        # passes over the window: without replay every slice is one, and
+        # the schedule is the plain epoch loop.
+        window = len(train_eps)
+        plan = [
+            (head_phase, n)
+            for head_phase, epochs in (
+                (False, args.trunk_epochs),
+                (True, args.head_epochs),
+            )
+            for n in pass_slices(epochs * n_new, window)
+        ]
+        n_epochs = len(plan)
+        total_passes = sum(n for _, n in plan) / window
+        passes_before = 0.0
+        for epoch, (head_phase, n_draw) in enumerate(plan, start=1):
             # Trunk epochs: everything trains at --lr. Head epochs: encoder
             # frozen and only the bilinear pointer tensors train, at
             # --head-lr (the §20.9 recipe: EV from the trunk pass, the
             # target realization from the head phase, in that order so
             # nothing erodes the head's work).
-            head_phase = epoch > args.trunk_epochs
+            share = n_draw / window
             for prm in agent.encoder.parameters():
                 prm.requires_grad_(not head_phase)
             for name, prm in agent.actor.named_parameters():
                 prm.requires_grad_(
                     (not head_phase) or name.startswith(("pointer_U", "pointer_V"))
                 )
-            agent.set_learning_rates(
-                actor_lr=args.head_lr if head_phase else args.lr, critic_lr=args.lr
-            )
+            actor_lr = args.head_lr if head_phase else args.lr
+            agent.set_learning_rates(actor_lr=actor_lr, critic_lr=args.lr)
+            lr_at: Callable[[float], None] | None = None
+            if args.lr_schedule == "cosine":
+                # One cosine over the whole distillation, scaling each
+                # phase's rates, stepped at every optimizer step.
+                def cosine_step(
+                    frac: float, before=passes_before, share=share, actor_lr=actor_lr
+                ) -> None:
+                    scale = cosine_scale((before + frac * share) / total_passes)
+                    agent.set_learning_rates(
+                        actor_lr=actor_lr * scale, critic_lr=args.lr * scale
+                    )
+
+                lr_at = cosine_step
+
             log(
                 f"[distill epoch {epoch}] "
                 + (
@@ -790,9 +1089,18 @@ def stage_distill(args: PolicyIterationArgs) -> list[str]:
                     if head_phase
                     else f"trunk, lr {args.lr}"
                 )
+                + ("" if n_draw == window else f", {n_draw} of {window} episodes")
             )
             t0 = time.time()
-            train_stats, steps = run_epoch(agent, train_eps, args, train=True)
+            train_stats, steps = run_epoch(
+                agent,
+                train_eps,
+                args,
+                train=True,
+                lr_at=lr_at,
+                limit=None if n_draw == window else n_draw,
+            )
+            passes_before += share
             log(
                 f"[distill epoch {epoch}] train ({steps} steps, "
                 f"{(time.time() - t0) / 60:.1f} min): {fmt_stats(train_stats)}"
@@ -818,18 +1126,15 @@ def stage_distill(args: PolicyIterationArgs) -> list[str]:
         # average over every targeted row and does not track EV (add. 14,
         # 20); selecting on it dropped the epochs that carried the gain.
         chosen = n_epochs
-        with open(os.path.join(args.out_dir, "distill_best.json"), "w") as f:
-            json.dump(
-                {
-                    "best_epoch": chosen,
-                    "best_epoch_by_kl": best_epoch,
-                    "holdout_target_kl": best_kl,
-                    "checkpoint": os.path.join(
-                        args.out_dir, f"distill_epoch{chosen}.pt"
-                    ),
-                },
-                f,
-            )
+        write_json_atomically(
+            os.path.join(args.out_dir, "distill_best.json"),
+            {
+                "best_epoch": chosen,
+                "best_epoch_by_kl": best_epoch,
+                "holdout_target_kl": best_kl,
+                "checkpoint": os.path.join(args.out_dir, f"distill_epoch{chosen}.pt"),
+            },
+        )
         log(
             f"[distill] candidate epoch {chosen} "
             f"(holdout target KL best: {best_epoch} at {best_kl:.4f})"
@@ -1010,8 +1315,12 @@ class PolicyIterationArgs:
     head_epochs: int = 4
     lr: float = 3e-5
     head_lr: float = 1e-3
+    lr_schedule: str = "constant"
     lambda_ce: float = 1.0
     lambda_ret: float = 10.0
+    q_weight: float = 0.0
+    replay_dirs: str = ""
+    exclude_games: str = ""
     train_oracle: bool = True
     probe_games: int = 500
     candidate: str | None = None
@@ -1074,13 +1383,24 @@ def build_parser() -> argparse.ArgumentParser:
         "--trunk-epochs",
         type=int,
         default=default_of(PolicyIterationArgs, "trunk_epochs"),
+        help="trunk-phase passes over the current corpus's training episodes, "
+        "drawn from the whole window when corpora are replayed",
     )
     dst.add_argument(
         "--head-epochs",
         type=int,
         default=default_of(PolicyIterationArgs, "head_epochs"),
+        help="head-phase passes, counted as --trunk-epochs",
     )
     dst.add_argument("--lr", type=float, default=default_of(PolicyIterationArgs, "lr"))
+    dst.add_argument(
+        "--lr-schedule",
+        choices=("constant", "cosine"),
+        default=default_of(PolicyIterationArgs, "lr_schedule"),
+        help="constant: each phase at its rate; cosine: both phases' rates "
+        "scaled by one cosine from 1 to 0 over the whole distillation, "
+        "stepped at every optimizer step",
+    )
     dst.add_argument(
         "--head-lr", type=float, default=default_of(PolicyIterationArgs, "head_lr")
     )
@@ -1091,6 +1411,27 @@ def build_parser() -> argparse.ArgumentParser:
         "--lambda-ret",
         type=float,
         default=default_of(PolicyIterationArgs, "lambda_ret"),
+    )
+    dst.add_argument(
+        "--q-weight",
+        type=float,
+        default=default_of(PolicyIterationArgs, "q_weight"),
+        help="add q_weight * E_pi[Q_max - Q] / eta to each targeted row's CE: "
+        "the student's expected score missed under the search's Q, at the "
+        "target's temperature (0 = off, 1 = the target's own)",
+    )
+    dst.add_argument(
+        "--replay-dirs",
+        default=default_of(PolicyIterationArgs, "replay_dirs"),
+        help="earlier targeted corpora to train on beside this one, separated "
+        "like PATH: every row trains, their retention anchors refreshed from "
+        "--ckpt in memory, and the holdout stays this corpus's",
+    )
+    dst.add_argument(
+        "--exclude-games",
+        default=default_of(PolicyIterationArgs, "exclude_games"),
+        help="holdout_games.json files of earlier distillations, separated "
+        "like PATH: their held-out games are left out of the replayed corpora",
     )
     dst.add_argument(
         "--no-oracle",

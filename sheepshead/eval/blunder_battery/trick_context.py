@@ -16,7 +16,6 @@ from typing import Literal
 
 from sheepshead.game import (
     ACTION_LOOKUP,
-    CALLED_10S,
     CARD_POINTS,
     DECK,
     PARTNER_BY_JD,
@@ -25,6 +24,7 @@ from sheepshead.game import (
     UNDER_TOKEN,
     Game,
     Player,
+    called_card_takes_suit,
     get_card_suit,
     get_trick_winner,
 )
@@ -112,13 +112,10 @@ class TrickContext:
     def would_win(self, card: str) -> bool:
         """Playing ``card`` now would put the seat ahead in the trick."""
         cards = [*_ranked_cards(self.plays, self.led_suit or ""), card]
-        return get_trick_winner(cards, self.led_suit, self._called_10) == len(cards)
-
-    @property
-    def _called_10(self) -> bool:
-        return _called_10_takes_suit(
+        taker = called_card_takes_suit(
             self.called_card, self.called_suit_played, self.led_suit
         )
+        return get_trick_winner(cards, self.led_suit, taker) == len(cards)
 
 
 def trick_context(game: Game, player: Player) -> TrickContext | None:
@@ -143,9 +140,9 @@ def trick_context(game: Game, player: Player) -> TrickContext | None:
     if plays:
         led = plays[0][1]
         led_suit = get_card_suit(called) if led == UNDER_TOKEN else get_card_suit(led)
-        called_10 = _called_10_takes_suit(called, game.was_called_suit_played, led_suit)
+        taker = called_card_takes_suit(called, game.was_called_suit_played, led_suit)
         ranked = _ranked_cards(plays, led_suit)
-        winner = plays[get_trick_winner(ranked, led_suit, called_10) - 1]
+        winner = plays[get_trick_winner(ranked, led_suit, taker) - 1]
     return TrickContext(
         mode=int(game.partner_mode_flag),
         trick=trick,
@@ -205,19 +202,6 @@ def _unseen(game: Game, player: Player) -> tuple[str, ...]:
         if game.under_card:
             seen.add(game.under_card)
     return tuple(c for c in DECK if c not in seen)
-
-
-def _called_10_takes_suit(
-    called: str | None, called_suit_played: bool, led_suit: str | None
-) -> bool:
-    """The engine's rule: a called 10 takes its suit the first time the suit
-    is led, unless trumped."""
-    return bool(
-        called
-        and called in CALLED_10S
-        and not called_suit_played
-        and led_suit == get_card_suit(called)
-    )
 
 
 def _ranked_cards(plays: tuple[tuple[int, str], ...], led_suit: str) -> list[str]:

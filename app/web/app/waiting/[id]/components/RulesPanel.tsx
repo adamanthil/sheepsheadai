@@ -72,7 +72,7 @@ export default function RulesPanel({
         {!inline && (
           <div className={styles.desc}>
             {partnerMode === 1
-              ? "The picker names a fail‑suit ace; whoever holds it is their secret partner until the card is played."
+              ? "The picker names a fail‑suit ace they don’t hold (a 10 if they hold all three, a King if they hold every ace and 10); whoever holds it is their secret partner until the card is played."
               : "The player holding the Jack of Diamonds is the picker’s partner."}
           </div>
         )}

@@ -46,7 +46,7 @@ BOOT_SEED = 42
 PHASES: tuple[tuple[str, str], ...] = (
     ("Bootstrap", r"bootstrap (\d+)k$|bootstrap (seed)$"),
     ("League PPO", r"league gen (\d+)$"),
-    ("Policy iteration (ExIt)", r"iteration (\d+) \(theta_\d+\)$"),
+    ("Policy iteration (ExIt)", r"^(?:\d+\.\d+ )?iteration (\d+) \(theta_\d+\)$"),
 )
 PHASE_COLORS = ("#9e9e9e", "#1f77b4", "#d62728")
 
@@ -96,12 +96,20 @@ def read_sources(csv_path: Path, run: str) -> dict[str, dict[str, str]]:
     return out
 
 
-def program_points(sources: dict[str, dict[str, str]], run: str) -> list[Point]:
+def program_points(
+    sources: dict[str, dict[str, str]], run: str, recipe: str | None = None
+) -> list[Point]:
+    """The run's program points. A run whose policy iteration restarted
+    under a new recipe has a theta_k per recipe (``<recipe> iteration k``);
+    ``recipe`` picks one, so the two are not drawn as one curve."""
     pts: list[Point] = []
     for agent, by_panel in sources.items():
         if not agent.startswith(run) or len(by_panel) < 2:
             continue
         tail = agent[len(run) :].strip()
+        tagged = re.match(r"(\d+\.\d+) (iteration|release)", tail)
+        if tagged and recipe is not None and tagged.group(1) != recipe:
+            continue
         for phase, (_, pattern) in enumerate(PHASES):
             m = re.search(pattern, tail)
             if m is None:
@@ -116,6 +124,11 @@ def program_points(sources: dict[str, dict[str, str]], run: str) -> list[Point]:
             stat, pa, pb = _composite(by_panel)
             pts.append(Point(agent, phase, stage, label, stat, pa, pb))
             break
+    thetas = [p.stage for p in pts if p.phase == 2]
+    if len(thetas) != len(set(thetas)):
+        raise SystemExit(
+            f"{run} has a theta_k under more than one recipe: pass --recipe"
+        )
     pts.sort(key=lambda p: (p.phase, p.stage))
     # With bootstrap-stage composites present, the seed point (the 400k
     # composite on PANEL-A, final.pt on PANEL-B) is superseded by the 400k
@@ -208,6 +221,12 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--csv", default="notebooks/panel_reference.csv")
     ap.add_argument("--run", default="202609_recall_rc")
+    ap.add_argument(
+        "--recipe",
+        default=None,
+        help="the recipe whose policy-iteration points to draw, for a run "
+        "with more than one (202611_recall_v2: 2.0 or 2.1)",
+    )
     ap.add_argument("--out", default="notebooks/figures/program_skill_202609.png")
     ap.add_argument(
         "--title",
@@ -215,7 +234,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = ap.parse_args(argv)
     sources = read_sources(Path(args.csv), args.run)
-    pts = program_points(sources, args.run)
+    pts = program_points(sources, args.run, args.recipe)
     refs = reference_stats(sources)
     if not pts:
         raise SystemExit(f"no program rows with both panels for run {args.run!r}")

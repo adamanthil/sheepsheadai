@@ -88,6 +88,7 @@ from sheepshead.game import (
     turns,
 )
 from sheepshead.rewards import RETURN_SCALE
+from sheepshead.rl.atomic_files import write_json_atomically
 from sheepshead.rl.training_utils import results_within
 from sheepshead.situations import (
     called_suit_lead_is_open,
@@ -363,16 +364,32 @@ def _search_node(
         valid_actions,
         shrink_nu=float(init_args["shrink_nu"]),
         shrink_s2_global=float(init_args["shrink_s2_global"]),
+        # A one-replicate committee labels from its single search; a larger
+        # one still needs two opinions, so its replicate variance exists.
+        min_usable=min(2, int(init_args["replicates"])),
     )
     return summary, _replicate_top_pair_diffs(replicates, valid_actions)
+
+
+def corpus_game(base_seed: int, game_idx: int, mode: int) -> tuple[Game, random.Random]:
+    """Game ``game_idx`` of the corpus seeded ``base_seed``, dealt, and the
+    stream its searches draw from. Everything a game draws is seeded by
+    the pair, independent of pool scheduling, so a resumed run plays the
+    same game for the same index, and corpora of different seeds deal
+    different games. Seeds torch for the game's sampled actions too."""
+    import torch
+
+    game_rng = random.Random((base_seed << 20) ^ game_idx)
+    torch.manual_seed((base_seed ^ (game_idx * 0x9E3779B1)) & 0x7FFFFFFF)
+    det_rng = random.Random(game_rng.getrandbits(64))
+    game = Game(partner_selection_mode=mode, seed=game_rng.randint(0, 2**31 - 1))
+    return game, det_rng
 
 
 def play_corpus_game(task: tuple) -> dict:
     """One self-play game, all five seats collected. Returns per-seat
     episode event lists (store_episode_events schema + distill keys),
     node-telemetry rows and per-class counters."""
-    import torch
-
     from sheepshead.rewards import (
         compute_any_unseen_trump_higher_than_hand,
         compute_known_points_rel,
@@ -383,15 +400,9 @@ def play_corpus_game(task: tuple) -> dict:
     game_idx, mode = task
     init_args = _W["args"]
     agent = _W["agent"]
-    base_seed = int(init_args["seed"])
-    # Per-game deterministic streams, independent of pool scheduling.
-    game_rng = random.Random((base_seed << 20) ^ game_idx)
-    torch.manual_seed((base_seed ^ (game_idx * 0x9E3779B1)) & 0x7FFFFFFF)
-    det_rng = random.Random(game_rng.getrandbits(64))
+    game, det_rng = corpus_game(int(init_args["seed"]), game_idx, mode)
     collect_oracle = bool(init_args["collect_oracle"])
     search_leasters = bool(init_args.get("search_leasters", False))
-
-    game = Game(partner_selection_mode=mode, seed=game_rng.randint(0, 2**31 - 1))
     agent.reset_recurrent_state()
 
     seat_transitions: dict[int, list] = {pos: [] for pos in range(1, 6)}
@@ -591,7 +602,8 @@ def _git_rev() -> str:
         return "unknown"
 
 
-def _file_sha256(path: str) -> str:
+def file_sha16(path: str) -> str:
+    """The first 16 hex digits of the sha256 of the file at ``path``."""
     h = hashlib.sha256()
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 22), b""):
@@ -796,7 +808,7 @@ def main(argv=None) -> int:
     manifest = {
         "row_schema": ROW_SCHEMA_VERSION,
         "ckpt": args.ckpt,
-        "ckpt_sha256_16": _file_sha256(args.ckpt),
+        "ckpt_sha256_16": file_sha16(args.ckpt),
         "git_rev": _git_rev(),
         "config": {k: v for k, v in vars(args).items() if k != "out_dir"},
         "games": 0,
@@ -917,8 +929,7 @@ def main(argv=None) -> int:
             manifest["gap_percentiles"] = {
                 p: float(v) for p, v in zip([10, 25, 50, 75, 90, 99], qs)
             }
-        with open(os.path.join(args.out_dir, "manifest.json"), "w") as f:
-            json.dump(manifest, f, indent=2)
+        write_json_atomically(os.path.join(args.out_dir, "manifest.json"), manifest)
 
     ctx = get_context("spawn")
     with ctx.Pool(

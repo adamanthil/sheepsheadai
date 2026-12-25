@@ -6,6 +6,10 @@ of the public actions taken in it: bids at full strength, plays at
 ``play_weight_exponent``. The observer's own hand is the same in every world,
 so its actions cancel out. Weighting by plays follows Rebstock, Solinas, Buro &
 Sturtevant, "Policy Based Inference in Trick-Taking Card Games," 2019.
+
+The weight starts at ``exp(-log_q)``, one over the chance of the draws that
+dealt the world (``Determinizer``), so that before any action is weighed
+every deal consistent with the record counts the same.
 """
 
 from __future__ import annotations
@@ -20,7 +24,7 @@ from typing import NamedTuple
 import numpy as np
 import torch
 
-from sheepshead.game import ACTION_IDS, Game
+from sheepshead.game import ACTION_IDS, DECK_IDS, Game
 from sheepshead.search.decisions import is_play_action
 from sheepshead.search.determinizer import Deal, Determinizer, NoConsistentDeal
 from sheepshead.search.oracle_streams import OracleStreams
@@ -166,7 +170,11 @@ class WorldBuilder:
                 seat: torch.zeros((len(deals), size), device=device)
                 for seat in range(1, 6)
             },
-            log_weights=torch.zeros(len(deals), device=device),
+            log_weights=torch.tensor(
+                [-deal["log_q"] for deal in deals],
+                dtype=torch.float32,
+                device=device,
+            ),
             streams=[[] for _ in deals],
         )
         for step in self._steps:
@@ -261,13 +269,19 @@ def deal_world(game: Game, deal: Deal) -> Game:
     Its own random numbers are seeded from the deal. A world draws at most
     once, to break a tie for the leaster win; an unseeded ``Game`` would take
     the operating system's randomness, and two runs of one seeded search would
-    then disagree."""
+    then disagree.
+
+    Each hand is held in deck order, so worlds that deal a seat the same cards
+    give it the same observation and its encoder calls can be shared
+    (``SeatModels.encode_rows``). The seed is taken from the hands as dealt,
+    so sorting changes no world's draw."""
     hands = [deal["initial_hands"][seat] for seat in range(1, 6)]
     seed = zlib.crc32(repr((hands, deal["blind"])).encode())
     world = Game(partner_selection_mode=game.partner_mode_flag, seed=seed)
     for player, hand in zip(world.players, hands):
-        player.hand = hand[:]
-        player.initial_hand = hand[:]
+        held = sorted(hand, key=DECK_IDS.__getitem__)
+        player.hand = held
+        player.initial_hand = held[:]
     world.blind = deal["blind"][:]
     return world
 

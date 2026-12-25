@@ -38,16 +38,49 @@ class SeatModels:
         Returns the observations and the encoder's output."""
         model = self[seat]
         states = [observation_for(player, model) for player in players]
-        return states, self._encoded(model, states, memory)
+        return states, self.encode_rows(model, states, memory)
 
     def observe_trick(self, seat: int, players, memory) -> torch.Tensor:
         """``seat``'s memory after the trick that just ended."""
         model = self[seat]
         states = [last_trick_observation_for(player, model) for player in players]
-        return self._encoded(model, states, memory)["memory_out"].detach()
+        return self.encode_rows(model, states, memory)["memory_out"].detach()
 
-    def _encoded(self, model, states, memory) -> dict:
-        return model.encoder.encode_batch(states, memory_in=memory, device=self.device)
+    def encode_rows(self, model, states, memory) -> dict:
+        """``model``'s encoder output for each of ``states``, from its row of
+        ``memory``. Rows with the same observation and memory are encoded
+        once and the output copied to each: worlds that deal a seat the same
+        hand repeat its calls exactly, and the searching seat's own calls
+        repeat in every world. Nothing is kept between calls."""
+        rows = memory.detach().cpu().numpy() if memory is not None else None
+        first: dict[tuple, int] = {}
+        inverse = [
+            first.setdefault(
+                _row_key(state, None if rows is None else rows[i]), len(first)
+            )
+            for i, state in enumerate(states)
+        ]
+        if len(first) == len(states):
+            return model.encoder.encode_batch(
+                states, memory_in=memory, device=self.device
+            )
+        # Ids are handed out in order of first appearance.
+        unique: list[int] = []
+        for i, u in enumerate(inverse):
+            if u == len(unique):
+                unique.append(i)
+        once = model.encoder.encode_batch(
+            [states[i] for i in unique],
+            memory_in=None if memory is None else memory[unique],
+            device=self.device,
+        )
+        index = torch.as_tensor(inverse, device=self.device)
+        return {
+            key: value.index_select(0, index)
+            if isinstance(value, torch.Tensor) and value.dim() > 0
+            else value
+            for key, value in once.items()
+        }
 
     def probs(self, seat: int, encoded, states, valid_lists) -> torch.Tensor:
         """``masked_actor_probs`` under ``seat``'s model."""
@@ -76,3 +109,13 @@ def masked_actor_probs(controller, encoded, states, valid_lists, action_size, de
             encoded, masks, hand_ids, controller.encoder.card
         )
     return probs
+
+
+def _row_key(state: dict, memory_row) -> tuple:
+    """One encoder row's inputs, as bytes: the observation's arrays in order
+    and the memory row."""
+    parts = tuple(
+        (key, value.tobytes() if hasattr(value, "tobytes") else repr(value))
+        for key, value in state.items()
+    )
+    return parts if memory_row is None else (*parts, memory_row.tobytes())

@@ -78,6 +78,7 @@ PARTNER_BY_CALLED_ACE = 1
 CALLED_ACES = ["AC", "AS", "AH"]
 CALLED_10S = ["10C", "10S", "10H"]
 CALLED_PARTNER_CARDS = CALLED_ACES + CALLED_10S
+CALLED_KINGS = ["KC", "KS", "KH"]
 
 # Special token for a face-down “under” card when using called-ace variant
 UNDER_TOKEN = "UNDER"
@@ -125,6 +126,12 @@ ACTIONS.extend(BURY_ACTIONS)
 PLAY_ACTIONS = [f"PLAY {c}" for c in DECK]
 PLAY_ACTIONS.append(f"PLAY {UNDER_TOKEN}")
 ACTIONS.extend(PLAY_ACTIONS)
+
+# King calls come last, so every earlier action keeps its id: checkpoints
+# and stored corpora name actions by id.
+KING_CALL_ACTIONS = [f"CALL {c}" for c in CALLED_KINGS]
+CALL_ACTIONS.extend(KING_CALL_ACTIONS)
+ACTIONS.extend(KING_CALL_ACTIONS)
 
 # Define dics for quick action lookup
 ACTION_LOOKUP = {i + 1: a for i, a in enumerate(ACTIONS)}
@@ -177,19 +184,39 @@ def get_card_suit(card):
     return suit if suit is not None else card[-1]
 
 
-def get_trick_winner(trick, suit, is_called_10_suit=False):
+def get_trick_winner(trick, suit, suit_taker=None):
+    """The 1-based position in ``trick`` of the card that takes it, ``suit``
+    led. ``suit_taker`` (``called_card_takes_suit``) out-ranks every other
+    card of the led suit, but not trump."""
     power_list = []
     for card in trick:
         try:
             power = 100 * TRUMP_POWER[card]
         except KeyError:
-            if is_called_10_suit and card == f"10{suit}":
-                # Called 10s always take the suit if not trumped
+            if get_card_suit(card) != suit:
+                power = 0
+            elif card == suit_taker:
                 power = len(FAIL_POWER) + 1
             else:
-                power = FAIL_POWER[card] if get_card_suit(card) == suit else 0
+                power = FAIL_POWER[card]
         power_list.append(power)
     return power_list.index(max(power_list)) + 1
+
+
+def called_card_takes_suit(called_card, called_suit_played, led_suit):
+    """The called card when it takes this trick's suit, else None.
+
+    The first time the called suit is led, the called card takes it over
+    the suit's other cards unless trumped: a called 10 or King beats the
+    ace the picker holds. Afterwards it ranks as usual. For a called ace
+    the rule changes nothing, since the ace already tops its suit."""
+    if (
+        called_card
+        and not called_suit_played
+        and led_suit == get_card_suit(called_card)
+    ):
+        return called_card
+    return None
 
 
 def get_card_points(card):
@@ -218,27 +245,39 @@ def get_playable_called_picker_cards(hand, called_card):
 
 
 def get_callable_cards(hand):
-    callable_cards = []
-    possible_under_suits = []
-    for card in CALLED_ACES:
-        if card in hand:
-            continue
+    """The partner calls open to a picker holding ``hand`` (blind taken),
+    most preferred first, as card names; an under call reads "AS UNDER".
 
-        suit = get_card_suit(card)
-        fails_in_suit = filter_by_suit(hand, suit)
-        if not fails_in_suit:
-            possible_under_suits.append(suit)
-            continue
+    - A fail ace the picker lacks, of a suit it holds a fail card of.
+    - Otherwise an ace it lacks, of a suit it is void in, with an under:
+      a card it sets face down to play for that suit.
+    - Holding all three aces, a 10 it lacks.
+    - Holding all three 10s too, a fail King it lacks. Only two of its
+      eight cards are left, so at least one King is always callable.
 
-        callable_cards.append(card)
+    A card the picker holds is never callable. Going alone is open
+    throughout (``Player.get_valid_actions``)."""
+    unheld_aces = [a for a in CALLED_ACES if a not in hand]
+    aces = [a for a in unheld_aces if filter_by_suit(hand, get_card_suit(a))]
+    if aces:
+        return aces
+    if unheld_aces:
+        return [f"{a} UNDER" for a in unheld_aces]
+    tens = [t for t in CALLED_10S if t not in hand]
+    if tens:
+        return tens
+    return [k for k in CALLED_KINGS if k not in hand]
 
-    if callable_cards:
-        return callable_cards
 
-    if possible_under_suits:
-        return [f"A{suit} UNDER" for suit in possible_under_suits]
-
-    return CALLED_10S
+def cards_a_call_proves_held(called_card):
+    """The cards the picker must have held to call ``called_card``
+    (``get_callable_cards``): every fail ace for a 10, every fail ace and
+    10 for a King, nothing for an ace."""
+    if called_card in CALLED_10S:
+        return list(CALLED_ACES)
+    if called_card in CALLED_KINGS:
+        return CALLED_ACES + CALLED_10S
+    return []
 
 
 def get_trick_points(trick):
@@ -496,13 +535,13 @@ class Game:
 
             trick = self.history[self.current_trick]
 
-            is_called_10_suit = bool(
-                self.called_card
-                and self.called_card in CALLED_10S
-                and not self.was_called_suit_played
-                and self.current_suit == self.called_suit
+            winner = get_trick_winner(
+                trick,
+                self.current_suit,
+                called_card_takes_suit(
+                    self.called_card, self.was_called_suit_played, self.current_suit
+                ),
             )
-            winner = get_trick_winner(trick, self.current_suit, is_called_10_suit)
             winner_index = winner - 1
             trick_points = get_trick_points(trick)
 

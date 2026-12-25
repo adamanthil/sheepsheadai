@@ -87,3 +87,40 @@ class TestPlanSegments:
         # Marked commit directly on the baseline, and it is also HEAD.
         plan = plan_segments(["x"], BASE, "c1", [_marked("c1", BASE, "x")])
         assert plan["x"] == []
+
+
+class TestArchOutputDrift:
+    """compare_arch's report on outputs that are not bit-identical."""
+
+    def _problems(self, golden, current):
+        from sheepshead.devtools.capture_arch_goldens import compare_arch
+
+        def capture(out):
+            nets = {"encoder": "e", "actor": "a", "critic": "c"}
+            return {
+                "key_sha": nets,
+                "keys": {n: [] for n in nets},
+                "weight_sha": nets,
+                "meta": dict.fromkeys(
+                    ("has_aux_heads", "spec_has_aux_heads", "d_model", "param_counts")
+                ),
+                "outputs": {"s0.actor.logits": out},
+            }
+
+        return compare_arch(capture(golden), capture(current))
+
+    def test_same_shape_reports_the_gap(self):
+        import torch
+
+        (problem,) = self._problems(torch.zeros(1, 3), torch.tensor([[0.0, 0.5, 0.0]]))
+        assert problem == "output s0.actor.logits: values drifted (max abs diff 0.5)"
+
+    def test_a_grown_output_reports_its_shared_part(self):
+        import torch
+
+        old = torch.arange(6.0).view(1, 6)
+        (problem,) = self._problems(old, torch.cat([old, torch.ones(1, 2)], dim=1))
+        assert problem == (
+            "output s0.actor.logits: shape (1, 6) -> (1, 8); "
+            "the shared part is bit-identical"
+        )

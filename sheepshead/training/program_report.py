@@ -8,6 +8,7 @@ import csv
 from typing import Callable
 
 from sheepshead.training.program_run import now
+from sheepshead.training.program_status import VOID_FOLLOW_NAMES, void_follow_cells
 
 
 def write_generations_csv(
@@ -88,12 +89,106 @@ def write_generations_csv(
             )
 
 
-def report_lines(s: dict, run_name: str, phase_times: list[str]) -> list[str]:
-    """report.md, a line per element, from the program state ``s``."""
+def _num(value, fmt: str = ".4f") -> str:
+    return "—" if value is None else format(value, fmt)
+
+
+def update_table(iterations: dict) -> list[str]:
+    """Every update's two reads (update_reads), gating nothing. The check
+    compares the chunk's player with the policy before it on positions the
+    player reached; KL is KL(P_out || P_in); the fixed positions are the
+    first update's held-out games."""
+    rows = []
+    for k in sorted(int(x) for x in iterations):
+        for j, u in sorted(
+            (int(x), v) for x, v in iterations[str(k)].get("updates", {}).items()
+        ):
+            check, sharp = u.get("check"), u.get("sharpness")
+            if not check or not sharp:
+                continue
+            c_all, c_ct = check["all"], check["called_trick"]
+            fixed = (sharp.get("fixed") or {}).get("all") or {}
+            bidding = sharp["bidding_kl_out_in"]
+            rows.append(
+                f"| {k}.{j} | {u['u']} "
+                f"| {_num(c_all.get('in'))} / {_num(c_all.get('prev'))} "
+                f"| {_num(c_all.get('in_minus_prev'), '+.4f')}±{_num(c_all.get('in_minus_prev_se'))} "
+                f"| {_num(c_ct.get('in_minus_prev'), '+.4f')}±{_num(c_ct.get('in_minus_prev_se'))} "
+                f"| {_num(sharp['all']['entropy_out'], '.3f')} / {_num(sharp['all']['entropy_target'], '.3f')} "
+                f"| {_num(sharp['all']['kl_out_in'])} | {_num(sharp['called_trick']['kl_out_in'])} "
+                f"| {' / '.join(_num(bidding.get(h), '.5f') for h in ('pick', 'partner', 'bury'))} "
+                f"| {_num(fixed.get('entropy_out'), '.3f')} / {_num(fixed.get('kl_out_theta0'))} |"
+            )
+    if not rows:
+        return []
+    return [*_updates_lines(rows), *_void_follow_lines(iterations)]
+
+
+def _void_follow_lines(iterations: dict) -> list[str]:
+    rows = []
+    for k in sorted(int(x) for x in iterations):
+        for j, u in sorted(
+            (int(x), v) for x, v in iterations[str(k)].get("updates", {}).items()
+        ):
+            cells = void_follow_cells(u.get("check"), u.get("sharpness"))
+            if any(cells.values()):
+                rows.append(
+                    f"| {k}.{j} | {u['u']} | "
+                    + " | ".join(cells[cls] or "—" for cls in VOID_FOLLOW_NAMES)
+                    + " |"
+                )
+    if not rows:
+        return []
+    return [
+        "",
+        "### Void follows",
+        "",
+        "A defender void in the led fail suit, holding trump and fail, by "
+        "class. On the update's new chunk: the probability of throwing off a "
+        "fail card at temperature 1 for P_in and for the target, and P_in's "
+        "score missed; then that fail-off before → after training, on the chunk "
+        "and on the first update's held-out games (few rows in some classes). "
+        "The battery reports the deployed temperature, so its numbers differ. "
+        "None of these gates anything.",
+        "",
+        "| update | u | " + " | ".join(VOID_FOLLOW_NAMES.values()) + " |",
+        "|---|---|" + "---|" * len(VOID_FOLLOW_NAMES),
+        *rows,
+    ]
+
+
+def _updates_lines(rows: list[str]) -> list[str]:
+    return [
+        "",
+        "### Updates",
+        "",
+        "Score missed per searched decision on the update's new chunk, by the "
+        "policy that played it and the one before (a paired read on the "
+        "player's own positions, SE clustered by game), then how far training "
+        "moved: entropy of the trained policy against its targets, KL(P_out || "
+        "P_in) overall, on the called trick and on the bidding rows, and on the "
+        "first update's held-out games the entropy and KL to theta_0. None of "
+        "these gates anything.",
+        "",
+        "| update | u | missed P_in / P_prev | paired | called-trick paired "
+        "| entropy out / target | KL | called-trick KL | bidding KL pick / partner / bury "
+        "| fixed entropy / KL theta_0 |",
+        "|---|---|---|---|---|---|---|---|---|---|",
+        *rows,
+    ]
+
+
+def report_lines(
+    s: dict, run_name: str, phase_times: list[str], recipe: str
+) -> list[str]:
+    """report.md, a line per element, from the program state ``s``;
+    ``recipe`` is the recipe line (``program_status.recipe_line``)."""
     lines = [
         f"# Training program report — {run_name}",
         "",
         f"*Regenerated {now()} — status: **{s['status']}***",
+        "",
+        f"*{recipe[0].upper()}{recipe[1:]}*",
         "",
         "## League generations",
         "",
@@ -148,6 +243,7 @@ def report_lines(s: dict, run_name: str, phase_times: list[str]) -> list[str]:
             f"| {(f'{panel_b["mean"]:+.4f}') if (panel_b := rec.get('panel_b')) else '—'} "
             f"| `{rec.get('theta_next', '')}` |"
         )
+    lines += update_table(s["policy_iteration"]["iterations"])
     gates = s.get("oracle_gates") or {}
     if gates:
         lines += ["", "## Oracle gates", ""]

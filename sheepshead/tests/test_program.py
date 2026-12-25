@@ -13,7 +13,8 @@ import pytest
 
 import sheepshead.training.run_training_program as rtp
 from sheepshead.training import program_stages as stages
-from sheepshead.training.program_config import ProgramConfig
+from sheepshead.training.distill_corpus import file_sha16
+from sheepshead.training.program_config import FinalConfig, ProgramConfig
 from sheepshead.training.program_reads import composite
 from sheepshead.training.program_run import NeedsReview, RunPaths, StopAfter
 from sheepshead.training.run_training_program import Program
@@ -24,15 +25,100 @@ def _program(tmp_path, monkeypatch, cfg=None):
     return Program(cfg or ProgramConfig(run_name="t"))
 
 
+def _touch(path: str, text: str = "") -> str:
+    with open(path, "w") as f:
+        f.write(text or path)
+    return path
+
+
+class FakeStages:
+    """Stands in for ``Program._run`` on an update's steps: writes what each
+    step would, read off its command. The corpus's manifest names its
+    player's hash and the config's search, as distill_corpus's does.
+    ``checkpoint`` names each update's trained policy; ``partial`` writes a
+    corpus one game short and raises, as a search cut short would."""
+
+    def __init__(self, p, checkpoint=lambda k, j: f"u{j}.pt", partial=False):
+        self.p, self.calls = p, []
+        self.checkpoint, self.partial = checkpoint, partial
+
+    def __call__(self, label, cmd, log_name):
+        self.calls.append((label, cmd))
+        pi = self.p.cfg.policy_iteration
+
+        def flag(name):
+            return cmd[cmd.index(name) + 1]
+
+        if label.endswith(" corpus"):
+            out = flag("--out-dir")
+            os.makedirs(out, exist_ok=True)
+            manifest = {
+                "kept_games": pi.update_games - self.partial,
+                "ckpt_sha256_16": file_sha16(flag("--ckpt")),
+                "config": {"seed": int(flag("--seed")), **self.p._search_settings()},
+            }
+            with open(os.path.join(out, "manifest.json"), "w") as f:
+                json.dump(manifest, f)
+            if self.partial:
+                raise StopAfter("search cut short")
+        elif label.endswith(" targets"):
+            out = os.path.join(flag("--out-dir"), "targeted")
+            os.makedirs(out, exist_ok=True)
+            _touch(os.path.join(out, "manifest.json"), flag("--corpus-dir"))
+        elif label.endswith(" distill"):
+            k, j = int(label.split()[1]), int(label.split()[3])
+            out = flag("--out-dir")
+            ckpt = _touch(self.checkpoint(k, j))
+            _touch(os.path.join(out, "distill_epoch1.pt"))
+            if flag("--holdout-frac") != "0.0":
+                with open(os.path.join(out, "holdout_games.json"), "w") as f:
+                    json.dump({"targeted": out, "games": [1]}, f)
+            with open(os.path.join(out, "distill_best.json"), "w") as f:
+                json.dump({"checkpoint": ckpt}, f)
+        elif label.endswith(" check"):
+            stats = {"mean": 0.1, "se": 0.01, "rows": 5, "games": 2}
+            group = {"in": stats} | ({"prev": stats} if "--previous" in cmd else {})
+            with open(flag("--out"), "w") as f:
+                json.dump({"rows": 5, "all": group, "called_trick": group}, f)
+        elif label.endswith(" sharpness"):
+            group = {
+                "rows": 5,
+                "entropy_out": 0.5,
+                "entropy_target": 0.6,
+                "kl_out_in": 0.01,
+            }
+            with open(flag("--out"), "w") as f:
+                json.dump(
+                    {
+                        "all": group,
+                        "called_trick": group,
+                        "bidding_kl_out_in": {"pick": {"rows": 3, "mean": 0.001}},
+                        "fixed": {
+                            "all": {
+                                "rows": 2,
+                                "entropy_out": 0.4,
+                                "kl_out_theta0": 0.02,
+                            }
+                        },
+                    },
+                    f,
+                )
+        elif label.endswith(" cert"):
+            raise StopAfter(flag("--candidate"))
+
+    def of(self, step):
+        return [cmd for label, cmd in self.calls if label.endswith(f" {step}")]
+
+
 def test_config_round_trips(tmp_path):
     cfg = ProgramConfig(run_name="x")
     cfg.league.max_generations = 5
-    cfg.policy_iteration.games = 123
+    cfg.policy_iteration.update_games = 123
     path = tmp_path / "cfg.json"
     path.write_text(cfg.to_json())
     back = ProgramConfig.load(str(path))
     assert back.league.max_generations == 5
-    assert back.policy_iteration.games == 123
+    assert back.policy_iteration.update_games == 123
     assert back.gates.gen2_composite_min == cfg.gates.gen2_composite_min
     assert back.oracle.gate_seeds == cfg.oracle.gate_seeds
     assert json.loads(back.to_json()) == json.loads(cfg.to_json())
@@ -41,7 +127,7 @@ def test_config_round_trips(tmp_path):
 def test_smoke_preset_is_small_and_complete():
     cfg = ProgramConfig.smoke_config("s")
     assert cfg.smoke and cfg.bootstrap.episodes < 100
-    assert cfg.league.max_generations <= 3 and cfg.policy_iteration.games <= 12
+    assert cfg.league.max_generations <= 3 and cfg.policy_iteration.update_games <= 12
     assert cfg.policy_iteration.bidding_episodes > 0  # the bidding phase runs
     assert cfg.final.exploit_episodes > 0  # and so does the audit
 
@@ -389,31 +475,43 @@ def test_stop_after_pauses_at_the_named_boundary(tmp_path, monkeypatch):
 
 
 def test_stop_after_cli_validation():
-    args = rtp.parse_args(["--run-name", "x", "--stop-after", "iter3.distill"])
-    assert rtp.build_config(args).stop_after == "iter3.distill"
+    for stop in ("iter3.update2.distill", "iter1.update1.targets", "iter3.cert"):
+        args = rtp.parse_args(["--run-name", "x", "--stop-after", stop])
+        assert rtp.build_config(args).stop_after == stop
     assert rtp.build_config(rtp.parse_args(["--run-name", "x"])).stop_after is None
     for phase in ("bootstrap", "oracle"):
         args = rtp.parse_args(["--run-name", "x", "--stop-after", phase])
         assert rtp.build_config(args).stop_after == phase
     with pytest.raises(SystemExit):
         rtp.build_config(rtp.parse_args(["--run-name", "x", "--stop-after", "cert"]))
-    with pytest.raises(SystemExit):
-        rtp.build_config(
-            rtp.parse_args(["--run-name", "x", "--stop-after", "iter1.fit"])
-        )
+    for bad in (
+        "iter1.fit",
+        "iter3.distill",
+        "iter2.update1.cert",
+        "iter2.updateX.corpus",
+    ):
+        with pytest.raises(SystemExit):
+            rtp.build_config(rtp.parse_args(["--run-name", "x", "--stop-after", bad]))
 
 
 def test_recipe_ablation_knobs_pass_through_to_the_stages(tmp_path, monkeypatch):
     p = _program(tmp_path, monkeypatch)
-    flags = stages.distill(p.cfg, "theta.pt", "corpus", "out")
-    # The pinned recipe's target temperature; smoke knobs override the
-    # stage's own default only when set.
-    assert flags[flags.index("--eta") + 1] == "0.014"
-    assert flags[flags.index("--holdout-frac") + 1] == "0.1"
+    flags = stages.distill(p.cfg, 1, "theta.pt", "corpus", "out")
+
+    def value(flag):
+        return flags[flags.index(flag) + 1]
+
+    # The target temperature, the expected-Q term and the cosine; the first
+    # update holds games out and trains for its own passes.
+    assert value("--eta") == "0.014" and value("--q-weight") == "1.0"
+    assert value("--lr-schedule") == "cosine" and value("--lr") == "0.0001"
+    assert value("--holdout-frac") == "0.1"
+    assert value("--trunk-epochs") == "10" and value("--head-epochs") == "0"
     assert "--blend" not in flags
-    p.cfg.policy_iteration.holdout_frac = 0.02
-    flags = stages.distill(p.cfg, "theta.pt", "corpus", "out")
-    assert flags[flags.index("--holdout-frac") + 1] == "0.02"
+    # Later updates draw 20 passes per new game (the rehearsal's dose).
+    flags = stages.distill(p.cfg, 2, "theta.pt", "corpus", "out")
+    assert value("--holdout-frac") == "0.0" and value("--trunk-epochs") == "20"
+    assert value("--seed") == str(p.cfg.seed + 2)
 
 
 def test_a_second_orchestrator_is_refused_while_the_first_runs(tmp_path, monkeypatch):
@@ -457,19 +555,14 @@ def test_an_orphaned_stage_keeps_the_lock(tmp_path, monkeypatch):
 
 def test_a_partial_corpus_is_resumed_not_restarted(tmp_path, monkeypatch):
     p = _program(tmp_path, monkeypatch)
-    corpus_dir = os.path.join(p.paths.iter_dir(1), "corpus")
-    os.makedirs(corpus_dir)
-    with open(os.path.join(corpus_dir, "manifest.json"), "w") as f:
-        json.dump({"kept_games": p.cfg.policy_iteration.games - 1}, f)
-    cmds = []
-
-    def fake_run(label, cmd, log_name):
-        cmds.append(cmd)
-        raise StopAfter(label)
-
-    p._run = fake_run
-    with pytest.raises(StopAfter, match="iter 1 corpus"):
+    _touch("theta.pt")
+    p._run = FakeStages(p, partial=True)
+    with pytest.raises(StopAfter, match="cut short"):
         p.run_iteration(1, "theta.pt")
+    p._run = fake = FakeStages(p)
+    with pytest.raises(StopAfter):  # the cert
+        p.run_iteration(1, "theta.pt")
+    cmds = fake.of("corpus")
     assert "sheepshead.training.distill_corpus" in cmds[0]
     assert "--resume" in cmds[0]
     # The 2.0 corpus searches leasters.
@@ -719,13 +812,20 @@ def _cert_json(it_dir, leaster_edge, play_only):
 
 
 def _iteration_ready_for_cert(p, k):
-    it_dir = p.paths.iter_dir(k)
-    os.makedirs(os.path.join(it_dir, "corpus"), exist_ok=True)
-    with open(os.path.join(it_dir, "corpus", "manifest.json"), "w") as f:
-        json.dump({"kept_games": p.cfg.policy_iteration.games}, f)
-    open(os.path.join(it_dir, "distill_best.json"), "w").close()
+    _touch("theta.pt")
+    p._run = FakeStages(p, checkpoint=lambda k, j: "cand.pt")
     p.run_bidding_phase = lambda k, candidate, it_dir, rec: candidate
-    return it_dir
+    _earlier_updates(p, k)
+    return p.paths.iter_dir(k)
+
+
+def _earlier_updates(p, k):
+    """Run every update of the iterations before ``k`` through the fake
+    stages, so ``k``'s window has its chunks."""
+    iterations = p.state["policy_iteration"]["iterations"]
+    for kk in range(1, k):
+        for j in range(1, p.cfg.policy_iteration.updates_in(kk) + 1):
+            p.run_update(kk, j, _touch("theta.pt"), iterations.setdefault(str(kk), {}))
 
 
 def test_a_leaster_edge_two_se_negative_halts_the_iteration(tmp_path, monkeypatch):
@@ -850,9 +950,9 @@ def test_the_final_phase_reads_the_release_under_the_reference_sampling(
 
 def test_a_config_file_must_be_for_this_recipe(tmp_path):
     good = json.loads(ProgramConfig(run_name="x").to_json())
-    assert good["recipe"] == "2.0"
+    assert good["recipe"] == "2.1"
     # Fields left out take their defaults.
-    partial = ProgramConfig.from_dict({"recipe": "2.0", "league": {"h2h_deals": 7}})
+    partial = ProgramConfig.from_dict({"recipe": "2.1", "league": {"h2h_deals": 7}})
     assert partial.league.h2h_deals == 7 and partial.oracle.shadow_until == 200_000
     # 1.0's saved config names no recipe: it must not be filled in with
     # this recipe's defaults.
@@ -860,15 +960,19 @@ def test_a_config_file_must_be_for_this_recipe(tmp_path):
         ProgramConfig.from_dict(
             {"run_name": "202609_recall_rc", "arch": "perceiver-recall"}
         )
+    # 2.0's config (the paused run's, before its policy iteration was
+    # restarted) names the tag of the code that ran it.
+    with pytest.raises(ValueError, match=r"recipe '2.0'.*pipeline-2.0"):
+        ProgramConfig.from_dict({**good, "recipe": "2.0"})
     with pytest.raises(ValueError, match="recipe '3.0'"):
         ProgramConfig.from_dict({**good, "recipe": "3.0"})
     # A knob this recipe dropped, or a typo, at any depth.
     with pytest.raises(ValueError, match="policy_iteration.committee_act_frac"):
         ProgramConfig.from_dict(
-            {"recipe": "2.0", "policy_iteration": {"committee_act_frac": 1.0}}
+            {"recipe": "2.1", "policy_iteration": {"committee_act_frac": 1.0}}
         )
     with pytest.raises(ValueError, match="unknown config field.*leauge"):
-        ProgramConfig.from_dict({"recipe": "2.0", "leauge": {}})
+        ProgramConfig.from_dict({"recipe": "2.1", "leauge": {}})
     path = tmp_path / "old.json"
     path.write_text(json.dumps({"run_name": "old"}))
     with pytest.raises(SystemExit, match="pipeline-1.0"):
@@ -908,7 +1012,9 @@ def test_every_stage_command_parses(smoke):
         "oracle_gate": [stages.oracle_offline_gate(cfg, paths)],
         "distill_corpus": [stages.corpus(cfg, 1, "theta.pt", "corpus")],
         "policy_iteration": [
-            stages.distill(cfg, "theta.pt", "corpus", "out"),
+            stages.targets(cfg, "theta.pt", "corpus", "out"),
+            stages.distill(cfg, 1, "theta.pt", "corpus", "out"),
+            stages.distill(cfg, 2, "theta.pt", "corpus", "out"),
             stages.cert(cfg, "theta.pt", "out", routed=True),
             stages.cert(cfg, "theta.pt", "out", candidate="cand.pt", routed=False),
         ],
@@ -917,3 +1023,340 @@ def test_every_stage_command_parses(smoke):
     for module, built in cmds.items():
         for cmd in built:
             assert cmd[:3] == [sys.executable, "-m", f"sheepshead.training.{module}"]
+
+
+def test_an_iteration_runs_its_updates_each_from_the_last(tmp_path, monkeypatch):
+    """Iteration 2's four updates: each corpus is played and each update
+    trained from the policy the previous update produced, under the
+    update's run-wide seed (iteration 1 had one update), and the cert reads
+    the last update's policy against theta_k."""
+    p = _program(tmp_path, monkeypatch)
+    pi = p.cfg.policy_iteration
+    _touch("theta2.pt")
+    p._run = FakeStages(p)
+    _earlier_updates(p, 2)
+    p._run = fake = FakeStages(p)
+    with pytest.raises(StopAfter, match="u4.pt"):
+        p.run_iteration(2, "theta2.pt")
+
+    def flag(cmd, name):
+        return cmd[cmd.index(name) + 1]
+
+    corpora, distills = fake.of("corpus"), fake.of("distill")
+    assert [flag(c, "--ckpt") for c in corpora] == [
+        "theta2.pt",
+        "u1.pt",
+        "u2.pt",
+        "u3.pt",
+    ]
+    assert [flag(c, "--ckpt") for c in distills] == [
+        "theta2.pt",
+        "u1.pt",
+        "u2.pt",
+        "u3.pt",
+    ]
+    assert [int(flag(c, "--seed")) for c in corpora] == [
+        pi.corpus_seed_base + u for u in (2, 3, 4, 5)
+    ]
+    assert all(flag(c, "--holdout-frac") == "0.0" for c in distills)
+    assert flag(distills[0], "--corpus-dir").endswith(
+        os.path.join("iter2", "update1", "corpus")
+    )
+    rec = p.state["policy_iteration"]["iterations"]["2"]["updates"]
+    assert [rec[str(j)]["u"] for j in (1, 2, 3, 4)] == [2, 3, 4, 5]
+    assert rec["4"]["policy_in"] == "u3.pt" and rec["4"]["policy_out"] == "u4.pt"
+
+
+def test_every_update_deals_games_of_its_own():
+    """The deals the corpus generator makes for the first three
+    iterations' updates under the default seeds: no deal (five hands and
+    the blind) repeats, within an update or across them."""
+    from sheepshead.game import PARTNER_BY_CALLED_ACE, PARTNER_BY_JD
+    from sheepshead.training.distill_corpus import corpus_game
+
+    pi = ProgramConfig(run_name="x").policy_iteration
+    seen = {}
+    for k in (1, 2, 3):
+        for j in range(1, pi.updates_in(k) + 1):
+            seed = pi.corpus_seed_base + pi.update_number(k, j)
+            for g in range(60):
+                mode = PARTNER_BY_CALLED_ACE if g % 2 == 0 else PARTNER_BY_JD
+                game, _ = corpus_game(seed, g, mode)
+                deal = (tuple(tuple(p.hand) for p in game.players), tuple(game.blind))
+                assert deal not in seen, (k, j, g, seen.get(deal))
+                seen[deal] = (k, j, g)
+    assert len(seen) == 9 * 60
+    # Iteration 1's update keeps the seed C1 was searched with.
+    assert pi.corpus_seed_base + pi.update_number(1, 1) == 20260903
+
+
+def test_a_corpus_seed_is_never_reused(tmp_path, monkeypatch):
+    p = _program(tmp_path, monkeypatch)
+    pi = p.cfg.policy_iteration
+    iterations = p.state["policy_iteration"]["iterations"]
+    iterations["1"] = {"updates": {"1": {"seed": pi.corpus_seed_base + 2}}}
+    with pytest.raises(NeedsReview, match="already iter 1 update 1"):
+        p.run_update(2, 1, "theta.pt", iterations.setdefault("2", {}))
+
+
+def test_a_corpus_made_with_another_seed_is_refused(tmp_path, monkeypatch):
+    p = _program(tmp_path, monkeypatch)
+    corpus_dir = os.path.join(p.paths.update_dir(1, 1), "corpus")
+    os.makedirs(corpus_dir)
+    with open(os.path.join(corpus_dir, "manifest.json"), "w") as f:
+        json.dump({"kept_games": 1, "config": {"seed": 7}}, f)
+    with pytest.raises(NeedsReview, match="made with seed 7"):
+        p.run_update(1, 1, "theta.pt", {})
+
+
+def _windows(p, k, j):
+    w = p._window(k, j)
+    name = {
+        os.path.join(p.paths.update_dir(kk, jj), "targeted"): (kk, jj)
+        for kk in range(1, 6)
+        for jj in range(1, 5)
+    }
+    return [name[d] for d in w.replay], w.exclude
+
+
+def test_the_window_holds_whole_updates_in_run_order(tmp_path, monkeypatch):
+    """Default: 12 updates, every earlier chunk replayed whole (its
+    retention anchors refreshed at training). The first update's held-out
+    games are left out while it is in the window."""
+    p = _program(tmp_path, monkeypatch)
+    held = os.path.join(p.paths.update_dir(1, 1), "holdout_games.json")
+    os.makedirs(os.path.dirname(held))
+    open(held, "w").close()
+    assert _windows(p, 1, 1) == ([], [])
+    assert _windows(p, 2, 1) == ([(1, 1)], [held])
+    assert _windows(p, 2, 3) == ([(1, 1), (2, 1), (2, 2)], [held])
+    assert p.cfg.policy_iteration.update_number(4, 3) == 12
+    replay, exclude = _windows(p, 4, 3)  # update 12: all eleven before
+    assert len(replay) == 11 and replay[0] == (1, 1) and replay[-1] == (4, 2)
+    assert exclude == [held]
+    replay, exclude = _windows(p, 5, 1)  # update 14: (1, 1) and (2, 1) left
+    assert len(replay) == 11 and replay[0] == (2, 2) and exclude == []
+
+
+def test_the_smoke_window_covers_replay_and_leaving(tmp_path, monkeypatch):
+    p = _program(tmp_path, monkeypatch, ProgramConfig.smoke_config("s"))
+    assert p.cfg.policy_iteration.window_updates() == 2
+    assert _windows(p, 2, 1)[0] == [(1, 1)]
+    assert _windows(p, 2, 2)[0] == [(2, 1)]  # (1, 1) has left
+
+
+def test_the_window_must_be_whole_updates():
+    pi = ProgramConfig(run_name="x").policy_iteration
+    pi.window_games = 80_000
+    with pytest.raises(ValueError, match="whole number of updates"):
+        pi.window_updates()
+    pi.window_games = 3_000
+    with pytest.raises(ValueError):
+        pi.window_updates()
+
+
+def test_a_missing_window_chunk_is_a_review(tmp_path, monkeypatch):
+    p = _program(tmp_path, monkeypatch)
+    _touch("theta.pt")
+    p._run = FakeStages(p)
+    # Iteration 1's update is on record, but its chunk is not on disk.
+    iterations = p.state["policy_iteration"]["iterations"]
+    iterations["1"] = {"updates": {"1": {"policy_in": "theta.pt"}}}
+    with pytest.raises(NeedsReview, match="window's .*update1/targeted has no targets"):
+        p.run_update(2, 1, "theta.pt", {})
+
+
+def _one_update(tmp_path, monkeypatch, **fake):
+    p = _program(tmp_path, monkeypatch)
+    _touch("theta.pt")
+    p._run = FakeStages(p, **fake)
+    p.run_update(1, 1, "theta.pt", {})
+    return p
+
+
+def test_a_relaunch_skips_an_update_done_from_the_same_inputs(tmp_path, monkeypatch):
+    p = _one_update(tmp_path, monkeypatch)
+    again = Program(p.cfg)
+    again._run = fake = FakeStages(again)
+    assert again.run_update(1, 1, "theta.pt", {}) == "u1.pt"
+    assert fake.calls == []
+
+
+def test_a_step_built_from_other_data_is_a_review(tmp_path, monkeypatch):
+    """A different player, or a done step with no record of its inputs,
+    halts; nothing is reused or rebuilt from what it was not built from."""
+    p = _one_update(tmp_path, monkeypatch)
+    p._run = FakeStages(p)
+    _touch("theta.pt", "another theta")
+    with pytest.raises(
+        NeedsReview, match="corpus was built from other inputs .*policy"
+    ):
+        p.run_update(1, 1, "theta.pt", {})
+    _touch("theta.pt")
+    p.run_update(1, 1, "theta.pt", {})  # back to what it was built from
+    os.remove(os.path.join(p.paths.update_dir(1, 1), "targets.inputs.json"))
+    with pytest.raises(NeedsReview, match="exists with no record of its inputs"):
+        p.run_update(1, 1, "theta.pt", {})
+
+
+def test_a_finished_update_keeps_its_settings_and_later_ones_take_the_new(
+    tmp_path, monkeypatch, capsys
+):
+    """Lowering q_weight once iteration 1 has finished: a relaunch skips
+    iteration 1 with one line per setting it ran with, and iteration 2
+    trains with the new value."""
+    p = _program(tmp_path, monkeypatch)
+    _touch("theta.pt")
+    p._run = FakeStages(p)
+    _earlier_updates(p, 2)
+    p.cfg.policy_iteration.q_weight = 0.5
+    again = Program(p.cfg)
+    again._run = fake = FakeStages(again)
+    rec = again.state["policy_iteration"]["iterations"]
+    again.run_update(1, 1, "theta.pt", rec["1"])
+    assert fake.calls == []
+    assert "iter 1 update 1 distill ran with --q-weight '1.0'; config now '0.5'" in (
+        capsys.readouterr().out
+    )
+    again.run_update(2, 1, "u1.pt", rec.setdefault("2", {}))
+    (distill,) = fake.of("distill")
+    assert distill[distill.index("--q-weight") + 1] == "0.5"
+
+
+def test_a_setting_changed_inside_an_update_is_a_review(tmp_path, monkeypatch):
+    """An update whose training had started keeps the config it started
+    with until it finishes."""
+    p = _one_update(tmp_path, monkeypatch)
+    up_dir = p.paths.update_dir(1, 1)
+    for done in ("distill_best.json", "sharpness.json"):
+        os.remove(os.path.join(up_dir, done))  # cut short inside the distill
+    p.cfg.policy_iteration.q_weight = 0.5
+    with pytest.raises(
+        NeedsReview, match="distill was started with other settings --q-weight"
+    ):
+        p.run_update(1, 1, "theta.pt", {})
+
+
+def test_fields_that_number_updates_are_fixed_once_one_has_finished(
+    tmp_path, monkeypatch
+):
+    p = _one_update(tmp_path, monkeypatch)
+    p.cfg.policy_iteration.updates_per_iteration = 3
+    with pytest.raises(NeedsReview, match="updates_per_iteration 4 -> 3"):
+        p.run_update(1, 1, "theta.pt", {})
+
+
+def test_the_first_update_must_hold_games_out(tmp_path, monkeypatch):
+    p = _program(
+        tmp_path,
+        monkeypatch,
+        ProgramConfig(run_name="t", final=FinalConfig(references={})),
+    )
+    p.cfg.policy_iteration.first_update_holdout = 0.0
+    with pytest.raises(SystemExit, match="first_update_holdout"):
+        p.preflight()
+
+
+def test_a_corpus_searched_otherwise_is_a_review(tmp_path, monkeypatch):
+    p = _one_update(tmp_path, monkeypatch)
+    manifest = os.path.join(p.paths.update_dir(1, 1), "corpus", "manifest.json")
+    with open(manifest) as f:
+        made = json.load(f)
+    made["config"]["replicates"] = 3
+    with open(manifest, "w") as f:
+        json.dump(made, f)
+    with pytest.raises(NeedsReview, match="replicates 3, config 1"):
+        p.run_update(1, 1, "theta.pt", {})
+
+
+def test_a_training_cut_short_restarts_the_update_from_its_start(tmp_path, monkeypatch):
+    p = _one_update(tmp_path, monkeypatch)
+    up_dir = p.paths.update_dir(1, 1)
+    os.remove(os.path.join(up_dir, "distill_best.json"))  # cut short
+    _touch(os.path.join(up_dir, "distill_epoch2.pt"))
+    _touch(os.path.join(up_dir, "distill_log.jsonl"))
+    seen = []
+
+    def recording(label, cmd, log_name):
+        if label.endswith(" distill"):
+            seen.append(sorted(os.listdir(up_dir)))
+        fake(label, cmd, log_name)
+
+    fake = FakeStages(p)
+    p._run = recording
+    assert p.run_update(1, 1, "theta.pt", {}) == "u1.pt"
+    # The stale passes and log are gone; the inputs record stays.
+    assert [c for c in seen[0] if c.startswith("distill_")] == []
+    assert "distill.inputs.json" in seen[0]
+
+
+def test_each_update_records_its_check_and_sharpness(tmp_path, monkeypatch):
+    """The check reads the chunk's player and the one before; the
+    sharpness read takes theta_0 and the first update's held-out games."""
+    p = _program(tmp_path, monkeypatch)
+    _touch("theta.pt")
+    p._run = fake = FakeStages(p)
+    _earlier_updates(p, 2)
+    rec = p.state["policy_iteration"]["iterations"].setdefault("2", {})
+    p.run_update(2, 1, "u1.pt", rec)
+    checks, sharps = fake.of("check"), fake.of("sharpness")
+    assert "--previous" not in checks[0]  # the run's first update
+    assert checks[1][checks[1].index("--previous") + 1] == "theta.pt"
+    assert sharps[1][sharps[1].index("--theta0") + 1] == "theta.pt"
+    first = p.paths.update_dir(1, 1)
+    assert sharps[1][sharps[1].index("--fixed-games") + 1] == os.path.join(
+        first, "holdout_games.json"
+    )
+    urec = rec["updates"]["1"]
+    assert urec["check"]["all"]["in"] == 0.1 and urec["check"]["all"]["prev"] == 0.1
+    assert urec["sharpness"]["bidding_kl_out_in"] == {"pick": 0.001}
+
+
+def _through_iteration_two(p):
+    """Every update of iterations 1 and 2 through the fake stages."""
+    _touch("theta.pt")
+    p._run = FakeStages(p)
+    _earlier_updates(p, 3)
+    return p.state["policy_iteration"]["iterations"]
+
+
+def test_a_finished_update_is_checked_against_the_window_it_trained_on(
+    tmp_path, monkeypatch, capsys
+):
+    """Cutting window_games after iteration 2: its finished updates keep
+    their windows (their files still checked), and the change is logged."""
+    p = _program(tmp_path, monkeypatch)
+    iterations = _through_iteration_two(p)
+    capsys.readouterr()
+    p.cfg.policy_iteration.window_games = p.cfg.policy_iteration.update_games
+    p._run = fake = FakeStages(p)
+    p.run_update(2, 3, iterations["2"]["updates"]["3"]["policy_in"], iterations["2"])
+    assert fake.calls == []
+    assert "iter 2 update 3 distill ran with window 3 entries; config now 0" in (
+        capsys.readouterr().out
+    )
+    # A window chunk changed under a finished update is still a review.
+    _touch(
+        os.path.join(p.paths.update_dir(2, 1), "targeted", "manifest.json"), "edited"
+    )
+    with pytest.raises(
+        NeedsReview, match="distill was built from other inputs .*window"
+    ):
+        p.run_update(
+            2, 3, iterations["2"]["updates"]["3"]["policy_in"], iterations["2"]
+        )
+
+
+def test_a_window_changed_inside_an_update_is_a_review(tmp_path, monkeypatch):
+    p = _program(tmp_path, monkeypatch)
+    iterations = _through_iteration_two(p)
+    up_dir = p.paths.update_dir(2, 3)
+    for done in ("distill_best.json", "sharpness.json"):
+        os.remove(os.path.join(up_dir, done))
+    p.cfg.policy_iteration.window_games = p.cfg.policy_iteration.update_games
+    with pytest.raises(
+        NeedsReview, match="distill was started with other settings .*window"
+    ):
+        p.run_update(
+            2, 3, iterations["2"]["updates"]["3"]["policy_in"], iterations["2"]
+        )

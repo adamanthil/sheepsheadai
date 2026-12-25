@@ -6,7 +6,8 @@ operator to run. One function per stage; nothing here runs anything.
 from __future__ import annotations
 
 import os
-from typing import TypedDict
+import sys
+from typing import NamedTuple, TypedDict
 
 from sheepshead.training.distill_corpus import CorpusArgs
 from sheepshead.training.distill_corpus import build_parser as corpus_parser
@@ -164,21 +165,33 @@ def league_trainer(
     return train(args)
 
 
-def corpus(cfg: ProgramConfig, k: int, theta_k: str, corpus_dir: str) -> list[str]:
-    """Phase 3: iteration ``k``'s searched corpus, played by ``theta_k``.
-    --resume continues a partial corpus (an interrupted run) at the games
-    its flushed shards lack, and starts fresh without one."""
+class Window(NamedTuple):
+    """An update's training window beyond its own chunk: the targeted
+    corpora replayed (every row; their retention anchors refreshed from the
+    update's starting network) and the held-out game lists to leave out of
+    them."""
+
+    replay: list[str]
+    exclude: list[str]
+
+
+def corpus(cfg: ProgramConfig, u: int, policy: str, corpus_dir: str) -> list[str]:
+    """Phase 3: run-wide update ``u``'s searched corpus, played by
+    ``policy``. Its seed is ``corpus_seed_base + u``, so every update deals
+    games of its own. --resume continues a partial corpus (an interrupted
+    run) at the games its flushed shards lack, and starts fresh without
+    one."""
     pi = cfg.policy_iteration
     return command(
         "sheepshead.training.distill_corpus",
         corpus_parser(),
         CorpusArgs(
             resume=True,
-            ckpt=theta_k,
+            ckpt=policy,
             out_dir=corpus_dir,
-            games=pi.games,
+            games=pi.update_games,
             workers=cfg.num_workers,
-            seed=pi.corpus_seed_base + k,
+            seed=pi.corpus_seed_base + u,
             p_base=pi.p_base,
             boost_lead=pi.boost_lead,
             boost_cs=pi.boost_cs,
@@ -198,26 +211,56 @@ def corpus(cfg: ProgramConfig, k: int, theta_k: str, corpus_dir: str) -> list[st
     )
 
 
-def distill(
-    cfg: ProgramConfig, theta_k: str, corpus_dir: str, it_dir: str
+def targets(
+    cfg: ProgramConfig, policy: str, corpus_dir: str, out_dir: str
 ) -> list[str]:
-    """Phase 3: the targets from the corpus, then the distillation."""
+    """Phase 3: an update's targets, the tilt of the policy that played the
+    chunk by each searched row's Q, written to ``out_dir``/targeted."""
+    return command(
+        "sheepshead.training.policy_iteration",
+        iteration_parser(),
+        PolicyIterationArgs(
+            stage="target",
+            corpus_dir=corpus_dir,
+            ckpt=policy,
+            out_dir=out_dir,
+            eta=cfg.policy_iteration.eta,
+        ),
+    )
+
+
+def distill(
+    cfg: ProgramConfig,
+    u: int,
+    policy: str,
+    corpus_dir: str,
+    out_dir: str,
+    window: "Window | None" = None,
+) -> list[str]:
+    """Phase 3: run-wide update ``u``'s training, from ``policy`` on the
+    update's targeted chunk and the window of earlier ones: the whole
+    network at --lr under one cosine, with the expected-Q term, for the
+    update's passes per new game. Only the first update holds games out,
+    and they stay out of every later window."""
     pi = cfg.policy_iteration
     args = PolicyIterationArgs(
-        stage="all",
+        stage="distill",
         corpus_dir=corpus_dir,
-        ckpt=theta_k,
-        out_dir=it_dir,
-        trunk_epochs=pi.trunk_epochs,
+        ckpt=policy,
+        out_dir=out_dir,
+        trunk_epochs=pi.update_passes(u),
+        head_epochs=0,
         lr=pi.lr,
+        lr_schedule=pi.lr_schedule,
+        q_weight=pi.q_weight,
         lambda_ret=pi.lambda_ret,
-        head_epochs=(
-            pi.head_epochs if pi.head_epochs is not None else pi.head_epochs_default
-        ),
         eta=pi.eta,
+        holdout_frac=pi.first_update_holdout if u == 1 else 0.0,
+        seed=cfg.seed + u,
     )
-    if pi.holdout_frac is not None:
-        args.holdout_frac = pi.holdout_frac
+    if window is not None:
+        args.replay_dirs = os.pathsep.join(window.replay)
+        args.exclude_games = os.pathsep.join(window.exclude)
     if pi.buffer_episodes is not None:
         args.buffer_episodes = pi.buffer_episodes
     if pi.batch_segments is not None:
@@ -225,6 +268,49 @@ def distill(
     if pi.probe_games is not None:
         args.probe_games = pi.probe_games
     return command("sheepshead.training.policy_iteration", iteration_parser(), args)
+
+
+def update_check(
+    targeted: str, policy: str, previous: str | None, out: str
+) -> list[str]:
+    """Phase 3: before an update trains, its chunk read by the policy that
+    played it and the one before (update_reads check). Gates nothing."""
+    cmd = [sys.executable, "-m", "sheepshead.training.update_reads", "check"]
+    cmd += ["--targeted", targeted, "--policy", policy, "--out", out]
+    return cmd + (["--previous", previous] if previous else [])
+
+
+def update_sharpness(
+    targeted: str,
+    policy_in: str,
+    policy_out: str,
+    theta0: str,
+    fixed: str,
+    fixed_games: str,
+    out: str,
+) -> list[str]:
+    """Phase 3: after an update, how far it moved and how sharp it is
+    (update_reads sharpness). Gates nothing."""
+    return [
+        sys.executable,
+        "-m",
+        "sheepshead.training.update_reads",
+        "sharpness",
+        "--targeted",
+        targeted,
+        "--policy-in",
+        policy_in,
+        "--policy-out",
+        policy_out,
+        "--theta0",
+        theta0,
+        "--fixed",
+        fixed,
+        "--fixed-games",
+        fixed_games,
+        "--out",
+        out,
+    ]
 
 
 def cert(

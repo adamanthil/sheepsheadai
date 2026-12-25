@@ -16,10 +16,12 @@ Design (locked decisions, §3 of the plan)
 * **Determinization (scheme B):** each iteration samples one hidden-card world
   with the ``Determinizer`` (honours per-seat counts, play-revealed
   voids, forced plays, called-ace placement). Worlds are *self-normalized
-  importance-weighted by the bidding likelihood only* (pick / pass / call /
-  alone). Plays enter as hard void constraints inside the determinizer and, with
-  ``play_weight_exponent`` above zero, as softened weights too (what a play says
-  about its player's cards; off by default). The observer's own actions cancel in
+  importance-weighted* by one over the chance the determinizer dealt them, so
+  every deal consistent with the record counts alike, and by the bidding
+  likelihood (pick / pass / call / alone). Plays enter as hard void constraints
+  inside the determinizer and, with ``play_weight_exponent`` above zero, as
+  softened weights too (what a play says about its player's cards; off by
+  default). The observer's own actions cancel in
   self-normalization (its hand is fixed), so the bidding weight is dominated by
   P(picker would pick this determinized hand) — exactly the inference that
   corrects the trick-0 bias.
@@ -540,14 +542,10 @@ class TreeSearch:
                 self._streams.record_trick(
                     sim.oracle_seq, sim.world.players[self.observer - 1]
                 )
-            # End-of-trick observes are per-sim state — safe to batch across
-            # replicates (and, single-controller, across seats) in one call.
-            # A search of its own keeps one call per seat, which the goldens
-            # pin.
-            if len(trees) == 1:
-                self._observe_completers_batched(completers)
-            else:
-                self._observe_completers_merged(completers)
+            # End-of-trick observes are per-sim state, safe to batch across
+            # replicates and, with one controller, across seats in one call,
+            # a lone replicate included.
+            self._observe_completers_merged(completers)
         return [self._finalize(tree) for tree in trees]
 
     def _plant(self, rng) -> SearchTree:
@@ -737,9 +735,7 @@ class TreeSearch:
             self.network_rounds += 1
             self.network_states += len(group_states)
 
-            encoded = ctrl.encoder.encode_batch(
-                group_states, memory_in=memory_in, device=self._models.device
-            )
+            encoded = self._models.encode_rows(ctrl, group_states, memory_in)
             memory_out = encoded["memory_out"].detach()
             probs = masked_actor_probs(
                 ctrl,
@@ -1056,22 +1052,19 @@ class TreeSearch:
                 for sim in completers
             ]
             memory_in = torch.stack([sim.mem[seat - 1] for sim in completers])
-            encoded = ctrl.encoder.encode_batch(
-                states, memory_in=memory_in, device=self._models.device
-            )
+            encoded = self._models.encode_rows(ctrl, states, memory_in)
             memory_out = encoded["memory_out"].detach()
             for i, sim in enumerate(completers):
                 sim.mem[seat - 1] = memory_out[i]
 
     def _observe_completers_merged(self, completers):
-        """Committee-path variant of ``_observe_completers_batched``: when a
-        single controller models every seat (no seat_policies), the five
-        per-seat encode calls merge into ONE (5 x completers rows) — the
-        observes are ~30% of committee runtime at small per-round completer
-        counts. Row semantics are identical; only batch composition (and so
-        GEMM tiling) differs, which is why the serial path keeps the per-seat
-        version (its outputs are pinned bit-exact by the search goldens).
-        Falls back to the per-seat path under population grounding."""
+        """``_observe_completers_batched`` in one call: when a single
+        controller models every seat (no seat_policies), the five per-seat
+        encode calls merge into ONE (5 x completers rows); the observes are
+        ~30% of search runtime at small per-round completer counts. Row
+        semantics are identical; only batch composition (and so GEMM tiling)
+        differs, which moves values in the last bits. Falls back to the
+        per-seat path under population grounding."""
         if not completers:
             return
         if not self._models.one_agent:
@@ -1088,9 +1081,7 @@ class TreeSearch:
                     )
                 )
                 memory_rows.append(sim.mem[seat - 1])
-        encoded = ctrl.encoder.encode_batch(
-            states, memory_in=torch.stack(memory_rows), device=self._models.device
-        )
+        encoded = self._models.encode_rows(ctrl, states, torch.stack(memory_rows))
         memory_out = encoded["memory_out"].detach()
         n = len(completers)
         for seat in range(1, 6):

@@ -208,12 +208,17 @@ def summarize_committee(
     *,
     shrink_nu: float,
     shrink_s2_global: float,
+    min_usable: int = 2,
 ) -> "CommitteeSummary | None":
     """Pool a committee's per-replicate root statistics into a
     ``CommitteeSummary`` (see its docstring for every field), or ``None``
-    when fewer than two replicates produced usable root statistics
-    (replicate variance needs at least two committee opinions) or no
-    action was visited at all.
+    when fewer than ``min_usable`` replicates produced usable root
+    statistics or no action was visited at all.
+
+    The default of two keeps a committee's label to nodes where its
+    replicate variance exists. A one-replicate committee passes 1: its
+    label is the single search's Q, and its noise is the prior's alone
+    (step 2 at n_obs = 1 gives s2_global), with no centered variance.
 
     Construction (CE_Teacher_Design §1.1-§1.2, numerically identical to
     the pre-§20 target builder):
@@ -232,7 +237,7 @@ def summarize_committee(
         for r in replicates
         if r["ok"] and r.get("root_q") is not None and r.get("root_prior") is not None
     ]
-    if len(usable) < 2:
+    if len(usable) < max(min_usable, 1):
         return None
 
     q_obs = {
