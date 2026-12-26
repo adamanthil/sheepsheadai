@@ -1,8 +1,10 @@
 # Sheepshead AI 3.0 Plan (December 2026)
 
-**Status (2026-12-26): the network and the scratch test are approved and being built. The
-training run is not approved yet.** 2.1 is paused in iteration 2 and restarts only if the call fix is postponed. The two
-experiments in §2 are running and can still change this plan.
+**Status (2026-12-26): the network is built; a restart is not recommended yet.** The scratch
+tests (§6) show the call problem comes from noisy training results, not from the network's
+design, and that a restart alone would not fix it. **2.1's own search already prefers the
+right call (§6.5), so the proposal is to let search teach calls and try that on 2.1 first
+(§10).** 2.1 is paused in iteration 2.
 
 **3.0 is a full training run from scratch with one change to the network: the cards a
 picker can call become tokens in the main attention layers, and calls are scored the way
@@ -40,6 +42,9 @@ against one summary of the hand, and that summary barely says which suit holds t
 card (SB §4). Bury and play score the cards in the hand directly and don't have this
 problem.
 
+**Correction (same day, §6).** The scratch tests changed the reading of this section. 2.0's
+scorer can learn the call when the training signal is clear.
+
 **Patching a trained network is slow.** Its preferences between suit names differ by
 several nats. A new scorer added on top, told the right answer every time, needed this
 many training steps with the rest of the network frozen (share right on new hands):
@@ -67,7 +72,7 @@ encoder and card play frozen:
 |---|---|---|---|
 | A | Current | 50,000 | 50% at every checkpoint read |
 | D | Attention, old scores kept, call entropy 0.20 | 50,000 | 50.1% (it could not have worked: 252 steps, see §1) |
-| F | Fixed by suit, old suit preference removed | 50,000 | Running |
+| F | Fixed by suit, old suit preference removed | 50,000 | Running; 50.1, 50.3 and 50.5% at 10,000, 20,000 and 30,000 |
 | G | Attention, old suit preference removed | 200,000 | Runs only if F reaches 53% |
 
 - **F and G work:** build 3.0.
@@ -183,16 +188,96 @@ Everything else is 2.0's bootstrap, oracle and league, then 2.1's recipe (2.1 §
 | 5. Oracle and league | About 6 days | 2.0's gates, plus the call reads each generation |
 | 6. Policy iteration, 2.1's recipe | 1 day, then 3.5–4 days per iteration | 2.1 §4 |
 
-## 6. Testing before a bootstrap
+## 6. Scratch tests
 
-**The scratch test: two untrained networks, 2.0's and 3.0's, given the same call hands with
-the right answers.** Train each whole network on hands with a lone low card and a lone 10 or
-King, and read new hands every few steps.
+Untrained networks, 2.0's (`perceiver-recall-v2`) and 3.0's (`perceiver-recall-v3`), learn one
+thing: with a lone 7, 8 or 9 in one callable suit and a lone 10 or King in the other, call the
+low card's suit. The whole network trains at a learning rate of 1e-4 on batches of 256, from
+6,000 hands, and is read on 800 others. No games are played: the score of a call is simulated.
+Two seeds each. Scripts: `runs/scratch_202612/` in the `call-tokens` worktree (git-ignored).
 
-- **It answers:** can the design represent the call, and how much faster does it learn it?
-- **It doesn't answer:** whether game results teach it. F and G cover that.
-- **It needs only the network code**, so a design that fails costs an afternoon.
-- **It can't judge §3.2**, because keeping the called card only matters after the call.
+**What is simulated.** The low suit is worth 0.63 more (SB §3). One call's score has noise of
+4.0, an assumed size. Two calls compared on the same deal have noise of 4.4, the size measured
+in SB §3.
+
+### 6.1 Given the right answers, both learn it, and 2.0's network is faster
+
+| Share right after | 200 steps | 300 | 400 | 600 |
+|---|---|---|---|---|
+| 2.0 | 61, 65% | 80, 77% | 88, 97% | 100, 100% |
+| 3.0 | 50, 50% | 55, 55% | 50, 58% | 83, 100% |
+
+**So 2.0's design can represent this call.** That the trained summary barely shows it (SB §4)
+is something training failed to produce, not a limit of the network.
+
+### 6.2 From noisy scores, neither learns it
+
+Average probability of calling the low suit at the end of each run, seeds in order:
+
+| Training | Decisions | 2.0 | 3.0 |
+|---|---|---|---|
+| Policy gradient, one score per hand | 307,000 | 50, 49% | 49, 50% |
+| The same, each hand under all six suit namings | 63,000 | 50, 50% | 50, 50% |
+| Policy gradient, both calls on the same deal | 307,000 | 50, 51% | 51, 50% |
+| Six namings and both calls | 63,000 | 50, 47% | 49, 48% |
+| Target from 16 same-deal comparisons averaged | 256,000 | 59, 62% | 50, 50% |
+| Target from 4, or from 1 | 256,000 | 50% (all) | 50% (all) |
+
+Three of the four plain policy gradient runs locked onto favorite suits at some point,
+**which reproduces the real models' habit with no game at all.** Once a policy is sure of a
+call by luck, its gradient nearly vanishes and the luck stays. The six namings do not prevent
+this: a favorite suit is right as often as it is wrong, so it costs nothing.
+
+### 6.3 With an auxiliary head, comparisons teach it to both networks
+
+The head predicts, from the shared summary, how many fail cards and how many card points the
+seat holds in each suit. It is read off the seat's own hand, so it has no noise, and it is
+used only in training.
+
+| Training, with the head | Decisions | 2.0 | 3.0 | Limit |
+|---|---|---|---|---|
+| Target from 16 comparisons | 256,000 | 61, 61% | 61, 61% | about 63% |
+| Target from 4 comparisons | 256,000 | 57, 57% | 58, 57% | about 59% |
+| Policy gradient, one score | 307,000 | 53, 57% | 58, 61% | 100% |
+| Policy gradient, six namings, seeds 0 and 1 | 63,000 | 50, 53% | 64, 63% | 100% |
+| Policy gradient, six namings, seeds 2 and 3 | 126,000 | 50, 56% | 54, 51% | 100% |
+
+- **Comparisons and the head: all eight runs rose steadily and settled near their limit.** The
+  limit is below 100% because the target is a soft one; what matters is that the low suit is
+  preferred in nearly every hand.
+- **Policy gradient and the head is not reliable.** The first two seeds looked good for 3.0.
+  Two longer ones swung between 50% and 72% and ended at 54% and 51%.
+- **The two networks end level** where the training works.
+
+### 6.4 What this says
+
+1. **The training signal is the problem, not the call scorer.** Single hands are too noisy for
+   policy gradient to learn a 0.63 difference, on either network.
+2. **3.0's design alone would not have fixed calls.** It remains a simplification.
+3. **Bootstrap and league are policy gradient.** A restart would reach policy iteration with
+   the same habit. The fix has to act where calls are compared, which is search.
+
+### 6.5 2.1's search already prefers the right call
+
+Search as 2.1 runs it (one replicate, the same world weighting), pointed at 2.1 θ₁'s call
+decisions on the battery's hands. Policy iteration labels plays this way and leaves calls out.
+
+| Iterations | Play-out | Hands | Low suit minus the other, score | Prefers the low suit | Time per hand |
+|---|---|---|---|---|---|
+| 256 | One further play, then the oracle | 312 | +0.42 ± 0.04 | 72% | 1 s |
+| 1,024 | One further play, then the oracle | 79 | +0.44 ± 0.07 | 82% | 4 s |
+| 256 | To the end of the hand | 103 | +0.50 ± 0.08 | 75% | 3 s |
+
+- **The policy being searched calls the low suit 50% of the time.** Search finds the
+  difference by comparing calls over many sampled deals.
+- **One search is about as clear as 30 same-deal comparisons:** hands differ from each other by
+  about 0.7 score, against 4.4 for a single comparison. In §6.2, 16 were enough for 2.0's
+  network without an auxiliary head, though only after about 130,000 decisions.
+- **Labels are cheap.** A call needs one search a hand, and hands need not be played out.
+
+**Limits.** One simulated decision and two seeds in §6.1–6.3. There the gap is the same in every hand, the
+baseline is perfect, and nothing else is being learned. The aux head's size and weight were
+not tuned. A real test on a trained network is needed.
 
 ## 7. Stopping after the bootstrap
 
@@ -220,7 +305,40 @@ original families, the called trick, and which suit is called.
 python -m sheepshead.eval.blunder_battery run --battery runs/blunder_battery LABEL=CKPT ...
 ```
 
-The table for every model so far goes here when its first full run finishes.
+**Score missed per 100 deals, lower is better.** Rows marked † are per 100 called-ace deals
+and are not in the total.
+
+| Family | 1.1 | θ₀ | 2.0 θ₁ | 2.0 θ₂ | 2.0 θ₃ | 2.0 θ₄ | 2.1 θ₁ |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| over_trump | 1.09 | 1.93 | 1.63 | 1.50 | 1.36 | 1.31 | 1.59 |
+| schmear | 0.06 | 0.39 | 0.35 | 0.34 | 0.31 | 0.29 | 0.36 |
+| speculative_schmear | 2.17 | 1.22 | 1.17 | 0.99 | 0.88 | 0.77 | 0.82 |
+| over_take | 1.68 | 1.17 | 1.15 | 1.14 | 1.13 | 1.13 | 1.21 |
+| trump_lead | 0.63 | 0.50 | 0.35 | 0.22 | 0.15 | 0.13 | 0.22 |
+| called_suit_lead | 0.00 | 0.69 | 0.54 | 0.33 | 0.20 | 0.15 | 0.44 |
+| **total** | **5.64** | **5.89** | **5.19** | **4.53** | **4.04** | **3.79** | **4.65** |
+| called_trick_fail † | 1.06 | 0.96 | 1.58 | 1.51 | 1.58 | 1.65 | 1.28 |
+| called_trick_point_fail † | 0.19 | 0.22 | 0.57 | 0.67 | 0.67 | 0.61 | 0.44 |
+| wrong_suit_call † | 2.29 | 2.28 | 2.29 | 2.28 | 2.28 | 2.28 | 2.29 |
+
+- **`wrong_suit_call` has not moved in any training so far.** It is 7.3 such hands per 100
+  called-ace deals (counted with 1.0 picking) times 1.1's price of 0.63, times how often the
+  wrong suit is called. Over an even mix of partner modes, the unit of the other families, it
+  is about 1.15: smaller than 1.1's two largest misses and level with 2.0 θ₄'s.
+- 2.1 θ₁ was read twice, once carried over from the older node sets and once from scratch.
+  All 170,247 decisions matched exactly.
+
+**Which suit is called, %.** The first row should be 100. The others compare two suit names
+over the same hands with the suits renamed, so an unbiased policy gives 50.
+
+| Call | 1.1 | θ₀ | 2.0 θ₁ | 2.0 θ₂ | 2.0 θ₃ | 2.0 θ₄ | 2.1 θ₁ |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| low card's suit over the 10 or King's (want 100) | 49.9 ± 0.0 | 50.2 ± 0.0 | 50.0 ± 0.0 | 50.1 ± 0.0 | 50.2 ± 0.0 | 50.3 ± 0.1 | 49.9 ± 0.0 |
+| H over C (want 50) | 93 | 0 | 0 | 0 | 2 | 8 | 97 |
+| H over S (want 50) | 1 | 1 | 0 | 6 | 2 | 0 | 43 |
+| S over C (want 50) | 98 | 9 | 0 | 38 | 38 | 64 | 92 |
+
+The favorite changes from model to model, which fits a habit settled by chance.
 
 ## 9. Decisions
 
@@ -238,8 +356,30 @@ Open:
 5. **What happens to 2.1.** It stays paused with 2,000 of its 7,000 games saved. If 3.0 goes
    ahead, 2.1 θ₁ is its last network and a reference for 3.0.
 
+## 10. Proposal: let search teach calls
+
+Not approved. It needs no new network and no restart.
+
+1. **Label calls with search on 2.1 θ₁.** Deal hands, let the policy bid, search each call,
+   and stop there. About 25,000 searches at 256 iterations is roughly an hour on 8 workers,
+   plus the bidding. Every kind of call decision is included, not only the case studied here.
+2. **Train on them with policy iteration's existing loss,** holding pick, bury and play in
+   place. Train each label under all six suit namings: unlike in self-play, the target is
+   already known, so this is six correct examples from one search.
+3. **Read** the share calling the low suit, the suit order, the blunder battery, and head to
+   head against θ₁.
+4. **If it works,** add calls to what search labels in every iteration, and resume 2.1.
+   If the call is learned poorly, add the auxiliary head of §6.3 and repeat.
+
+**What this means for 3.0.** Its network stays on the `call-tokens` branch as a cleaner design
+that is no better at this so far. A restart would need reasons of its own, and it would need
+search-taught calls as well.
+
 ## Log
 
+- **2026-12-26, evening:** Network built (`1390b5c5`). The scratch tests moved the diagnosis
+  from the design to the training signal, and search was found to prefer the right call.
+  §10 proposes acting there before any restart.
 - **2026-12-26:** The operator approved building the network (§3) and the scratch test (§6)
   on a branch, once the entropy question was settled. It was: no change (§4).
 - **2026-12-26:** Draft written. 2.1 paused at 14:08 for the call tests. The operator leans
