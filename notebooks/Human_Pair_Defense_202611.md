@@ -10,6 +10,12 @@ The working reading: a skill gap specific to coordinated human defense,
 carried in part by one regular pair. Resume when there is more
 multi-person data and when the 2.0 run finishes (§7).**
 
+**Update (2026-12-26, §8): with twice the pair hands the gap is smaller,
+37% vs 27%, and in the new hands alone it is within noise (34% vs 28%).
+People do throw aces and tens speculatively far more than 1.1, but that
+does not explain the gap, for the stronger players either. Whether a
+strong subset of pairs carries the gap is still open.**
+
 Operator observation from the admin dashboard (7 days to 2026-11-30):
 score per hand vs the AI was −0.35 ± 0.09 over 3,414 hands alone with the
 AI, but +0.04 over 1,061 seats "with people". Is the AI overfit to itself,
@@ -26,9 +32,12 @@ Tools:
 - `app/scripts/pair_defense.py`: live-data steps `splits`, `defenders`,
   `replay`, `report`. It only reads the database and prints no player names.
 - `sheepshead/research/crossplay_offense.py`: the offline test (§5).
+- `sheepshead/research/speculative_schmears.py`: speculative schmears in the
+  hands that `pair_defense.py export` writes (§8).
 
 Run directory: `runs/human_pair_defense_202611/` (git-ignored):
-`offense_1.1.jsonl` (replay), `crossplay_1.1.jsonl` (cross-play).
+`offense_1.1.jsonl` (replay), `crossplay_1.1.jsonl` (cross-play),
+`hands_20261226.jsonl` (export), `schmears_1.1.jsonl` (§8).
 
 ## 1. The dashboard metric
 
@@ -226,6 +235,106 @@ dashboard split is clean):
    --label <2.0 label>` and `splits` restricted to its hands. Does the
    comeback gap persist in the new model?
 
+## 8. Is it speculative schmearing? (2026-12-26)
+
+Operator hypothesis: two people do better because people are better at the
+speculative schmear, throwing an ace or ten on a trick the picker's side is
+winning in the hope that a defender still to play takes it.
+
+Data: prod dump of 2026-12-26, 8,737 hands from November 4. The cell (AI
+picker + AI partner) now has 213 pair hands and 3,375 solo hands, against
+103 and 1,862 before. Decisions are those the blunder battery's
+`speculative_schmear` rule names. Plays the AI made for a person's seat are
+left out. Ranges are 95%, clustered by hand for decisions.
+
+### The gap now
+
+| defense won | 2 people + 1 AI | 1 person + 2 AI |
+|---|---|---|
+| up to 2026-11-30 (§3) | 39.8% ± 9.5 of 103 | 26.0% ± 2.0 of 1,862 |
+| after | 33.6% ± 8.8 of 110 | 27.8% ± 2.3 of 1,513 |
+| all | 36.6% ± 6.5 of 213 | 26.8% ± 1.5 of 3,375 |
+
+The earlier hands raised the question, so the later ones are the fairer
+test: 6 points ± 9. The most frequent pair won 39% of 46 hands; all the
+others together won 36% ± 7.
+
+### People do throw more
+
+Share of decisions where an ace or ten was thrown, against 1.1's chance of
+throwing with the same cards and history (deploy sampling):
+
+| defender | decisions | thrown | 1.1, same cards | difference |
+|---|---|---|---|---|
+| AI seats (1.1) | 1,156 | 24.8% | 25.5% | −0.7 ± 1.0 |
+| person, solo | 498 | 45.0% | 26.8% | **+18 ± 5** |
+| person, in a pair | 67 | 37.3% | 12.7% | **+25 ± 14** |
+
+The AI row checks the method: 1.1's seats throw as often as the replayed
+model says they should. The excess in pairs is not distinguishable from the
+excess alone.
+
+### It does not explain the gap
+
+1. **Too rare.** People throw beyond the model's rate 0.077 times per pair
+   hand and 0.027 per solo hand. If every one of those turned a loss into a
+   win, the difference would cover 5 of the 10 points.
+2. **No average gain.** Each person's decision was played out twice from
+   the real deal, throwing and keeping, with 1.1 in every seat:
+
+   | decisions | n | score, throw − keep | win rate |
+   |---|---|---|---|
+   | all | 565 | +0.02 ± 0.06 | 0 ± 2 points |
+   | in a pair | 67 | +0.08 ± 0.20 | +3 ± 6 |
+   | throws 1.1 would not make | 158 | +0.04 ± 0.11 | 0 ± 3 |
+   | … a defender behind can take it | 82 | +0.20 ± 0.15 | +4 ± 4 |
+   | … none can | 76 | −0.13 ± 0.14 | −4 ± 4 |
+
+3. **The gap is there without them.** In hands where no person had such a
+   decision, pairs won 39.6% ± 7.5 (164) and solo defenders 28.0% ± 1.6
+   (2,938).
+
+Nor is it ordinary schmearing: with the other person winning the trick,
+people still play fewer points than the model would (2.7 vs 3.4,
+`defenders`; 2.3 vs 3.1 in §3).
+
+Limit: the playouts are AI-like, so point 2 cannot see value that exists
+only because the seat behind is a person. Points 1 and 3 do not use them.
+
+### Is it only the stronger players?
+
+Operator's assumption: most people are not better than the AI in pairs,
+only a stronger subset is. An average over everyone could then hide throws
+that pay. To test it without choosing pairs by their results, people were
+ranked by their score in *other* hands, alone with the AI (shrunk toward the
+average by 100 hands), and cut where the pair hands fall into thirds:
+
+| people's strength | defense won, pair | solo | people throw / 1.1 | score from throws 1.1 would not make |
+|---|---|---|---|---|
+| weakest third | 34% ± 11 of 71 | 26% ± 2 | 39% / 24% | +0.08 ± 0.16 |
+| middle | 37% ± 12 of 68 | 27% ± 5 | 45% / 24% | −0.20 ± 0.42 |
+| strongest third | 39% ± 11 of 74 | 27% ± 2 | 49% / 26% | +0.05 ± 0.14 |
+
+- **On the schmear, the reading holds.** Stronger people throw more often,
+  but their extra throws show no more value than anyone else's. The
+  strongest third could still gain up to about 0.2 per extra throw.
+- **On who carries the gap, the data cannot say.** The order runs the way
+  the assumption predicts, 34% to 39%, but well within noise. Ranking is
+  blunt too: the median pair player has only 40 other hands.
+- **The 55 pairs' results are spread as chance alone would spread them**
+  (p = 0.48), but that is weak evidence. In simulations where a third of the
+  pairs win 55% and the rest 28%, which would produce the 37% average, the
+  same test notices only 36% of the time. Most pairs have a handful of hands.
+
+So a strong subset fits the data as well as a small edge shared by all. If
+it is a subset, its own edge is larger than the 10-point average.
+
+### Next
+
+What pairs lead and when they trump in are the remaining candidates, on the
+comeback hands of §4. Settling who carries the gap needs more hands from the
+same regular pairs, not only more pairs.
+
 ## Reproduce
 
 ```
@@ -240,4 +349,17 @@ uv run python -m sheepshead.research.crossplay_offense \
     --out runs/human_pair_defense_202611/crossplay_1.1.jsonl    # ~2 h, 1 core
 uv run python -m sheepshead.research.crossplay_offense \
     --summary runs/human_pair_defense_202611/crossplay_1.1.jsonl
+
+# §8, on the 2026-12-26 dump
+DSN=postgres://sheepshead:sheepshead@localhost:5433/sheepshead_prod4
+uv run python app/scripts/pair_defense.py export --dsn $DSN \
+    --out runs/human_pair_defense_202611/hands_20261226.jsonl
+uv run python -m sheepshead.research.speculative_schmears \
+    --hands runs/human_pair_defense_202611/hands_20261226.jsonl \
+    --out runs/human_pair_defense_202611/schmears_1.1.jsonl     # ~3 min
+uv run python -m sheepshead.research.speculative_schmears \
+    --summary runs/human_pair_defense_202611/schmears_1.1.jsonl \
+    --split 2026-11-30T18:43:16
 ```
+
+The spread-between-pairs test and its simulation in §8 were one-off.

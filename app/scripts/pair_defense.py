@@ -4,7 +4,7 @@ does when two people defend together, against when one person sits with
 the AI.
 
 Read-only against a database of finished hands (a prod dump restored
-locally). Four steps:
+locally). Five steps:
 
   splits     score splits by how many people were at the table, the
              offense's make-up, and defense win rates (§2, §3)
@@ -14,6 +14,10 @@ locally). Four steps:
              through server.services.hand_review, one JSON line per hand
   report     reads a replay file: the offense's own estimate, the
              full-information critic's and the result, stage by stage (§4)
+  export     writes the people's hands defending against an AI picker and
+             partner as lines the engine can replay, for
+             sheepshead.research.speculative_schmears, which reads the
+             battery's rules and may not import the app (§8)
 
 Hands are those closed within --days of the newest hand in the database
 (default: every hand). Nothing printed names a player.
@@ -24,6 +28,8 @@ Run from the repo root:
         --out runs/human_pair_defense_202611/offense_1.1.jsonl
     uv run python app/scripts/pair_defense.py report \\
         runs/human_pair_defense_202611/offense_1.1.jsonl
+    uv run python app/scripts/pair_defense.py export --dsn postgres://... \\
+        --out runs/human_pair_defense_202611/hands_20261226.jsonl
 """
 
 from __future__ import annotations
@@ -45,8 +51,16 @@ import asyncpg
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, APP_DIR)
 
-from server.services.hand_review import Readout, review_hand  # noqa: E402
-from server.services.persistence.hand_records import load_hands  # noqa: E402
+from server.services.hand_review import (  # noqa: E402
+    Readout,
+    ReplayError,
+    recorded_actions,
+    review_hand,
+)
+from server.services.persistence.hand_records import (  # noqa: E402
+    load_hands,
+    skipped_positions,
+)
 from server.services.persistence.stats import (  # noqa: E402
     COUNTED_SCORE_SQL,
     PERSON_SEAT_SQL,
@@ -654,6 +668,89 @@ def report(args: argparse.Namespace) -> None:
     )
 
 
+# -------------------------------------------------------------------- export
+
+
+# A person's score in the hands they played alone with the AI, leaving out the
+# defenses the export carries, so a ranking by it is independent of them.
+STRENGTH_SQL = """
+SELECT player_id, sum(score) AS total, count(*) AS hands
+FROM seat
+WHERE person AND people = 1 AND game_id NOT IN (SELECT game_id FROM defender)
+GROUP BY player_id
+"""
+# Hands of the average person's play mixed into each person's mean.
+STRENGTH_PRIOR_HANDS = 100
+
+
+async def export(args: argparse.Namespace) -> None:
+    conn = await connect(args.dsn, args.days)
+    try:
+        seats: dict[Any, dict[int, Row]] = defaultdict(dict)
+        for r in await conn.fetch(
+            "SELECT * FROM seat WHERE game_id IN (SELECT game_id FROM defender)"
+        ):
+            seats[r["game_id"]][r["position"]] = dict(r)
+        cohorts = {
+            r["game_id"]: r["cohort"]
+            for r in await conn.fetch("SELECT DISTINCT game_id, cohort FROM defender")
+        }
+        records = [dict(r) for r in await conn.fetch(STRENGTH_SQL)]
+        hands = await load_hands(conn, list(seats))
+    finally:
+        await conn.close()
+    average = float(sum(r["total"] for r in records)) / sum(r["hands"] for r in records)
+    strength = {
+        r["player_id"]: (float(r["total"]) + STRENGTH_PRIOR_HANDS * average)
+        / (r["hands"] + STRENGTH_PRIOR_HANDS)
+        for r in records
+    }
+
+    # People are numbered in order of appearance: no name or id is written.
+    numbers: dict[Any, int] = {}
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    written = skipped = 0
+    with out.open("w") as f:
+        for hand in hands:
+            rows = seats[hand.game_id]
+            try:
+                actions = recorded_actions(hand.record)
+                by_ai = skipped_positions(hand)
+            except ReplayError as e:
+                skipped += 1
+                print(f"skipped {hand.game_id}: {e}")
+                continue
+            line = {
+                "game_id": str(hand.game_id),
+                "closed": hand.time_closed.isoformat(),
+                "cohort": cohorts[hand.game_id],
+                "mode": hand.record.partner_mode,
+                "double_on_the_bump": hand.record.double_on_the_bump,
+                "hands": hand.record.hands,
+                "blind": hand.record.blind,
+                "actions": actions,
+                # positions in ``actions`` the AI played for a person's seat
+                "by_ai": sorted(k for _, k in by_ai),
+                "offense": sorted(p for p, r in rows.items() if r["offense"]),
+                "people": {
+                    p: numbers.setdefault(r["player_id"], len(numbers))
+                    for p, r in rows.items()
+                    if r["person"]
+                },
+                "strength": {
+                    p: strength.get(r["player_id"], average)
+                    for p, r in rows.items()
+                    if r["person"]
+                },
+                "ai_models": {p: r["ai_model"] for p, r in rows.items()},
+                "scores": {p: r["score"] for p, r in rows.items()},
+            }
+            f.write(json.dumps(line) + "\n")
+            written += 1
+    print(f"wrote {written} hands to {out}, skipped {skipped}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="step", required=True)
@@ -688,6 +785,9 @@ def main() -> None:
     )
     p.add_argument("--solo-sample", type=int, help="replay at most N solo hands")
     p.add_argument("--seed", type=int, default=20261130)
+    p = sub.add_parser("export", help="write the hands for the package to replay")
+    db(p)
+    p.add_argument("--out", required=True, help="JSON lines (overwritten)")
     p = sub.add_parser("report", help="read a replay file")
     p.add_argument("file")
 
@@ -696,9 +796,12 @@ def main() -> None:
         report(args)
     else:
         asyncio.run(
-            {"splits": splits, "defenders": defenders, "replay": replay}[args.step](
-                args
-            )
+            {
+                "splits": splits,
+                "defenders": defenders,
+                "replay": replay,
+                "export": export,
+            }[args.step](args)
         )
 
 
