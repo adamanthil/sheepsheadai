@@ -72,8 +72,16 @@ encoder and card play frozen:
 |---|---|---|---|
 | A | Current | 50,000 | 50% at every checkpoint read |
 | D | Attention, old scores kept, call entropy 0.20 | 50,000 | 50.1% (it could not have worked: 252 steps, see §1) |
-| F | Fixed by suit, old suit preference removed | 50,000 | Running; 50.1, 50.3 and 50.5% at 10,000, 20,000 and 30,000 |
-| G | Attention, old suit preference removed | 200,000 | Runs only if F reaches 53% |
+| F | Fixed by suit, old suit preference removed | 50,000 | **51.6%**; 50.1, 50.3, 50.5 and 51.0% at the checkpoints before |
+| G | Attention, old suit preference removed | 200,000 | Skipped: F missed the bar of 53% set in advance |
+
+**Result: F learned the right call, slowly.** It rose at every checkpoint and faster toward the
+end, and its top choice was the low suit in every hand from 30,000 games on. So game results
+do carry the signal when the scorer sees the suit's cards directly and starts without a
+favorite. It still missed the bar, and that scorer is a suit-specific rule. How it would do
+over a full 200,000-game phase was not tested.
+
+The plan before the result was:
 
 - **F and G work:** build 3.0.
 - **F works and G doesn't:** the signal is there but learned attention is slow on it. 3.0
