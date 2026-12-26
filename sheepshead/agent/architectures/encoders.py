@@ -3,17 +3,33 @@
 Subclasses of encoder.CardReasoningEncoder that override its two
 documented seams (_pool_fuse_update / _fuse_and_update_memory) to
 produce the perceiver family (PerceiverEncoder -> SharedReadoutEncoder ->
-RecallEncoder -> PickSeatRecallEncoder). State_dicts and RNG behavior
+RecallEncoder -> PickSeatRecallEncoder and
+CallTokenEncoder). State_dicts and RNG behavior
 are unchanged (checkpoints store no class paths)."""
 
 import torch
 import torch.nn as nn
 
-from sheepshead.agent.encoder import CardEmbeddingConfig, CardReasoningEncoder
+from sheepshead.agent.encoder import (
+    PAD_CARD_ID,
+    CardEmbeddingConfig,
+    CardReasoningEncoder,
+)
 from sheepshead.agent.token_layout import (
+    CALL_LAYOUT_TYPE_COUNT,
+    CALL_SLOT_SUITS,
+    CALL_TOKEN_COUNT,
+    CALL_TYPE_ID,
     CONTEXT_TOKEN,
     MEMORY_TOKEN,
     RECALL_TOKEN_COUNT,
+)
+from sheepshead.game import (
+    DECK,
+    DECK_IDS,
+    PARTNER_BY_CALLED_ACE,
+    get_callable_cards,
+    get_card_suit,
 )
 
 # ---------------------------------------------------------------------------
@@ -274,6 +290,98 @@ class RecallEncoder(SharedReadoutEncoder):
             "all_tokens": all_tokens,
             "all_mask": all_mask,
         }
+
+
+def callable_card_ids(state: dict) -> list[int]:
+    """The cards the acting seat can call right now, by call slot (0 for
+    none): zeros unless it is the picker of a called-card hand who has not
+    chosen yet. Everything is read off the seat's own observation."""
+    slots = [PAD_CARD_ID] * len(CALL_SLOT_SUITS)
+    choosing = (
+        int(state["partner_mode"]) == PARTNER_BY_CALLED_ACE
+        and int(state["picker_rel"]) == 1
+        and not int(state["play_started"])
+        and not int(state["alone_called"])
+        and not int(state["called_card_id"])
+    )
+    if choosing:
+        hand = [DECK[int(i) - 1] for i in state["hand_ids"] if int(i)]
+        for call in get_callable_cards(hand):
+            card = call.split()[0]
+            slots[CALL_SLOT_SUITS.index(get_card_suit(card))] = DECK_IDS[card]
+    return slots
+
+
+def _slot_of_card() -> torch.Tensor:
+    """Card id (PAD and UNDER included) -> call slot, -1 for none."""
+    table = [-1] * (len(DECK) + 2)
+    for card, cid in DECK_IDS.items():
+        suit = get_card_suit(card)
+        if suit in CALL_SLOT_SUITS:
+            table[cid] = CALL_SLOT_SUITS.index(suit)
+    return torch.tensor(table, dtype=torch.long)
+
+
+class CallTokenEncoder(RecallEncoder):
+    """The ``perceiver-recall-v3`` encoder: a ``RecallEncoder`` in which the
+    cards of a partner call are tokens (Sheepshead_3.0_Plan_202612 section 3).
+
+    Three slots follow the recall layout, one per fail suit. While the
+    picker is choosing they hold the cards it can call; afterwards the
+    called card sits in its suit's slot for every seat, and the rest are
+    masked. A role embedding tells the two apart. Post-reasoning, the slots
+    are what the call pointer scores, as hand tokens are for bury and play.
+
+    The called card's embedding no longer enters the context token.
+    """
+
+    TOKEN_COUNT = CALL_TOKEN_COUNT
+    _slot_of_card: torch.Tensor
+
+    def __init__(self, card_config: "CardEmbeddingConfig | None" = None, **kw):
+        super().__init__(card_config=card_config, **kw)
+        d_token = self.d_token_dim
+        self.card_type = nn.Embedding(CALL_LAYOUT_TYPE_COUNT, d_token)
+        self.context_mlp = nn.Sequential(
+            nn.Linear(len(self.HEADER_FIELDS), d_token), nn.SiLU()
+        )
+        self.call_role = nn.Embedding(2, 4)  # 0 = can be called, 1 = was called
+        self.token_mlp_call = nn.Sequential(
+            nn.Linear(self.d_card_dim + 4, d_token), nn.SiLU()
+        )
+        self.register_buffer("_slot_of_card", _slot_of_card(), persistent=False)
+
+    def param_groups(self, base_lr: float, card_lr_scale: float = 0.1):
+        groups = super().param_groups(base_lr, card_lr_scale)
+        groups.append(
+            {
+                "params": [
+                    *self.call_role.parameters(),
+                    *self.token_mlp_call.parameters(),
+                ],
+                "lr": base_lr,
+            }
+        )
+        return groups
+
+    def marshal_batch(self, batch, device=None):
+        marshalled = super().marshal_batch(batch, device)
+        slots = torch.tensor([callable_card_ids(s) for s in batch], dtype=torch.long)
+        marshalled["callable_ids"] = slots if device is None else slots.to(device)
+        return marshalled
+
+    def _context_token(self, header_scalar, called_emb):
+        return self.context_mlp(header_scalar)
+
+    def _extra_tokens(self, obs):
+        callable_ids = obs["callable_ids"]
+        called = obs["called_card_id"].unsqueeze(1)
+        slot_of = self._slot_of_card[called]  # (B, 1), -1 for none
+        slots = torch.arange(len(CALL_SLOT_SUITS), device=called.device)
+        was_called = slot_of.eq(slots)  # (B, 3)
+        ids = torch.where(was_called, called, callable_ids)
+        token = torch.cat([self.card(ids), self.call_role(was_called.long())], dim=-1)
+        return self.token_mlp_call(token), ids.ne(PAD_CARD_ID), CALL_TYPE_ID
 
 
 class PickSeatRecallEncoder(RecallEncoder):

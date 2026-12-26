@@ -7,7 +7,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from sheepshead.agent.architectures.pick_seat import PickSeatResidual
-from sheepshead.game import ACTION_IDS
+from sheepshead.agent.token_layout import CALL_SLOT_SUITS, CALL_TOKENS
+from sheepshead.game import ACTION_IDS, DECK, get_card_suit
 
 
 def pointer_scores(
@@ -76,6 +77,7 @@ class MultiHeadRecurrentActorNetwork(nn.Module):
     _map_cid_to_under_action_index: torch.Tensor
     _call_action_global_indices: torch.Tensor
     _call_card_ids: torch.Tensor
+    _call_slots: torch.Tensor
 
     def __init__(
         self,
@@ -94,6 +96,7 @@ class MultiHeadRecurrentActorNetwork(nn.Module):
         bilinear_pointer: bool = False,
         pick_seat_residual: bool = False,
         bury_pointer: bool = False,
+        call_pointer: bool = False,
     ):
         super(MultiHeadRecurrentActorNetwork, self).__init__()
         self.action_size = action_size
@@ -162,10 +165,18 @@ class MultiHeadRecurrentActorNetwork(nn.Module):
             else None
         )
         self._pick_slot = action_groups["pick"].index(ACTION_IDS["PICK"] - 1)
-        # Two-tower (card CALL scoring)
-        self.tw_latent = 64
-        self.tw_Wg = nn.Linear(d_model, self.tw_latent)
-        self.tw_We = nn.Linear(self._d_card, self.tw_latent)
+        # CALL scoring: a pointer over the encoder's call tokens, which have
+        # attended to the hand (Sheepshead_3.0_Plan_202612 section 3), or a
+        # two-tower match of the situation against the called card's embedding.
+        self.call_pointer = (
+            HandPointer(d_model, self._d_token, self.pointer_hidden)
+            if call_pointer
+            else None
+        )
+        if self.call_pointer is None:
+            self.tw_latent = 64
+            self.tw_Wg = nn.Linear(d_model, self.tw_latent)
+            self.tw_We = nn.Linear(self._d_card, self.tw_latent)
 
         # Action index mappings, registered as buffers so that .to(device) moves
         # them with the module. As plain attributes they stayed on the host for
@@ -198,6 +209,13 @@ class MultiHeadRecurrentActorNetwork(nn.Module):
         )
         self.register_buffer(
             "_call_card_ids", call_card_ids.clone().long(), persistent=False
+        )
+        call_slots = [
+            CALL_SLOT_SUITS.index(get_card_suit(DECK[cid - 1]))
+            for cid in call_card_ids.tolist()
+        ]
+        self.register_buffer(
+            "_call_slots", torch.tensor(call_slots, dtype=torch.long), persistent=False
         )
         self._play_under_action_index = int(play_under_action_index)
 
@@ -301,9 +319,15 @@ class MultiHeadRecurrentActorNetwork(nn.Module):
         logits[:, idx_alone] = partner_basic[:, 0]
         logits[:, idx_jd] = partner_basic[:, 1]
 
-        # PARTNER: CALL actions via two-tower card scoring
-        card_scores = self._score_cards_two_tower(feat, card_embedding)  # (K, 34)
-        call_scores = card_scores[:, self._call_card_ids]
+        # PARTNER: CALL actions
+        if self.call_pointer is not None:
+            if all_tokens is None:
+                raise ValueError("call_pointer needs the encoder's all_tokens")
+            slot_calls = self.call_pointer(feat, all_tokens[:, CALL_TOKENS])  # (K, 3)
+            call_scores = slot_calls[:, self._call_slots]
+        else:
+            card_scores = self._score_cards_two_tower(feat, card_embedding)  # (K, 34)
+            call_scores = card_scores[:, self._call_card_ids]
         logits[:, self._call_action_global_indices] = call_scores
 
         # Pointer scores over hand tokens: play's, reused for bury/under

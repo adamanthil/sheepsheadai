@@ -590,9 +590,7 @@ class CardReasoningEncoder(nn.Module):
         called_emb = self.card(obs["called_card_id"])  # (B, d_card)
 
         # Build context token from header + called card
-        context_tok = self.context_mlp(
-            torch.cat([header_scalar, called_emb], dim=1)
-        )  # (B, d_token)
+        context_tok = self._context_token(header_scalar, called_emb)  # (B, d_token)
 
         # 2. Project memory_in → memory_token
         memory_tok = self.memory_in_proj(memory_in)  # (B, d_token)
@@ -643,6 +641,12 @@ class CardReasoningEncoder(nn.Module):
                     (B, 2), BURY_TYPE_ID, dtype=torch.long, device=device_actual
                 ),
             ]
+        extra = self._extra_tokens(obs)
+        if extra is not None:
+            extra_tok, extra_mask, extra_type = extra
+            token_parts.append(extra_tok)
+            mask_parts.append(extra_mask)
+            type_parts.append(torch.full_like(extra_mask, extra_type, dtype=torch.long))
         all_tokens = torch.cat(token_parts, dim=1)  # (B, N, d_token)
         all_mask = torch.cat(mask_parts, dim=1)  # (B, N)
 
@@ -683,6 +687,20 @@ class CardReasoningEncoder(nn.Module):
             all_tokens,
             all_mask,
         )
+
+    def _context_token(
+        self, header_scalar: torch.Tensor, called_emb: torch.Tensor
+    ) -> torch.Tensor:
+        """Overridable seam: the (B, d_token) context token from the
+        normalized header and the called card's embedding."""
+        return self.context_mlp(torch.cat([header_scalar, called_emb], dim=1))
+
+    def _extra_tokens(
+        self, obs: Dict[str, torch.Tensor]
+    ) -> tuple[torch.Tensor, torch.Tensor, int] | None:
+        """Overridable seam: (tokens (B, N, d_token), mask (B, N), token
+        type id) appended after the shared layout, or None."""
+        return None
 
     def _pool_fuse_update(
         self,
