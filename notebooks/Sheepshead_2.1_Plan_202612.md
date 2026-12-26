@@ -425,6 +425,38 @@ These are informative, not gates.
 - **Unfamiliar buries.** Search only imagines the policy's own style of bury. Check
   that 2.1's defending edge over 1.1 holds when the picker buries differently.
 
+### 9.3 Possible extensions: is it overfitting to its own play?
+
+Recorded 2026-12-25. Nothing here is scheduled, and the live run does not change.
+
+**The concern.** In this phase every seat of the search games plays the current policy,
+and search assumes the hidden players think like it. The league had varied opponents.
+
+**Evidence so far**
+
+- 1.1, trained in a similar way, has done well against people.
+- 2.0's gains carried over to the fixed panels: about +6 per 100 deals from θ₀ to θ₄,
+  against about +9 from adding up the head-to-heads between successive networks. The
+  panels are all relatives of our own models.
+- 1.1's offense does not rely on its own copies defending, within about 9 per 100 deals
+  ([`Human_Pair_Defense_202611.md`](Human_Pair_Defense_202611.md) §5).
+- 1.0's exploitability audit found nothing, but the same audit also missed weaknesses in
+  a much weaker league checkpoint, so it says little.
+
+**Possible validations**
+
+1. **Every iteration:** compare the head-to-head gain with the panel gain. Head-to-head
+   rising over two iterations while the panels stay flat would be the warning sign.
+2. **After iteration 2:** repeat the swap test (`crossplay_offense`) on the new network,
+   with 1.1 added as an outside defender. About 2 hours on one core.
+3. **Before release:** train a stronger attacker against the frozen network, using search
+   as in ISMCTS-BR (Timbers et al., arXiv 2004.09677). It must first find the weaknesses
+   of a network known to be weak.
+
+**Possible extension, if one of these fails.** Seat 1.0, 1.1 and league networks in some
+of the search games, and let search imagine opponents like them. This needs new code and
+a recipe change, so it is the operator's decision.
+
 ## 10. Comparing 2.1 with 2.0
 
 **2.0's θ₁–θ₄ stay available as reference networks**, along with their corpora and
