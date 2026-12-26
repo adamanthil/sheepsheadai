@@ -32,8 +32,8 @@ to start while a file named in `final.references`, `league.panel` or
 pre-registered run: the 2.0 retrain on `perceiver-recall-v2` (Sheepshead
 2.0 Plan notebook), its policy iteration restarted in December 2026 on
 rolling updates as recipe 2.1 (Sheepshead 2.1 Plan notebook). Bootstrap,
-oracle and league are 2.0's and shared; "2.0" alone now means the paused
-run's policy iteration (θ₁ to θ₄). The code that ran 2.0 is at the tag
+oracle and league are 2.0's and shared; "2.0" alone now means the
+archived policy iteration (θ₁ to θ₄). The code that ran 2.0 is at the tag
 `pipeline-2.0`, and the code that ran 1.0 at `pipeline-1.0`. Each run's
 configuration loads at its tag and is refused here.
 
@@ -93,19 +93,15 @@ sys.exit(0 if f.startswith(sys.argv[1] + os.sep) else f'imports {f}')" "$W")
 done
 ```
 
-Both lines must name a file under the worktree. Before 2.1's first launch,
-the restart script archives 2.0's policy iteration into
-`pi_archive_2.0/` and rewrites the run's state and config for 2.1. It
-installs no corpus, so the run searches iteration 1 itself, from θ₀ with
-update 1's seed. Without `--apply` it prints the plan and changes nothing:
-
-```bash
-uv run --frozen python -m sheepshead.devtools.restart_policy_iteration adopt \
-    --run runs/202611_recall_v2 --no-corpus      # then again with --apply
-```
+Both lines must name a file under the worktree.
 
 Then launch from that worktree as above. Paths the orchestrator records are
 relative to it (`runs/...`), so they resolve the same from the main clone.
+
+`202611_recall_v2` restarted its policy iteration under recipe 2.1; 2.0's
+is in the run's `pi_archive_2.0/`. The one-off script that did it was removed
+once the run had launched (last in `a77c9ebd`,
+`sheepshead/devtools/restart_policy_iteration.py`).
 
 ### Watching a run
 
