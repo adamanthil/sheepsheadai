@@ -7,9 +7,8 @@ import csv
 import multiprocessing
 import os
 import random
-from typing import Dict, List
+from typing import List
 
-import matplotlib.pyplot as plt
 import numpy as np
 import torch
 
@@ -43,160 +42,6 @@ def set_all_seeds(seed: int) -> None:
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
-
-
-def save_training_plot(training_data, save_path="training_progress.png"):
-    """Enhanced training plots with strategic metrics."""
-    episodes = training_data["episodes"]
-
-    fig, ((ax1, ax2), (ax3, ax4), (ax5, ax6)) = plt.subplots(3, 2, figsize=(15, 15))
-
-    # Score progression
-    ax1.plot(episodes, training_data["picker_avg"], label="Picker Avg", alpha=0.8)
-    ax1.axhline(y=0, color="black", linestyle="--", alpha=0.5)
-    ax1.set_xlabel("Episode")
-    ax1.set_ylabel("Average Picker Score")
-    ax1.set_title("Score Progression")
-    ax1.legend()
-    ax1.grid(True, alpha=0.3)
-
-    # Pick rate and correlation
-    ax2.plot(
-        episodes,
-        training_data["called_pick_rate"],
-        color="orange",
-        alpha=0.8,
-        label="Called Ace Pick Rate",
-    )
-    ax2.plot(
-        episodes,
-        training_data["jd_pick_rate"],
-        color="purple",
-        alpha=0.8,
-        label="JD Pick Rate",
-    )
-    ax2_twin = ax2.twinx()
-    if (
-        "pick_hand_correlation" in training_data
-        and len(training_data["pick_hand_correlation"]) > 0
-    ):
-        corr = training_data["pick_hand_correlation"]
-        strat_eps = training_data.get("strategic_episodes", [])
-        if strat_eps:
-            # Align by trimming to common length from the tail
-            n = min(len(corr), len(strat_eps))
-            x = strat_eps[-n:]
-            y = corr[-n:]
-        else:
-            # Fallback: align to tail of episodes
-            x = episodes[-len(corr) :]
-            y = corr
-        ax2_twin.plot(
-            x, y, color="green", alpha=0.8, label="Hand Correlation", marker="o"
-        )
-        ax2_twin.set_ylabel("Hand Strength Correlation")
-        ax2_twin.legend(loc="upper right")
-    ax2.set_xlabel("Episode")
-    ax2.set_ylabel("Pick Rate (%)")
-    ax2.set_title("Pick Strategy Quality")
-    ax2.legend(loc="upper left")
-    ax2.grid(True, alpha=0.3)
-
-    # Trump leading rates
-    if (
-        "picker_trump_rate" in training_data
-        and len(training_data["picker_trump_rate"]) > 0
-    ):
-        picker_trump = training_data["picker_trump_rate"]
-        defender_trump = training_data.get("defender_trump_rate", [])
-        strat_eps = training_data.get("strategic_episodes", [])
-        if strat_eps:
-            n = min(len(picker_trump), len(defender_trump), len(strat_eps))
-            x = strat_eps[-n:]
-            y1 = picker_trump[-n:]
-            y2 = defender_trump[-n:]
-        else:
-            n = min(len(picker_trump), len(defender_trump))
-            x = episodes[-n:]
-            y1 = picker_trump[-n:]
-            y2 = defender_trump[-n:]
-        ax3.plot(x, y1, color="blue", alpha=0.8, label="Picker Team", marker="o")
-        ax3.plot(x, y2, color="red", alpha=0.8, label="Defender Team", marker="o")
-        ax3.axhline(
-            y=60, color="blue", linestyle="--", alpha=0.5, label="Picker Target"
-        )
-        ax3.axhline(
-            y=20, color="red", linestyle="--", alpha=0.5, label="Defender Target"
-        )
-        ax3.set_xlabel("Episode")
-        ax3.set_ylabel("Trump Lead Rate (%)")
-        ax3.set_title("Trump Leading Strategy")
-        ax3.legend()
-        ax3.grid(True, alpha=0.3)
-
-    # Bury quality
-    if (
-        "bury_quality_rate" in training_data
-        and len(training_data["bury_quality_rate"]) > 0
-    ):
-        bury = training_data["bury_quality_rate"]
-        strat_eps = training_data.get("strategic_episodes", [])
-        if strat_eps:
-            n = min(len(bury), len(strat_eps))
-            x = strat_eps[-n:]
-            y = bury[-n:]
-        else:
-            x = episodes[-len(bury) :]
-            y = bury
-        ax4.plot(x, y, color="purple", alpha=0.8, marker="o")
-        ax4.axhline(
-            y=90, color="purple", linestyle="--", alpha=0.5, label="Good Target"
-        )
-        ax4.set_xlabel("Episode")
-        ax4.set_ylabel("Good Bury Rate (%)")
-        ax4.set_title("Bury Decision Quality")
-        ax4.legend()
-        ax4.grid(True, alpha=0.3)
-
-    # Rates: Alone call and Leaster
-    # When resuming training, historical CSVs may not contain these rate series.
-    # Rather than require exact length matching with `episodes`, plot whatever
-    # portion is available by aligning each series to the tail of the episodes
-    # timeline. This keeps the figure renderable on resume while still showing
-    # new data going forward.
-    alone_rate = training_data.get("alone_rate", [])
-    leaster_rate = training_data.get("leaster_rate", [])
-    any_rate_plotted = False
-    if alone_rate:
-        ex = episodes[-len(alone_rate) :]
-        ax5.plot(ex, alone_rate, color="brown", alpha=0.8, label="Alone Call Rate")
-        any_rate_plotted = True
-    if leaster_rate:
-        ex = episodes[-len(leaster_rate) :]
-        ax5.plot(ex, leaster_rate, color="gray", alpha=0.8, label="Leaster Rate")
-        any_rate_plotted = True
-    if any_rate_plotted:
-        ax5.set_xlabel("Episode")
-        ax5.set_ylabel("Rate (%)")
-        ax5.set_title("Alone Call and Leaster Rates")
-        ax5.legend()
-        ax5.grid(True, alpha=0.3)
-
-    # Team Point Difference
-    if "team_point_diff" in training_data and len(training_data["team_point_diff"]) > 0:
-        ax6.plot(episodes, training_data["team_point_diff"], color="red", alpha=0.8)
-        ax6.axhline(
-            y=0, color="black", linestyle="--", alpha=0.5, label="Perfect Balance"
-        )
-        ax6.set_xlabel("Episode")
-        ax6.set_ylabel("Team Point Difference")
-        ax6.set_title("Team Point Difference (Picker - Defender)")
-        ax6.legend()
-        ax6.grid(True, alpha=0.3)
-
-    plt.tight_layout()
-    plt.savefig(save_path, dpi=150, bbox_inches="tight")
-    plt.close()
 
 
 def truncate_csv_rows_past_episode(
@@ -268,26 +113,3 @@ def ensure_csv_columns(path: str, header: List[str]) -> int:
         w.writerows(r + [""] * max(0, len(header) - len(r)) for r in rows[1:])
     os.replace(tmp, path)
     return len(header) - len(old_header)
-
-
-def append_csv_row(path: str, fieldnames: List[str], row: Dict) -> None:
-    """Append one row to the CSV at ``path``, writing ``fieldnames`` as a
-    header first if the file doesn't exist yet.
-
-    Both PPO trainers periodically append a row to their own
-    ``anchored_eval.csv`` (and train_league_ppo has a few sibling logs with
-    the same idiom): check whether the file exists, open in append mode,
-    write the header once, then write the row. The two trainers' anchored-
-    eval schemas differ (different columns entirely), so this only factors
-    out that shared mechanism -- callers still supply their own header list
-    and row dict, so each trainer's exact byte-for-byte schema is unchanged.
-    Uses ``csv.DictWriter`` regardless of whether the caller's original code
-    used ``csv.writer`` with a plain list: given the same fieldnames order
-    and matching dict keys, the emitted bytes are identical either way.
-    """
-    write_header = not os.path.exists(path)
-    with open(path, "a", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=fieldnames)
-        if write_header:
-            w.writeheader()
-        w.writerow(row)

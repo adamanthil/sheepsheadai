@@ -134,12 +134,6 @@ def _log_to(path: str):
     return log
 
 
-def _freeze(agent) -> None:
-    for net in (agent.encoder, agent.actor, agent.critic):
-        for p in net.parameters():
-            p.requires_grad_(False)
-
-
 # --------------------------------------------------------------------------- #
 # Corpus loading
 # --------------------------------------------------------------------------- #
@@ -156,14 +150,6 @@ def game_indices_of(shard: dict) -> list[int]:
     if len(shard["episodes"]) != 5 * len(games):
         raise SystemExit("shard episode count is not 5 x games")
     return [g["game"] for g in games for _ in range(5)]
-
-
-def load_episodes(corpus_dir: str) -> list:
-    """All episodes from every shard, in shard order."""
-    episodes = []
-    for p in shard_paths(corpus_dir):
-        episodes.extend(load_shard(p)["episodes"])
-    return episodes
 
 
 def load_games(corpus_dir: str) -> list[tuple[int, list]]:

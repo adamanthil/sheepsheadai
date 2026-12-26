@@ -168,11 +168,6 @@ CARD_POINTS = {
 }
 
 
-# Human-readable name for partner-selection modes
-def get_partner_mode_name(partner_mode: int) -> str:
-    return "Jack-of-Diamonds" if partner_mode == PARTNER_BY_JD else "Called-Ace"
-
-
 # The alternating training/eval schedule: even episodes play called-ace.
 def get_partner_selection_mode(episode: int) -> int:
     return PARTNER_BY_CALLED_ACE if (episode % 2 == 0) else PARTNER_BY_JD

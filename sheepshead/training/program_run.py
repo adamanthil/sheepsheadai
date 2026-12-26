@@ -90,9 +90,6 @@ class RunPaths:
     def boundary_ckpt(self, g: int) -> str:
         return os.path.join(self.league_ckpt_dir, f"checkpoint_{self.boundary(g)}.pt")
 
-    def league_ckpt(self, episode: int) -> str:
-        return os.path.join(self.league_ckpt_dir, f"checkpoint_{episode}.pt")
-
     def iter_dir(self, k: int) -> str:
         return os.path.join(self.run_dir, "pi", f"iter{k}")
 

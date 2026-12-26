@@ -34,7 +34,6 @@ from sheepshead.rewards import (
     process_terminal_rewards,
     update_intermediate_rewards_for_action,
 )
-from sheepshead.search.decisions import infer_head
 from sheepshead.search.ismcts import minmax_unit
 
 
@@ -61,37 +60,6 @@ def play_cell(game, player) -> str:
         "lead" if all(c == "" for c in game.history[game.current_trick]) else "follow"
     )
     return f"t{game.current_trick}-{role}-{kind}"
-
-
-def _search_head(valid_actions) -> str:
-    """Classify a decision into a search head (delegates to ismcts.infer_head)."""
-    return infer_head(valid_actions)
-
-
-def interpolated_weight(schedule: dict, progress_pct: float) -> float:
-    """Linear interpolation of schedule weights by percent progress.
-
-    schedule: mapping of percent (0-100) to weight.
-    progress_pct: current percent progress in [0, 100].
-    """
-    if not schedule:
-        return 1.0
-    # Normalize and sort points by percent
-    points = sorted((float(k), float(v)) for k, v in schedule.items())
-    # Clamp to endpoints
-    if progress_pct <= points[0][0]:
-        return points[0][1]
-    if progress_pct >= points[-1][0]:
-        return points[-1][1]
-    # Find segment and interpolate
-    for (k0, v0), (k1, v1) in zip(points, points[1:]):
-        if k0 <= progress_pct <= k1:
-            if k1 == k0:
-                return v1
-            t = (progress_pct - k0) / (k1 - k0)
-            return v0 + t * (v1 - v0)
-    # Fallback (should not hit due to clamps)
-    return points[-1][1]
 
 
 def _setup_seats(
