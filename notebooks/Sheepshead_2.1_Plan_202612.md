@@ -1,8 +1,8 @@
 # Sheepshead AI 2.1: Policy Iteration Restarted (December 2026)
 
-**Status (2026-12-25): launched at 08:06 and searching iteration 1.** The code is
-merged into local `main` at `efdb9a93`, not pushed. Every pre-launch check in §9 is
-done. Launch details are in §8.1.
+**Status (2026-12-26): iteration 1 is finished and iteration 2 is searching.** The
+run launched on 2026-12-25 at 08:06 (§8.1). Blunder reads for every iteration are in
+§10.1.
 
 **2.1 is 2.0 up to the league handoff, with a new policy iteration (ExIt) phase
 from there.** Bootstrap, oracle pretraining, the league, the architecture and θ₀
@@ -484,8 +484,8 @@ This leaves out training time and the search speedup.
 - **Panels.** 2.0's stored panel reads predate the rule fix but can be paired deal by
   deal with 2.1's. Replaying θ₀ and θ₄ changed 3 to 5 deals in 3,996, and none of the
   mean changes exceeded 0.07 per 100 deals (§9.1).
-- **Batteries.** Use the same node sets and prices for both. The called-trick set already
-  leaves out positions where the picker called a held card.
+- **Batteries.** Use the same node sets and prices for both, without the deals the rule
+  fix makes illegal (§10.1).
 
 **What a difference would mean.** The versions share θ₀ and the search's worlds, so a gap
 comes from the policy iteration phase as a whole: loss, replicates, replay, schedule,
@@ -495,6 +495,73 @@ arms in §3 are the evidence for each part.
 **Labels.** The recipe name in the program config is `"2.1"`, and the archive is
 named for 2.0. Reports and new rows in `panel_reference.csv` say which version they
 belong to. The architecture name stays `perceiver-recall-v2`.
+
+### 10.1 Blunder reads through policy iteration
+
+Read after every iteration, on the network that leaves it (after its bidding phase).
+2.1's columns are added as its iterations finish.
+
+**Score missed** (lower is better), per 100 deals; the called-trick rows are per 100
+called-ace deals:
+
+| Family | θ₀ | 2.0 θ₁ | 2.0 θ₂ | 2.0 θ₃ | 2.0 θ₄ | 2.1 θ₁ |
+|---|---|---|---|---|---|---|
+| over_trump | 1.93 | 1.63 | 1.50 | 1.36 | 1.31 | 1.59 |
+| schmear | 0.39 | 0.35 | 0.34 | 0.31 | 0.29 | 0.36 |
+| speculative_schmear | 1.22 | 1.17 | 0.99 | 0.88 | 0.77 | 0.82 |
+| over_take | 1.17 | 1.15 | 1.14 | 1.13 | 1.13 | 1.21 |
+| trump_lead | 0.50 | 0.35 | 0.22 | 0.15 | 0.13 | 0.22 |
+| called_suit_lead | 0.69 | 0.54 | 0.33 | 0.20 | 0.15 | 0.44 |
+| **Standard total** | **5.89** | **5.19** | **4.53** | **4.04** | **3.79** | **4.65** |
+| **called_trick_fail** | **0.96** | **1.58** | **1.51** | **1.58** | **1.65** | **1.28** |
+| called_trick_point_fail | 0.22 | 0.57 | 0.67 | 0.67 | 0.61 | 0.44 |
+
+**Deployed probability of the named play**, % (play temperature 0.5, band 1.0). It should
+fall in a wrong cell and hold in a control cell. Recorded cells are not judged.
+
+| Family | Cell | Kind | Decisions | θ₀ | 2.0 θ₁ | 2.0 θ₂ | 2.0 θ₃ | 2.0 θ₄ | 2.1 θ₁ |
+|---|---|---|---|---|---|---|---|---|---|
+| over_trump | defender_winning | wrong | 1,634 | 51.7 | 39.8 | 37.0 | 31.9 | 32.2 | 38.1 |
+| over_trump | picker_winning_rich | control | 2,428 | 94.4 | 95.2 | 95.7 | 96.2 | 96.7 | 95.5 |
+| over_trump | picker_winning_cheap | recorded | 1,813 | 74.4 | 74.6 | 76.8 | 76.9 | 78.5 | 73.9 |
+| over_trump | defender_winning_point_trump | recorded | 39 | 90.8 | 86.4 | 88.9 | 87.2 | 81.0 | 88.2 |
+| over_trump | defender_winning_trump_only | recorded | 142 | 64.0 | 59.4 | 58.9 | 57.9 | 57.5 | 55.0 |
+| schmear | partner_wins | wrong | 151 | 32.1 | 33.3 | 38.5 | 35.5 | 35.0 | 30.4 |
+| schmear | defenders_winning | control | 63 | 70.1 | 76.0 | 78.9 | 81.3 | 80.9 | 77.2 |
+| schmear | defender_to_act | recorded | 754 | 40.2 | 42.6 | 47.5 | 44.6 | 43.7 | 39.8 |
+| schmear | visible_loss | recorded | 10,936 | 8.2 | 7.1 | 6.9 | 6.3 | 5.8 | 7.7 |
+| speculative_schmear | beater_behind | recorded | 15,625 | 55.8 | 55.8 | 59.2 | 61.1 | 62.4 | 62.3 |
+| speculative_schmear | no_beater_behind | recorded | 12,283 | 33.8 | 32.6 | 34.9 | 35.7 | 35.4 | 36.9 |
+| over_take | early_safe_queen | wrong | 595 | 28.2 | 27.8 | 29.6 | 28.6 | 29.5 | 33.1 |
+| over_take | late_safe | control | 267 | 96.3 | 95.0 | 93.9 | 90.4 | 90.3 | 94.7 |
+| over_take | late_safe_queen | recorded | 195 | 89.4 | 86.4 | 85.8 | 79.1 | 83.1 | 90.7 |
+| over_take | early_safe_low | recorded | 56 | 98.0 | 96.8 | 96.0 | 94.8 | 94.7 | 98.0 |
+| over_take | unsafe | recorded | 3,478 | 42.0 | 45.1 | 45.3 | 54.6 | 56.3 | 47.9 |
+| over_take | partner_revealed | recorded | 3,292 | 60.3 | 62.0 | 64.6 | 66.6 | 67.5 | 63.4 |
+| trump_lead | defender_first_lead | wrong | 23,971 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |
+| trump_lead | partner_early_lead | control | 23,173 | 95.7 | 97.0 | 98.1 | 98.7 | 98.9 | 98.1 |
+| called_suit_lead | defender_first_lead | recorded | 7,020 | 77.8 | 82.5 | 89.3 | 93.4 | 95.0 | 85.7 |
+| called_trick_fail | last_defender | wrong | 15,623 | 1.6 | 2.9 | 2.8 | 3.0 | 3.1 | 2.3 |
+| called_trick_fail | defender_behind | wrong | 22,493 | 2.6 | 4.1 | 3.8 | 4.0 | 4.2 | 3.3 |
+| called_trick_point_fail | last_defender | wrong | 9,948 | 0.5 | 1.5 | 1.8 | 1.6 | 1.5 | 1.1 |
+| called_trick_point_fail | defender_behind | wrong | 14,268 | 0.9 | 2.2 | 2.5 | 2.7 | 2.4 | 1.7 |
+
+- **2.1 θ₁ on the called trick:** 0.32 ± 0.02 worse than θ₀, about half of 2.0 θ₁'s rise,
+  and inside the accepted range (§3).
+- **2.1 θ₁ on the standard battery:** better than θ₀ and 2.0 θ₁ in total. Its lead over
+  2.0 θ₁ is mostly speculative schmears. Over-taking is the one family slightly worse
+  than θ₀, with the early safe queen up from 28.2% to 33.1%.
+
+**How it is read.** The rule fix (§5) makes 47 of the called-trick set's 37,976 deals
+illegal to replay, and 53 of the standard set's 167,978: the picker called a 10♠ it held.
+They are dropped for every network. The called-trick rows use all the rest (62,332
+decisions). The standard rows use every fourth deal (107,915 decisions), which gives the
+saved full-set totals to within 0.02. Prices come from the full sets. θ₀ replayed with
+2.1's code matches its saved read exactly on 1,945 called-trick decisions.
+
+Node sets, reads and scripts are in `runs/blunder_battery_202612/v21_pi/`. To add a
+network, `read` it on both node sets there as `called_v21t<k>.json` and
+`std_v21t<k>.json`, then run `table.py`.
 
 ## 11. Tried and not adopted
 
@@ -528,3 +595,6 @@ classifier in the code is used only for reporting.
   from scratch and approves the merge and restart. The merged code passes every suite, and
   the operator accepts the panel check (§9.1). 2.0's policy iteration is archived and 2.1
   launches at 08:06.
+- **2026-12-26.** Iteration 1 finishes at 08:47. Play-only gain +4.3 ± 0.4 per 100 deals,
+  bidding phase +2.6 ± 0.5, PANEL-A +0.320, PANEL-B +0.040. The blunder batteries are read
+  on θ₁, and the operator asks for them after every iteration (§10.1).
