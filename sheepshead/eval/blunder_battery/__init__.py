@@ -19,6 +19,9 @@ The pieces, in the order data flows through them:
   probability of the named play at each node.
 - ``value_read`` and ``prices``: both plays played out at the nodes, and what
   that makes each cell worth.
+- ``call_preference``: which suit a picker calls, and whether the suit's
+  name decides it.
+- ``battery``: all of it on any checkpoint, in one report.
 - ``verdict``: two reads compared cell by cell, and each family's change in
   score.
 """

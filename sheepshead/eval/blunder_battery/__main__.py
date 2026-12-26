@@ -1,5 +1,13 @@
 """The blunder battery from the command line.
 
+    # Read any checkpoints on the whole battery and print one report. Reads
+    # are kept by label, so a second run only reads what is new.
+    uv run python -m sheepshead.eval.blunder_battery run \
+        --battery runs/blunder_battery \
+        1.1=models/sheepsheadai-1.1-202611.pt theta1=runs/NAME/theta1.pt
+
+The rest builds and prices a node set for it.
+
     # 1. Freeze the decisions a driver checkpoint reaches (once).
     uv run python -m sheepshead.eval.blunder_battery build \
         --driver models/sheepsheadai-1.0-202610.pt --deals 100000 \
@@ -33,6 +41,7 @@ from __future__ import annotations
 
 import argparse
 
+from sheepshead.eval.blunder_battery.battery import Battery, report
 from sheepshead.eval.blunder_battery.families import FAMILIES
 from sheepshead.eval.blunder_battery.node_set import NodeSet, Scan, build
 from sheepshead.eval.blunder_battery.policy_read import Read, read
@@ -51,6 +60,13 @@ from sheepshead.eval.blunder_battery.verdict import (
 from sheepshead.game import PARTNER_BY_CALLED_ACE, PARTNER_BY_JD
 
 MODES = (PARTNER_BY_CALLED_ACE, PARTNER_BY_JD)
+
+
+def _run(args: argparse.Namespace) -> None:
+    battery = Battery.load(args.battery)
+    probes = dict(p.split("=", 1) for p in args.probes)
+    reads = {k: battery.read(k, path, args.workers) for k, path in probes.items()}
+    print(report(battery, reads))
 
 
 def _build(args: argparse.Namespace) -> None:
@@ -150,6 +166,11 @@ def main(argv: list[str] | None = None) -> int:
         prog="blunder_battery", description=(__doc__ or "").split("\n")[0]
     )
     commands = parser.add_subparsers(dest="command", required=True)
+    a = commands.add_parser("run", help="the whole battery on any checkpoints")
+    a.add_argument("--battery", required=True, help="battery directory")
+    a.add_argument("--workers", type=int, default=8)
+    a.add_argument("probes", nargs="+", metavar="LABEL=CHECKPOINT")
+    a.set_defaults(run=_run)
     b = commands.add_parser("build", help="freeze a driver's named decisions")
     b.add_argument("--driver", required=True, help="checkpoint that plays the deals")
     b.add_argument("--deals", type=int, required=True, help="deals per partner mode")
