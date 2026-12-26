@@ -235,8 +235,10 @@ def test_refreshing_in_chunks_matches_one_batch():
     assert one.keys() == many.keys()
     for head in one:
         assert many[head]["rows"] == one[head]["rows"]
+        # Absolute, as for the anchors: the KL is a small difference of
+        # float32 probabilities, whose rounding depends on the batch size.
         assert many[head]["kl_refreshed_stored"] == pytest.approx(
-            one[head]["kl_refreshed_stored"], rel=1e-6
+            one[head]["kl_refreshed_stored"], abs=1e-7
         )
     a, b = _retention_anchors(whole), _retention_anchors(chunked)
     assert len(a) == len(b) > 0
