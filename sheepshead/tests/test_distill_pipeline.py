@@ -428,6 +428,43 @@ def test_expected_q_term():
     assert float(with_q[0]) - float(plain[0]) == pytest.approx(extra, rel=1e-4)
 
 
+def test_searched_calls_average_on_their_own():
+    """The targeted loss is the plays' mean plus the bidding decisions'
+    mean, so a call weighs the same however many plays share its batch."""
+    agent = fresh_agent()
+    episodes = _called_ace_games(agent)
+    with torch.no_grad():
+        minibatch, forward, flat, dchan = _store_and_batch(agent, episodes)
+        total, stats = distill_losses(
+            agent, minibatch, forward, flat, dchan, _trainer_args(q_weight=0.5)
+        )
+        halves = []
+        for drop in ("targeted", "targeted_bidding"):
+            kept = dchan._replace(
+                set=dchan.set.masked_fill(dchan.set == SET_CODES[drop], 0.0)
+            )
+            halves.append(
+                distill_losses(
+                    agent, minibatch, forward, flat, kept, _trainer_args(q_weight=0.5)
+                )
+            )
+        neither = dchan._replace(
+            set=dchan.set.masked_fill(
+                (dchan.set == SET_CODES["targeted"])
+                | (dchan.set == SET_CODES["targeted_bidding"]),
+                0.0,
+            )
+        )
+        rest, _ = distill_losses(
+            agent, minibatch, forward, flat, neither, _trainer_args(q_weight=0.5)
+        )
+    assert stats["target_rows"] > stats["bid_rows"] > 0
+    assert halves[0][1]["bid_ce"] == pytest.approx(stats["bid_ce"])
+    assert halves[1][1]["target_ce"] == pytest.approx(stats["target_ce"])
+    parts = sum(float(h[0]) - float(rest) for h in halves)
+    assert float(total) - float(rest) == pytest.approx(parts, rel=1e-4)
+
+
 def test_cosine_schedule_steps_the_rate():
     assert policy_iteration.cosine_scale(0.0) == 1.0
     assert policy_iteration.cosine_scale(0.5) == pytest.approx(0.5)

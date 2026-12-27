@@ -92,12 +92,25 @@ from sheepshead.training.stage_args import default_of, parse
 TARGET_BATCH_ROWS = 2048
 
 # Partition codes for the per-row policy-loss channel (0 = no policy loss).
-# targeted  = searched play rows with a Stage-2 target (CE toward it);
-# retention = bidding-head rows, and leaster-play rows of a corpus that did
-#             not search leasters (KL to theta_k's act-time policy — search
+# targeted  = searched rows with a Stage-2 target (CE toward it): plays, and
+#             under their own code searched bidding decisions, which the
+#             loss averages on their own. A corpus has some forty searched
+#             plays to each searched call, so one average over both would
+#             give a call's decision a fortieth of a play's.
+# retention = unsearched bidding rows, and leaster-play rows of a corpus that
+#             did not search leasters (KL to theta_k's act-time policy — search
 #             does not speak there, so the projection must not move them:
 #             Learning without Forgetting, Li & Hoiem 2016).
-SET_CODES = {"none": 0, "targeted": 1, "retention": 3}
+SET_CODES = {"none": 0, "targeted": 1, "targeted_bidding": 2, "retention": 3}
+# The targeted codes, and what each one's telemetry is named after.
+TARGETED_GROUPS = (("targeted", "target"), ("targeted_bidding", "bid"))
+MISS_KEYS = {"target": "expected_miss", "bid": "bid_miss"}
+# The means a group logs, each over the group's rows.
+TARGETED_STATS = tuple(
+    (key, f"{prefix}_rows")
+    for _, prefix in TARGETED_GROUPS
+    for key in (f"{prefix}_ce", f"{prefix}_kl", f"{prefix}_weight", MISS_KEYS[prefix])
+)
 
 # Adoption bars for ``cert`` (Training_Program_Redesign §4.4 / §20.9).
 CERT_SEEDS = (98765, 98766, 98767, 98768)
@@ -502,7 +515,10 @@ def store_episodes(agent, episodes: list) -> None:
             if rec["kind"] != "action":
                 continue
             src = next(src_actions)
-            rec["distill_set"] = SET_CODES.get(src.get("distill_set", "none"), 0)
+            dset = src.get("distill_set", "none")
+            if dset == "targeted" and infer_head(src["valid_actions"]) != "play":
+                dset = "targeted_bidding"
+            rec["distill_set"] = SET_CODES.get(dset, 0)
             rec["search_weight"] = src.get("search_weight")
             rec["node_class"] = src.get("node_class", "")
             rec["conv_cs_ids"] = src.get("conv_cs_ids")
@@ -682,15 +698,19 @@ def kd_kl(anchor_flat: torch.Tensor, logits_flat: torch.Tensor) -> torch.Tensor:
 
 def distill_losses(agent, minibatch, forward, flat, dchan, args: PolicyIterationArgs):
     """Total loss + telemetry for one minibatch: weighted CE on targeted
-    rows, retention KL on retention rows, value / aux / oracle regression
-    on every row."""
+    rows, plays and bidding decisions each averaged over their own, retention
+    KL on retention rows, value / aux / oracle regression on every row."""
     set_flat, weight_flat, anchor_flat, q_flat = dchan
     stats = {}
     logp = F.log_softmax(flat.logits_flat, dim=-1)
     zero = flat.logits_flat.new_zeros(())
 
-    tg = set_flat == SET_CODES["targeted"]
-    if tg.any():
+    target_loss = zero
+    for code, prefix in TARGETED_GROUPS:
+        tg = set_flat == SET_CODES[code]
+        stats[f"{prefix}_rows"] = int(tg.sum())
+        if not tg.any():
+            continue
         target = flat.search_target_flat[tg]
         ce = -(target * logp[tg]).sum(dim=-1)
         row_loss = ce
@@ -710,16 +730,13 @@ def distill_losses(agent, minibatch, forward, flat, dchan, args: PolicyIteration
             # the entropy and the KL to the prior across updates.
             miss = student_regret(flat.logits_flat[tg], q_flat[tg])
             row_loss = ce + (args.q_weight / args.eta) * miss
-            stats["expected_miss"] = float(miss.detach().mean())
-        target_loss = (weight_flat[tg] * row_loss).mean()
+            stats[MISS_KEYS[prefix]] = float(miss.detach().mean())
+        target_loss = target_loss + (weight_flat[tg] * row_loss).mean()
         with torch.no_grad():
             ent = -(target.clamp(min=1e-12) * target.clamp(min=1e-12).log()).sum(-1)
-            stats["target_ce"] = float(ce.mean())
-            stats["target_kl"] = float((ce - ent).mean())
-            stats["target_weight"] = float(weight_flat[tg].mean())
-    else:
-        target_loss = zero
-    stats["target_rows"] = int(tg.sum())
+            stats[f"{prefix}_ce"] = float(ce.mean())
+            stats[f"{prefix}_kl"] = float((ce - ent).mean())
+            stats[f"{prefix}_weight"] = float(weight_flat[tg].mean())
 
     rt = set_flat == SET_CODES["retention"]
     if rt.any():
@@ -884,28 +901,15 @@ def run_epoch(
                     agent.oracle_optimizer.step()
                 agent.optimizer_steps_total += 1
             steps += 1
-            row_weights = {
-                "target_ce": stats["target_rows"],
-                "target_kl": stats["target_rows"],
-                "target_weight": stats["target_rows"],
-                "expected_miss": stats["target_rows"],
-                "retention_kl": stats["retention_rows"],
-            }
-            for key in (
-                "target_ce",
-                "target_kl",
-                "target_weight",
-                "expected_miss",
-                "retention_kl",
-                "value_mse",
-                "oracle_loss",
-            ):
+            row_weights = {key: stats[rows] for key, rows in TARGETED_STATS}
+            row_weights["retention_kl"] = stats["retention_rows"]
+            for key in (*row_weights, "value_mse", "oracle_loss"):
                 if key in stats:
                     w = row_weights.get(key, 1)
                     if w:
                         totals[key] = totals.get(key, 0.0) + stats[key] * w
                         weights[key] = weights.get(key, 0.0) + w
-            for key in ("target_rows", "retention_rows"):
+            for key in ("target_rows", "bid_rows", "retention_rows"):
                 totals[key] = totals.get(key, 0.0) + stats[key]
                 weights[key] = 1.0
     agent.reset_storage()
@@ -917,10 +921,7 @@ def run_epoch(
 def fmt_stats(stats: dict) -> str:
     parts = []
     for k in (
-        "target_ce",
-        "target_kl",
-        "target_weight",
-        "expected_miss",
+        *(key for key, _ in TARGETED_STATS),
         "retention_kl",
         "value_mse",
         "oracle_loss",
@@ -928,8 +929,8 @@ def fmt_stats(stats: dict) -> str:
         if k in stats:
             parts.append(f"{k} {stats[k]:.4f}")
     parts.append(
-        "rows tg/rt {:.0f}/{:.0f}".format(
-            stats.get("target_rows", 0), stats.get("retention_rows", 0)
+        "rows tg/bid/rt {:.0f}/{:.0f}/{:.0f}".format(
+            *(stats.get(f"{k}_rows", 0) for k in ("target", "bid", "retention"))
         )
     )
     for k in (
