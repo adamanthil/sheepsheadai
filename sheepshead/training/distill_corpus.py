@@ -293,6 +293,11 @@ def clear_worker_state() -> None:
     _W.clear()
 
 
+def acting_agent():
+    """The frozen policy this process's state was built around."""
+    return _W["agent"]
+
+
 def parse_iters_schedule(spec) -> dict:
     """``"t0-lead:1024,t1-lead:512"`` -> ``{(0, True): 1024, (1, True): 512}``,
     keyed by (trick, is_lead). Empty/None -> {} (every node at --iters)."""
@@ -331,7 +336,7 @@ def teacher_for_node(trick: int, is_lead: bool):
     return _W["teacher"]
 
 
-def _search_node(
+def search_node(
     game,
     player,
     valid_actions,
@@ -472,7 +477,7 @@ def play_corpus_game(task: tuple) -> dict:
                 )
                 if det_rng.random() < p:
                     counts[cls]["searched"] += 1
-                    summary, (top_pair, pair_diffs) = _search_node(
+                    summary, (top_pair, pair_diffs) = search_node(
                         game,
                         player,
                         valid_actions,

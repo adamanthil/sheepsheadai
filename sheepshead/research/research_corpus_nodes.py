@@ -194,7 +194,7 @@ def _run_task(t: dict) -> dict:
                 args["replicates"] = reps
                 rng = random.Random((base_seed * 1000003) ^ (game_idx * 97) ^ b)
                 t0 = time.time()
-                summ, _ = dc._search_node(
+                summ, _ = dc.search_node(
                     game,
                     player,
                     valid,
