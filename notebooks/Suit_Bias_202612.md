@@ -257,10 +257,36 @@ decisions with a choice). A policy without suit habits would not change at all.
 - **Relabel the fail suits of each saved game at random every time it is drawn for training,** a
   general rule, if it teaches calls fast enough. Training on all six every time would add about
   7 hours to an update, and a game drawn about 20 times sees 5.8 of the 6 anyway. The fallback is
-  all six for searched calls only.
+  all six for searched calls only. 7.8 tests both.
 
-Simulations of both on tonight's labels are running. Open: whether calls need their own average
-in the loss, and whether 2.2 starts from θ₀ or θ₁.
+Open: whether 2.2 starts from θ₀ or θ₁.
+
+### 7.8 Can calls be learned inside the normal updates?
+
+2.1's normal update searches 7,000 games. Half are called ace and about 90% of those reach a
+call, so it would label about 3,150 calls. Simulated with the labels of 7.2: 3,140 more calls
+arrive at each update, which trains on all so far for 740 steps with everything else held. Low
+suit as the top choice on the 206 held-out hands:
+
+| After update | Falls in | All six names, own average | One random name per draw, own average, two seeds | All six names, mixed in with plays |
+|---|---|---|---|---|
+| Start | | 50% | 50, 50% | 50% |
+| 1 | Iteration 1 | 52% | 52, 52% | 51% |
+| 2 | Iteration 2 | 55% | 53, 54% | 51% |
+| 3 | Iteration 2 | 68% | 54, 57% | 51% |
+| 4 | Iteration 2 | 81% | 59, 64% | 51% |
+| 5 | Iteration 2 | 84% | 70, 76% | 52% |
+| 6 | Iteration 3 | **93%** | **77, 80%** | 51% |
+
+- **Searched calls need their own average in the loss.** Mixed in with plays they carry 2.4% of
+  the weight and the call is never learned.
+- **One random name per draw works, one to two updates behind.** It sees about 63,000 call
+  examples an update, against 380,000 with all six.
+- **The suit favorite goes in the first update** in every version. Learning to read the hand is
+  what takes time.
+
+**Limits.** The labels are all θ₁'s, plays do not improve alongside, and a real update takes many
+more and smaller steps than 740.
 
 Code: branch `call-labels` (`2c0a7113`, the labeling stage and its tests). The training and
 play-out scripts are scratch in that worktree's `runs/call_labels/` (git-ignored).
