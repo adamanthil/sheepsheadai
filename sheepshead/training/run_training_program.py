@@ -1496,11 +1496,13 @@ class Program(ProgramRun):
                     if pi.search_leasters
                     else "leasters on retention"
                 )
+                + (", called-ace calls searched" if pi.search_calls else "")
                 + f", eta {pi.eta:g}) at {pi.iters} iters"
                 + (f" ({pi.iters_schedule})" if pi.iters_schedule else "")
                 + f", {pi.replicates} replicate(s); {pi.passes_per_new_game} passes per "
                 f"new game ({pi.first_update_passes} for the first update) @ {pi.lr:g} "
-                f"{pi.lr_schedule}, q_weight {pi.q_weight:g}, lambda_ret {pi.lambda_ret:g}",
+                f"{pi.lr_schedule}, q_weight {pi.q_weight:g}, lambda_ret {pi.lambda_ret:g}"
+                + (", fail suits renamed at every draw" if pi.rename_suits else ""),
                 f"stop: play-only gain < {pi.stop_se_multiple:g} SE for "
                 f"{pi.stop_flat_iterations} iterations, cap {pi.max_iterations}",
             )
@@ -1646,6 +1648,7 @@ SEARCH_SETTINGS = (
     "iters",
     "iters_schedule",
     "search_leasters",
+    "search_calls",
     "play_weight_exponent",
     "pool_ess_fraction",
     "pool_max_worlds",

@@ -567,6 +567,10 @@ def test_a_partial_corpus_is_resumed_not_restarted(tmp_path, monkeypatch):
     assert "--resume" in cmds[0]
     # The 2.0 corpus searches leasters.
     assert "--search-leasters" in cmds[0]
+    # The 2.2 corpus searches the called-ace calls, and its training renames
+    # the fail suits.
+    assert "--search-calls" in cmds[0]
+    assert "--rename-suits" in fake.of("distill")[0]
     # Its search weights worlds by plays, from pools sized by ESS, and lets
     # the policy choose the picker's bury.
     for flag in ("--play-weight-exponent", "--pool-ess-fraction"):
@@ -577,13 +581,13 @@ def test_a_partial_corpus_is_resumed_not_restarted(tmp_path, monkeypatch):
 # --------------------------------------------------------------------------- #
 # 2.0: oracle gates, tripwires, release reads (Sheepshead_2.0_Plan section 5)
 # --------------------------------------------------------------------------- #
-def test_the_default_program_is_the_2_0_run():
+def test_the_default_program_is_the_registered_run():
     cfg = ProgramConfig(run_name="x")
     assert cfg.arch == "perceiver-recall-v2"
     assert cfg.oracle.control_arch == "perceiver-recall-v2-gru-oracle"
     assert cfg.oracle.gate_seeds == [42, 43] and cfg.oracle.shadow_until == 200_000
     pi = cfg.policy_iteration
-    assert pi.search_leasters
+    assert pi.search_leasters and pi.search_calls and pi.rename_suits
     assert pi.eta == 0.014
     assert list(cfg.final.references) == ["v1_1", "v1_0", "v2_release", "prod_30m"]
     assert cfg.final.release_reference == "v1_1"
@@ -950,9 +954,9 @@ def test_the_final_phase_reads_the_release_under_the_reference_sampling(
 
 def test_a_config_file_must_be_for_this_recipe(tmp_path):
     good = json.loads(ProgramConfig(run_name="x").to_json())
-    assert good["recipe"] == "2.1"
+    assert good["recipe"] == "2.2"
     # Fields left out take their defaults.
-    partial = ProgramConfig.from_dict({"recipe": "2.1", "league": {"h2h_deals": 7}})
+    partial = ProgramConfig.from_dict({"recipe": "2.2", "league": {"h2h_deals": 7}})
     assert partial.league.h2h_deals == 7 and partial.oracle.shadow_until == 200_000
     # 1.0's saved config names no recipe: it must not be filled in with
     # this recipe's defaults.
@@ -964,15 +968,17 @@ def test_a_config_file_must_be_for_this_recipe(tmp_path):
     # restarted) names the tag of the code that ran it.
     with pytest.raises(ValueError, match=r"recipe '2.0'.*pipeline-2.0"):
         ProgramConfig.from_dict({**good, "recipe": "2.0"})
+    with pytest.raises(ValueError, match=r"recipe '2.1'.*pipeline-2.1"):
+        ProgramConfig.from_dict({**good, "recipe": "2.1"})
     with pytest.raises(ValueError, match="recipe '3.0'"):
         ProgramConfig.from_dict({**good, "recipe": "3.0"})
     # A knob this recipe dropped, or a typo, at any depth.
     with pytest.raises(ValueError, match="policy_iteration.committee_act_frac"):
         ProgramConfig.from_dict(
-            {"recipe": "2.1", "policy_iteration": {"committee_act_frac": 1.0}}
+            {"recipe": "2.2", "policy_iteration": {"committee_act_frac": 1.0}}
         )
     with pytest.raises(ValueError, match="unknown config field.*leauge"):
-        ProgramConfig.from_dict({"recipe": "2.1", "leauge": {}})
+        ProgramConfig.from_dict({"recipe": "2.2", "leauge": {}})
     path = tmp_path / "old.json"
     path.write_text(json.dumps({"run_name": "old"}))
     with pytest.raises(SystemExit, match="pipeline-1.0"):

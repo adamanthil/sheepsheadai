@@ -8,14 +8,16 @@ Every number here is a decision recorded in the notebooks; the defaults ARE
 the pre-registered run: the 2.0 retrain on ``perceiver-recall-v2``, its
 policy iteration restarted in 2026-12 on rolling updates as recipe 2.1
 (Sheepshead_2.1_Plan_202612; bootstrap, oracle and league are 2.0's,
-shared). The 1.0 run's own configuration is the
+shared) and continued as 2.2, which searches the called-ace call and
+renames the fail suits of every game it trains on (Suit_Bias_202612
+section 7). The 1.0 run's own configuration is the
 ``config.json`` beside its state (``runs/202609_recall_rc/program``); a
 config file written before a field existed takes the field's default here,
 and the recipe code 1.0 ran that 2.0 dropped (committee acting, the
 advantage model and its blend) is gone from the tree: 1.0 is reproduced
-from the tag ``pipeline-1.0``, and 2.0's policy iteration from
-``pipeline-2.0``. ``ProgramConfig.smoke_config()`` scales everything to a
-minutes-long end-to-end check of the same code paths.
+from the tag ``pipeline-1.0``, and 2.0's and 2.1's policy iteration from
+``pipeline-2.0`` and ``pipeline-2.1``. ``ProgramConfig.smoke_config()``
+scales everything to a minutes-long end-to-end check of the same code paths.
 """
 
 from __future__ import annotations
@@ -30,8 +32,12 @@ from sheepshead.training.stop_rules import AuxReadinessConfig
 # file written for another recipe do not mean here what they meant there
 # (1.0's file would otherwise be filled in with this tree's defaults), and
 # the code that ran the other recipe is at its tag.
-RECIPE = "2.1"
-RECIPE_TAGS = {"1.0": "pipeline-1.0", "2.0": "pipeline-2.0"}
+RECIPE = "2.2"
+RECIPE_TAGS = {
+    "1.0": "pipeline-1.0",
+    "2.0": "pipeline-2.0",
+    "2.1": "pipeline-2.1",
+}
 
 
 @dataclass
@@ -179,6 +185,15 @@ class PolicyIterationConfig:
     # Search leaster play with terminal rollouts (section 4); retention is
     # then the bidding heads only. False was the 1.0 recipe.
     search_leasters: bool = True
+    # Search the picker's call in called-ace games. PPO and retention left
+    # every model choosing the called suit by its name; the search does not
+    # (Suit_Bias_202612 section 7). Picks, buries and the jack-of-diamonds
+    # partner choice stay PPO's: search adds nothing there or does worse.
+    search_calls: bool = True
+    # Train on each saved game under a random naming of the fail suits every
+    # time it is drawn, so nothing the network learns can hang on a suit's
+    # name (same section).
+    rename_suits: bool = True
     iters: int = 256
     # Trick-indexed lead budget (§20.13 add. 29b): t0 leads 1024, t1 leads
     # 512, everything else at ``iters`` (~+22% search time over all-256).
