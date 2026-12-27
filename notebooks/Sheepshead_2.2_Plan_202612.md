@@ -107,7 +107,7 @@ search's labels in separate training (SB §7.3), and in a simulation it began to
 to fifth update (SB §7.8), with calls averaged on their own. That simulation took far fewer and
 larger steps than a real update.
 
-### 4.1 The test before a launch (proposed)
+### 4.1 The test before a launch (running since 2026-12-27 09:22)
 
 First 2.2's own iteration 1 training from θ₀ (§5), about an hour. Then four updates of real length, each
 on 7,000 new games where **only the partner choices are searched**. Play lessons come from iteration 1's
@@ -118,10 +118,10 @@ saved games. About 8 hours, nearly all of it training.
   Their weight is cut to match.
 - **What it cannot show:** the effect of fresh play lessons, and how plays fare in a real iteration.
 - **The rule, set beforehand:** on held-out hands with a lone low card and a lone 10 or King, the low
-  suit is the top choice in at least 58% after the fourth update, and rising. About 200 hands give a
-  standard error of 3.5%.
-- **The alternative** is to launch and apply the same rule to iteration 2's fourth update. That costs
-  nothing extra if it passes, but takes about 3.5 days to answer.
+  suit is the top choice in at least 58% after the fourth update, and rising.
+- **The hands:** 1,902 of them, from deals this test never trains on, each read under all six suit
+  names. The standard error is under half a point. θ₀ starts at 47.5%, and the search itself prefers
+  the low suit in 68.5%.
 - **If it misses:** give calls more weight, but far less than their own average did, and test again.
 
 ## 5. Starting it
@@ -163,3 +163,4 @@ saved games. About 8 hours, nearly all of it training.
   §3; the partner choice leaves the bidding phase.
 - **2026-12-27.** Reviewed by a second session (§3.1). The operator decides that calls are averaged in
   with plays, and that 2.2 starts from θ₀.
+- **2026-12-27.** The operator confirms the start from θ₀ and has §4.1's test run before any launch.
