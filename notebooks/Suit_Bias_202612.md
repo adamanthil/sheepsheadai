@@ -137,7 +137,7 @@ search picks, the other scores that pick against the policy, so luck earns nothi
 - **Search picks worse buries than θ₁ does,** so bury labels would do harm at this budget.
 - **Limit:** the judge is θ₁'s own search, so errors shared by its policy and critic don't show.
 
-The blunder battery now takes this read with `run --search` (branch `unified-battery`).
+The blunder battery takes this read with `run --search`.
 
 ### 7.2 Method
 
@@ -196,10 +196,17 @@ top choices:
 **Limits.** One seed per version. The gain is for the picker's side on called-ace hands, so
 overall strength moves less. Whether it lasts through later iterations is untested.
 
-### 7.4 Still to come
+### 7.4 Certification
 
-Certification of both versions, including head to head against θ₁, then the search read of 7.1 on
-1.1, θ₀, θ₁ and both versions. If this goes into policy iteration, that run is **2.2** (operator,
+Whole network with the head against θ₁, 8,000 deals: **pass, +0.0086 ± 0.0033 score per deal**
+(+0.0177 in called-ace games, −0.0004 in jack of diamonds games). That is where the gain should
+be and where it should not. The convention, pick and leaster rates hold; going alone rises from
+10.2% to 11.6%. For scale, all of iteration 1's play training gained +0.043.
+
+### 7.5 Still to come
+
+Certification of the version without the head, then the search read of 7.1 on 1.1, θ₀, θ₁ and
+both versions. If this goes into policy iteration, that run is **2.2** (operator,
 2026-12-26); 3.0 stays the name for a run from scratch.
 
 Code: branch `call-labels` (`2c0a7113`, the labeling stage and its tests). The training and
