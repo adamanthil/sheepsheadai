@@ -17,6 +17,10 @@ from sheepshead.game import ACTION_IDS, ACTIONS
 
 PICK = ACTION_IDS["PICK"]
 PASS = ACTION_IDS["PASS"]
+CALLS = [
+    i for i, a in enumerate(ACTIONS, start=1) if a == "ALONE" or a.startswith("CALL A")
+]
+BURY = [i for i, a in enumerate(ACTIONS, start=1) if a.startswith("BURY ")][:3]
 PLAY = [i for i, a in enumerate(ACTIONS, start=1) if a.startswith("PLAY ")][:3]
 
 
@@ -68,6 +72,12 @@ class TestLeadFollowRouting:
         chimera = HeadRoutedAgent(bid, play)
         assert chimera.act(state_with_leader(1), PLAY, 1)[0] == "play"
         assert chimera.act(state_with_leader(2), PLAY, 1)[0] == "play"
+
+    def test_the_partner_choice_goes_with_play_and_never_to_the_lead_agent(self):
+        bid, play, lead = TagAgent("bid"), TagAgent("play"), TagAgent("lead")
+        chimera = HeadRoutedAgent(bid, play, lead_agent=lead)
+        assert chimera.act(state_with_leader(1), CALLS, 1)[0] == "play"
+        assert chimera.act(state_with_leader(1), BURY, 1)[0] == "bid"
 
     def test_shared_agent_is_not_advanced_twice(self):
         shared, other = TagAgent("shared"), TagAgent("other")

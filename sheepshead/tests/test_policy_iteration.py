@@ -372,7 +372,7 @@ def test_cert_stage_records_battery_and_enforces_bars(tmp_path):
     # The h2h gate is non-inferiority (§20.14 step 5): a candidate at parity
     # with theta_k does not fail it.
     assert not any("inferior" in f for f in relaxed["failures"])
-    assert relaxed["compounding"]["source"] in ("h2h", "play_only")
+    assert relaxed["compounding"]["source"] in ("h2h", "searched_only")
     assert relaxed["h2h"]["edge"] + 2.0 * relaxed["h2h"]["se"] >= 0.0
 
 

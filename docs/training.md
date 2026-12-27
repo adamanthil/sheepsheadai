@@ -165,12 +165,12 @@ Markers in `program.log`: `▶` stage start (command beneath), `✔` completion,
 | 0 Bootstrap | shaped-reward self-play, 400k episodes | 6–8 h | `bootstrap/final.pt` | last greedy probe's leaster rate below 50% |
 | 1 Oracle | fits the history oracle and the recurrent control at two seeds | ~4–6 h | `oracle/oracle_init.pt`, `oracle/gate/` | offline oracle gate |
 | 2 League | terminal-reward PPO against a snapshot population, 1M episodes per generation | ~16 h per generation (generation 1 ~21 h), 3–10 generations | `league/checkpoints/checkpoint_<g>000000.pt` | handoff rule, aux-head readiness, convention bounds, online oracle gate at 200k, tripwires |
-| 3 Policy iteration | updates (search a chunk, train on the window), then certification and a bidding fine-tune per iteration | about 18 h of search per update's 7,000 games at 8 workers, then its training, four updates per iteration after the first, up to 10 iterations | `pi/iter<k>/bidding/final.pt` | adoption cert per iteration, leaster-hand rule; stops when play-only gain stalls |
+| 3 Policy iteration | updates (search a chunk, train on the window), then certification and a bidding fine-tune per iteration | about 18 h of search per update's 7,000 games at 8 workers, then its training, four updates per iteration after the first, up to 10 iterations | `pi/iter<k>/bidding/final.pt` | adoption cert per iteration, leaster-hand rule; stops when searched-only gain stalls |
 | 4 Final | head-to-head reads against references, release reads, convention battery, exploitability audit | | `final/release.pt` | recorded for operator review |
 
 Tripwires (`gates` in the config) halt for review when the run is a full
 stage behind 1.0's curve: the PANEL-A and PANEL-B composite at the bootstrap
-end, at generation 2 and at the handoff; the play-only gain of iteration 1;
+end, at generation 2 and at the handoff; the searched-only gain of iteration 1;
 and any iteration whose leaster-hand edge is more than 2 SE negative.
 
 The commands below are the ones the orchestrator issues, for a run named
@@ -400,7 +400,7 @@ The recipe (`policy_iteration` in the config):
   trump lead at least 96.5%, trick-0 defender trump lead at most 4%, and a
   median play-logit spread no more than 0.3 below θ_k's.
 - After the cert the orchestrator reads two tripwires: the leaster-hand edge
-  (every iteration) and the play-only gain (iteration 1).
+  (every iteration) and the searched-only gain (iteration 1).
 - θ_{k+1} is the adopted bidding-phase checkpoint. It is also scored on
   PANEL-A and PANEL-B (`program/panel_iter<k>.npz`, `panelB_iter<k>.npz`),
   for the record only.
@@ -411,7 +411,7 @@ The recipe (`policy_iteration` in the config):
 The iteration summary and stop lines in `program.log`:
 
 ```
-iter 1: compounding gain (play_only) +0.0036±0.0023; full h2h +0.0029±0.0025; theta_1 = runs/.../bidding/final.pt
+iter 1: compounding gain (searched_only) +0.0036±0.0023; full h2h +0.0029±0.0025; theta_1 = runs/.../bidding/final.pt
 policy iteration STOP: <reason>
 ```
 

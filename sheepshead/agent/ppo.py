@@ -396,7 +396,7 @@ class PPOAgent:
         self.set_deterministic_aux_scale(DETERMINISTIC_AUX_SCALE)
 
         # Which actor/encoder parameters the optimizer may move; see
-        # set_trainable_heads (the bidding-only phase freezes what search teaches).
+        # set_trainable_heads (the bidding phase freezes what search teaches).
         self.trainable_heads = "all"
 
         # Storage for trajectory data

@@ -233,8 +233,9 @@ class PolicyIterationConfig:
     cert_games: int = 1000
     cert_seeds: int = 4
     cert_h2h_deals: int = 8000
-    # Head-routed reads in the cert (§20.14 step 5): the play-only route is
-    # the compounding statistic; the bidding route is the drift guard.
+    # Head-routed reads in the cert (§20.14 step 5): the searched-only route
+    # is the compounding statistic; the pick-and-bury route is the drift
+    # guard.
     routed_reads: bool = True
     # Start the phase from an external theta_0 (validation on an existing
     # lineage) instead of the run's league handoff; the bidding phase then
@@ -384,8 +385,9 @@ class GateConfig:
     # recorded +0.116, moved by the +0.019 the re-read moved 1.0's handoff,
     # to +0.135).
     handoff_composite_min: float = 0.070
-    # Iteration 1 cert: the play-only route (1.0 read +0.0198 +- 0.0029).
-    iter1_play_only_min: float = 0.010
+    # Iteration 1 cert: the searched-only route (1.0 read +0.0198 +- 0.0029
+    # on plays alone).
+    iter1_searched_only_min: float = 0.010
     # Every iteration's cert: halt when the leaster-hand edge against
     # theta_k is more than this many SE negative (the goal is leaster play
     # no worse than 1.0's).
@@ -540,7 +542,7 @@ class ProgramConfig:
             bootstrap_composite_min=-10.0,
             gen2_composite_min=-10.0,
             handoff_composite_min=-10.0,
-            iter1_play_only_min=-10.0,
+            iter1_searched_only_min=-10.0,
             leaster_edge_se=1e9,
         )
         return cfg

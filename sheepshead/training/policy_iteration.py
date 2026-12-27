@@ -136,7 +136,7 @@ CERT_BARS = {
     # students read 3.1-3.3 at iteration 1 while gaining +0.015 to +0.022,
     # and the collapse the bar guards against (3.56 -> 2.12) still fails.
     "play_logit_spread_drop_max": 0.3,
-    # bidding-only route (§20.14 step 6): flag the iteration if the bidding
+    # pick-and-bury route (§20.14 step 6): flag the iteration if the bidding
     # heads drifted below this at 2 SE.
     "bidding_route_min": -0.003,
 }
@@ -1288,12 +1288,14 @@ def stage_cert(args: PolicyIterationArgs) -> dict:
     if args.routed_reads:
         from sheepshead.eval.head_routed_h2h import routed_h2h
 
-        # §20.14 step 5: the play-only route (bidding from theta_k) is the
-        # compounding statistic — it strips the +-0.005 bidding variance the
-        # trunk epochs add — and the bidding-only route is the drift guard.
+        # §20.14 step 5: the route that takes only the decisions search
+        # teaches (plays and the partner choice; pick and bury from theta_k)
+        # is the compounding statistic — it strips the variance the trunk
+        # epochs add to the rest — and the pick-and-bury route is the drift
+        # guard on that rest.
         for name, bid, play in (
-            ("play_only", args.ckpt, candidate),
-            ("bidding_only", candidate, args.ckpt),
+            ("searched_only", args.ckpt, candidate),
+            ("pick_bury_only", candidate, args.ckpt),
         ):
             t0 = time.time()
             res = routed_h2h(
@@ -1310,14 +1312,14 @@ def stage_cert(args: PolicyIterationArgs) -> dict:
     # Adoption gate (operator decision 2026-09-12): NON-INFERIORITY on the
     # full checkpoint — the per-iteration gain (~+0.003) sits inside the
     # 8000-deal SE, so positivity at 2 SE would reject every real step;
-    # compounding is judged by the program-level slope of the play-only
+    # compounding is judged by the program-level slope of the searched-only
     # route (stop_rules.iteration_stop), conventions are guards.
     if h2h["edge"] + 2.0 * h2h["se"] < 0.0:
         failures.append(f"h2h vs theta_k inferior at 2 SE ({h2h['edge']:+.4f})")
-    if "bidding_only" in routed:
-        b = routed["bidding_only"]
+    if "pick_bury_only" in routed:
+        b = routed["pick_bury_only"]
         if b["edge"] + 2.0 * b["se"] < CERT_BARS["bidding_route_min"]:
-            failures.append(f"bidding drift {b['edge']:+.4f} (route guard)")
+            failures.append(f"pick and bury drift {b['edge']:+.4f} (route guard)")
     if means["partner_trump_lead_rate"] < CERT_BARS["partner_trump_lead_min"]:
         failures.append(f"partner trump lead {means['partner_trump_lead_rate']:.1f}")
     if means["t0_trump_lead_rate"] > CERT_BARS["t0_trump_lead_max"]:
@@ -1344,14 +1346,16 @@ def stage_cert(args: PolicyIterationArgs) -> dict:
         "jd_reveal": jd_reveal,
         "h2h": h2h,
         "routed": routed,
-        # The compounding statistic for stop_rules: play-only route when
+        # The compounding statistic for stop_rules: searched-only route when
         # read, else the full h2h.
         "compounding": {
-            "edge": routed["play_only"]["edge"]
-            if "play_only" in routed
+            "edge": routed["searched_only"]["edge"]
+            if "searched_only" in routed
             else h2h["edge"],
-            "se": routed["play_only"]["se"] if "play_only" in routed else h2h["se"],
-            "source": "play_only" if "play_only" in routed else "h2h",
+            "se": routed["searched_only"]["se"]
+            if "searched_only" in routed
+            else h2h["se"],
+            "source": "searched_only" if "searched_only" in routed else "h2h",
         },
         "bars": CERT_BARS,
     }
@@ -1538,7 +1542,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="routed_reads",
         action="store_false",
         default=default_of(PolicyIterationArgs, "routed_reads"),
-        help="skip the head-routed play-only / bidding-only h2h reads",
+        help="skip the head-routed searched-only / pick-and-bury-only h2h reads",
     )
     crt.add_argument(
         "--no-bars",
