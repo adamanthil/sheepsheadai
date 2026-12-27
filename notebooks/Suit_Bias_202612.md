@@ -213,10 +213,54 @@ Both versions pass against θ₁, over 8,000 deals each. Edge in score per deal:
 - The convention, pick and leaster rates hold. Going alone rises from 10.2% to 11.5% and 11.6%.
 - For scale, all of iteration 1's play training gained +0.043.
 
-### 7.5 Still to come
+### 7.5 What search still gains, model by model
 
-The search read of 7.1 on 1.1, θ₀, θ₁ and both versions. If this goes into policy iteration, that run is **2.2** (operator,
-2026-12-26); 3.0 stays the name for a run from scratch.
+The read of 7.1 as the blunder battery now takes it: 600 fixed deals, score per decision from
+taking the search's choice.
+
+| Decision | 1.1 | θ₀ | 2.1 θ₁ | Whole network | With the head |
+|---|---|---|---|---|---|
+| Pick or pass | −0.002 ± 0.008 | +0.009 ± 0.009 | +0.006 ± 0.011 | +0.021 ± 0.012 | +0.011 ± 0.012 |
+| **Call or alone, called ace** | +0.036 ± 0.026 | **+0.186 ± 0.038** | **+0.098 ± 0.022** | +0.030 ± 0.011 | +0.011 ± 0.014 |
+| Partner or alone, jack of diamonds | +0.021 ± 0.015 | +0.035 ± 0.016 | +0.009 ± 0.012 | +0.007 ± 0.012 | −0.002 ± 0.010 |
+| First bury | −0.276 ± 0.036 | −0.265 ± 0.038 | −0.314 ± 0.038 | −0.409 ± 0.041 | −0.268 ± 0.036 |
+| Second bury | −0.282 ± 0.033 | −0.220 ± 0.032 | −0.293 ± 0.032 | −0.241 ± 0.031 | −0.311 ± 0.032 |
+
+- **Training used up most of what search had to offer on calls.** 7.1 read θ₁ at +0.065 ± 0.022
+  on other deals; the two agree within error.
+- **Each model is its own judge,** so this does not rank models. 1.1 reads low on calls and
+  still calls the low suit half the time.
+
+### 7.6 Other decisions lean on suit names too
+
+2.1 θ₁'s saved games were replayed under all six relabelings along the same actions (9,493
+decisions with a choice). A policy without suit habits would not change at all.
+
+| Decision, with cards or calls of two or more fail suits to choose from | Decisions | Probability moved by names | Top choice changes |
+|---|---|---|---|
+| Call | 99 | 42% | 94% |
+| Bury | 499 | 13% | 41% |
+| Play, leading | 935 | 9% | 53% |
+| Play, following | 1,445 | 4% | 44% |
+
+- **Plays and buries lean far less than calls.** The top choice changes often because many of
+  these choices are close to even, and a small push flips them.
+- **What it costs is not known.** Where two cards are worth the same, a habit costs nothing.
+- **This is a reason to relabel whole games in training,** not only calls.
+
+### 7.7 Decisions for 2.2 (operator, 2026-12-26)
+
+- Policy iteration continues as **2.2**; 3.0 stays the name for a run from scratch.
+- **The network is unchanged and there is no auxiliary head.**
+- **No separate phase for calls.** They are searched inside the normal games, and taking 2–3
+  iterations to catch up is fine.
+- **Relabel the fail suits of each saved game at random every time it is drawn for training,** a
+  general rule, if it teaches calls fast enough. Training on all six every time would add about
+  7 hours to an update, and a game drawn about 20 times sees 5.8 of the 6 anyway. The fallback is
+  all six for searched calls only.
+
+Simulations of both on tonight's labels are running. Open: whether calls need their own average
+in the loss, and whether 2.2 starts from θ₀ or θ₁.
 
 Code: branch `call-labels` (`2c0a7113`, the labeling stage and its tests). The training and
 play-out scripts are scratch in that worktree's `runs/call_labels/` (git-ignored).
