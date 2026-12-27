@@ -124,16 +124,23 @@ searched**. Play lessons come from iteration 1's saved games. About 7 hours, nea
 ## 5. Starting it
 
 - **From 2.1 θ₁,** at iteration 2.
-- **Iteration 1's games** should be replaced in the training window by the copy whose partner choices
-  were searched afterwards with θ₀. As saved by 2.1, those choices are held to the current network,
+- **Iteration 1's games** are replaced in the training window by a copy whose 6,312 partner choices were
+  searched afterwards with θ₀. As saved by 2.1, those choices would be held to the current network,
   which works against the search for about three iterations.
-- **That swap is not solved yet.** The orchestrator checks iteration 1's recorded file hashes at every
-  relaunch, so replacing the files alone halts the run. It needs a recorded adoption, as 2.1's restart
-  had, rehearsed on a scratch copy of the run.
-- **2.1's 2,000 saved games of iteration 2** are set aside, not reused: their partner choices were not
+- **2.1's own files stay untouched** as the record of what θ₁ was trained on. The setting
+  `policy_iteration.window_substitutes` names the copy, the orchestrator checks that it holds the same
+  games by the same player, and every later update records the copy's hash. The sharpness read keeps
+  its fixed positions on 2.1's files.
+- **Set aside iteration 2's `update1` folder** with its 2,000 games. Their partner choices were not
   searched, and the orchestrator refuses them.
-- **The configuration needs no edit.** A relaunch by run name builds it from the 2.2 code and logs
-  every change. Only an explicit `--config` with 2.1's file is refused.
+- **Launch with a config file for 2.2** that names the substitute, and use it at every relaunch. By run
+  name alone the setting would be missing, and later windows would go back to 2.1's copy.
+- **Rehearsed on a clone of the run (2026-12-27),** with every stage's launch blocked: it skips all that
+  2.1 finished, would start iteration 2's first search from θ₁, and its window is the substitute. The
+  copy is in the `call-labels` worktree's `runs/call_labels/iter1_partner/` and moves into the run's
+  folder at the switch.
+- **Iteration 1's gain in the stop rule** is 2.1's play-only read, later ones the searched-only read.
+  They mean the same thing, since plays were all that 2.1 searched.
 - **2.2 runs from a worktree of its own** at the merged commit, as 2.1 did.
 
 **Before launch, each needing the operator's word:** the merge into main, the tag `pipeline-2.1` at
