@@ -89,7 +89,7 @@ def generate_game(agent, game_idx=0, **overrides):
     return play_corpus_game((game_idx, PARTNER_BY_CALLED_ACE))
 
 
-def as_targeted(episodes, eta=0.014, tilt_max=8.0):
+def as_targeted(episodes, eta=0.014, tilt_max=16.0):
     """Give every searched row its target and the "targeted" label, as the
     target stage does, so the trainer's channels can run on a generated
     game without going through the stage. Mutates and returns

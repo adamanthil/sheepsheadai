@@ -234,7 +234,7 @@ class PolicyIterationConfig:
     probe_games: int | None = None
     # Tilt temperature of the distillation target in advantage units
     # (policy_iteration --eta), fixed for every iteration: each searched
-    # row's target is theta_k's policy tilted by the row's own centered
+    # row's target is theta_k's policy tilted by the row's own
     # search Q (label-only since 2026-11-26, Pooling_Ablation_202611).
     # 0.014 matches the label-only step to the 1.0 blend's at its 0.0097.
     # The operator may replace it with an eta tuned per iteration.

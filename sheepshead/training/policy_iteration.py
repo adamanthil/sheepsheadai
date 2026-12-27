@@ -3,9 +3,10 @@
 Sheepshead_2.0_Plan_202611 section 5): one offline iteration from a frozen
 theta_k corpus to a certified candidate.
 
-    target   On every searched play row, tilt theta_k's act-time policy by
-             the row's own centered search Q at one temperature eta:
-             t ∝ p * exp(clip(q~ / eta, ±tilt_max)). Writes the TARGETED
+    target   On every searched row, tilt theta_k's act-time policy by the
+             row's own search Q, measured from its best action, at one
+             temperature eta:
+             t ∝ p * exp(max((q - max q) / eta, -tilt_max)). Writes the TARGETED
              CORPUS (search_target on every searched row) and
              target_report.json.
     distill  PG-off supervised projection: --trunk-epochs at --lr
@@ -307,8 +308,10 @@ def tilt_target(
     advantage units for every row (the KL-regularized improvement step,
     MPO / AWR form), so a row's target moves by how much its decision is
     worth. Identities: a zero advantage gives the prior back exactly; a
-    large edge on one action gives nearly one-hot; the clip bounds any
-    single update."""
+    large edge on one action gives nearly one-hot; a constant added to every
+    advantage changes nothing the clip does not touch. ``searched_rows``
+    measures advantages from the best action, so the clip only bounds how
+    far a bad action is pushed down and never ties the good ones."""
     z = (advantage / eta).clamp(-tilt_max, tilt_max)
     z = torch.where(legal, z, torch.zeros_like(z))
     logits = torch.log(prior.clamp(min=1e-12)) + z
@@ -317,10 +320,15 @@ def tilt_target(
 
 
 def searched_rows(shards: list[dict], action_size: int) -> dict:
-    """Every searched play row of a corpus as dense ``action_size`` tensors:
-    theta_k's act-time policy (``prior``), the committee's pooled Q centered
-    over the legal set (``advantage``), the legal mask, with the row's class
-    and its (shard, episode, event) reference."""
+    """Every searched row of a corpus as dense ``action_size`` tensors:
+    theta_k's act-time policy (``prior``), the committee's pooled Q less the
+    row's best (``advantage``, at most zero), the legal mask, with the row's
+    class and its (shard, episode, event) reference.
+
+    From the best action rather than the mean: one disastrous option (going
+    alone on a hand that cannot) drags the mean so far down that the clip
+    tied the two calls above it in 40% of the hands where the choice between
+    them matters (Suit_Bias_202612 section 7)."""
     prior, advantage, legal, classes, refs = [], [], [], [], []
     for shard_idx, shard in enumerate(shards):
         for ep_idx, episode in enumerate(shard["episodes"]):
@@ -340,9 +348,7 @@ def searched_rows(shards: list[dict], action_size: int) -> dict:
                 prior.append(
                     sorted_valid_to_dense(event["anchor_probs"], valid, action_size)
                 )
-                advantage.append(
-                    sorted_valid_to_dense(q - q.mean(), valid, action_size)
-                )
+                advantage.append(sorted_valid_to_dense(q - q.max(), valid, action_size))
                 mask = [False] * action_size
                 for action_id in valid:
                     mask[action_id - 1] = True
@@ -359,8 +365,8 @@ def searched_rows(shards: list[dict], action_size: int) -> dict:
 
 
 def stage_target(args: PolicyIterationArgs) -> dict:
-    """Write the targeted corpus: on every searched play row, the tilt of
-    theta_k's act-time policy by the row's own centered search Q."""
+    """Write the targeted corpus: on every searched row, the tilt of
+    theta_k's act-time policy by the row's own search Q."""
     log = _log_to(os.path.join(args.out_dir, "policy_iteration.log"))
     corpus_dir = args.corpus_dir
     assert corpus_dir is not None  # main() requires it for this stage
@@ -374,7 +380,7 @@ def stage_target(args: PolicyIterationArgs) -> dict:
     n_rows = len(rows["refs"])
     if n_rows == 0:
         raise SystemExit(
-            "the corpus has no searched play rows (the search schedule never "
+            "the corpus has no searched rows (the search schedule never "
             "fired) — nothing to target"
         )
     targets, z_parts = [], []
@@ -1296,7 +1302,7 @@ class PolicyIterationArgs:
     buffer_episodes: int = 250
     batch_segments: int = 32
     eta: float = 0.014
-    tilt_max: float = 8.0
+    tilt_max: float = 16.0
     trunk_epochs: int = 6
     head_epochs: int = 4
     lr: float = 3e-5
@@ -1360,7 +1366,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--tilt-max",
         type=float,
         default=default_of(PolicyIterationArgs, "tilt_max"),
-        help="|z| clip (nats)",
+        help="the furthest an action is pushed below the best one (nats)",
     )
     dst = ap.add_argument_group("distill")
     # §20.14 step 4 (pinned 2026-09-12): six trunk epochs at 3e-5, then

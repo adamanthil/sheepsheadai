@@ -15,7 +15,11 @@ from sheepshead.rl.corpus_rows import TARGETED_SUBDIR, sorted_valid_to_dense
 from sheepshead.tests.distill_test_helpers import fresh_agent, generate_game
 from sheepshead.training import policy_iteration as tpi
 from sheepshead.training.distill_corpus import ROW_SCHEMA_VERSION, file_sha16
-from sheepshead.training.policy_iteration import searched_rows, tilt_target
+from sheepshead.training.policy_iteration import (
+    PolicyIterationArgs,
+    searched_rows,
+    tilt_target,
+)
 
 
 def _corpus(agent, game_indices):
@@ -78,7 +82,21 @@ def test_tilt_identities():
     assert z[0].tolist() == pytest.approx([8.0, 0.0, -8.0, 0.0])
 
 
-def test_searched_rows_center_q_over_the_legal_set():
+def test_a_disastrous_option_does_not_tie_the_good_ones():
+    """Two calls a few nats apart beside a hopeless ALONE: measured from the
+    best, the better call keeps its lead; from the mean, both hit the clip
+    and the target forgets which was better."""
+    prior = torch.tensor([[0.45, 0.45, 0.1]])
+    legal = torch.ones(1, 3, dtype=torch.bool)
+    q = torch.tensor([[0.10, 0.05, -1.0]])
+    knobs = dict(eta=0.014, tilt_max=PolicyIterationArgs.tilt_max)
+    from_best, _ = tilt_target(prior, q - q.max(), legal, **knobs)
+    from_mean, _ = tilt_target(prior, q - q.mean(), legal, **knobs)
+    assert from_best[0, 0] / from_best[0, 1] == pytest.approx(np.exp(0.05 / 0.014))
+    assert from_mean[0, 0] / from_mean[0, 1] == pytest.approx(1.0)
+
+
+def test_searched_rows_measure_q_from_the_best_action():
     agent = fresh_agent()
     shard = _corpus(agent, [3])
     rows = searched_rows([shard], len(ACTIONS))
@@ -91,9 +109,8 @@ def test_searched_rows_center_q_over_the_legal_set():
         assert legal.nonzero().flatten().tolist() == [a - 1 for a in valid]
         q = np.asarray(event["search_q"])
         assert torch.allclose(
-            rows["advantage"][r][legal], torch.tensor(q - q.mean(), dtype=torch.float32)
+            rows["advantage"][r][legal], torch.tensor(q - q.max(), dtype=torch.float32)
         )
-        assert float(rows["advantage"][r][legal].sum()) == pytest.approx(0.0, abs=1e-5)
         assert rows["prior"][r].tolist() == pytest.approx(
             sorted_valid_to_dense(event["anchor_probs"], valid, len(ACTIONS))
         )
@@ -146,7 +163,7 @@ def test_end_to_end_stages_on_tiny_corpus(tmp_path):
             assert e["has_search_target"]
             assert len(e["search_target"]) == len(e["valid_actions"])
             assert sum(e["search_target"]) == pytest.approx(1.0, abs=1e-5)
-            assert e["pi_kl_to_prior"] >= -1e-6 and e["pi_z_max"] <= 8.0
+            assert e["pi_kl_to_prior"] >= -1e-6 and e["pi_z_max"] <= 16.0
     assert relabeled == n_searched
     report = json.loads((out_dir / "target_report.json").read_text())
     assert report["rows"] == n_searched and 0.0 <= report["frac_z_clipped"] <= 1.0
@@ -249,7 +266,7 @@ def test_target_fails_loudly_on_a_corpus_without_searched_rows(tmp_path):
             {"row_schema": ROW_SCHEMA_VERSION, "shards": [{"path": "corpus_0000.pt"}]}
         )
     )
-    with pytest.raises(SystemExit, match="no searched play rows"):
+    with pytest.raises(SystemExit, match="no searched rows"):
         tpi.main(
             [
                 "target",
