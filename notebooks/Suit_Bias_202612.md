@@ -285,6 +285,13 @@ suit as the top choice on the 206 held-out hands:
 - **The suit favorite goes in the first update** in every version. Learning to read the hand is
   what takes time.
 
+**The recorded choices can simply be relabeled with the hand.** The runs above average θ₁'s policy
+over all six names to build each target, which means replaying every game six times. Using its
+recorded choice as dealt and renaming that instead, with one random name per draw, reached 67% at
+update 5 and 75% and 74% at update 6 (two seeds), against 70–76% and 77–80%. The small loss comes
+from θ₁'s strong favorites in the targets: they prefer the low suit 58% of the time instead of 67%.
+Later updates are labeled by a network that has lost those favorites, so it should shrink.
+
 **Limits.** The labels are all θ₁'s, plays do not improve alongside, and a real update takes many
 more and smaller steps than 740.
 
