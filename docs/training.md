@@ -304,7 +304,7 @@ update):
 uv run python -m sheepshead.training.distill_corpus --resume --ckpt <player> \
     --out-dir runs/202611_recall_v2/pi/iter2/update2/corpus --games 7000 --workers 8 \
     --seed 20260905 --iters 256 --iters-schedule t0-lead:1024,t1-lead:512 --replicates 1 \
-    --search-leasters --play-weight-exponent 0.25 --pool-ess-fraction 0.25 --policy-discards \
+    --search-leasters --search-calls --play-weight-exponent 0.25 --pool-ess-fraction 0.25 --policy-discards \
     --node-telemetry runs/202611_recall_v2/pi/iter2/update2/corpus/nodes.jsonl
 # 2. targets: the player's policy tilted by each searched row's Q
 uv run python -m sheepshead.training.policy_iteration target \
@@ -318,7 +318,7 @@ uv run python -m sheepshead.training.update_reads check \
 uv run python -m sheepshead.training.policy_iteration distill \
     --corpus-dir runs/202611_recall_v2/pi/iter2/update2/corpus --ckpt <player> \
     --out-dir runs/202611_recall_v2/pi/iter2/update2 --trunk-epochs 20 --head-epochs 0 \
-    --lr 1e-4 --lr-schedule cosine --q-weight 1.0 --lambda-ret 10.0 --holdout-frac 0.0 --seed 45 \
+    --lr 1e-4 --lr-schedule cosine --q-weight 1.0 --lambda-ret 10.0 --holdout-frac 0.0 --seed 45 --rename-suits \
     --replay-dirs runs/202611_recall_v2/pi/iter1/update1/targeted:runs/202611_recall_v2/pi/iter2/update1/targeted \
     --exclude-games runs/202611_recall_v2/pi/iter1/update1/holdout_games.json
 # 5. sharpness: how far the update moved, and on fixed positions (gates nothing)
@@ -330,8 +330,9 @@ uv run python -m sheepshead.training.update_reads sharpness \
     --out runs/202611_recall_v2/pi/iter2/update2/sharpness.json
 ```
 
-After the iteration's last update, the cert and the bidding phase run as
-before, from the last update's policy:
+After the iteration's last update come the cert and the bidding phase, from
+the last update's policy. The bidding phase trains pick and bury only; search
+teaches the plays and the partner choice:
 
 ```bash
 uv run python -m sheepshead.training.policy_iteration cert --ckpt <theta_k> \
@@ -372,7 +373,7 @@ The recipe (`policy_iteration` in the config):
 
 - **The window.** An update trains on its chunk and the chunks of the
   updates just before it in run order, every row of them. Their retention
-  rows (pick, call, bury) are re-anchored in memory to the network the
+  rows (pick, bury) are re-anchored in memory to the network the
   update starts from, so they hold bidding where the policy is now, after
   any bidding phase, rather than where it was when the chunk was played.
   Stored files and search targets never change. The current chunk keeps its

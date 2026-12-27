@@ -98,7 +98,7 @@ class BiddingHyperparams(LeagueHyperparams):
     cadence with FIXED entropy coefficients on the bidding heads and no
     target-entropy controller (amended 2026-10-02).
 
-    The objective is reward plus an entropy term, so the pick / partner
+    The objective is reward plus an entropy term, so the pick and bury
     heads settle where reward and the regularizer balance instead of being
     held at the league's measured operating point; the deployed temperature
     is chosen afterwards by h2h.
@@ -109,13 +109,12 @@ class BiddingHyperparams(LeagueHyperparams):
     is therefore a sharpening RATE relative to the league controller's
     zero-drift alpha for that head, not a soft-optimum temperature (PPO's
     trust region never reaches the fixed point in a 200k-episode phase).
-    Values are set at roughly a third of each head's holding alpha in
-    `202609_recall_rc` gens 3-7 (pick 0.14-0.25 near the 0.25 cap, partner
-    0.15-0.25 when positive): reward wants both heads sharper than the
-    league held them and the phase should let it, without going to the
-    ~0 regime where a fixed 0.05 produced near-deterministic bidding in the
-    retention run's first generations. Play is 0: its path is frozen in
-    this phase. Bury keeps the league value: perceiver-recall-v2 scores
+    Pick is set at roughly a third of its holding alpha in
+    `202609_recall_rc` gens 3-7 (0.14-0.25, near the 0.25 cap): reward wants
+    it sharper than the league held it and the phase should let it, without
+    going to the ~0 regime where a fixed 0.05 produced near-deterministic
+    bidding in the retention run's first generations. Partner and play are
+    0: search teaches both and this phase freezes them. Bury keeps the league value: perceiver-recall-v2 scores
     BURY and UNDER with a pointer of its own, which trains here; on the
     earlier pointer architectures the frozen play pointer scores them and
     the coefficient is inert.
@@ -130,7 +129,7 @@ class BiddingHyperparams(LeagueHyperparams):
     """
 
     entropy_pick: float = 0.08
-    entropy_partner: float = 0.05
+    entropy_partner: float = 0.0
     entropy_bury: float = 0.04
     entropy_play: float = 0.0
     self_play_share: float = 0.5

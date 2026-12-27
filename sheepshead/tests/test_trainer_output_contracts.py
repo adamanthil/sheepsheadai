@@ -128,12 +128,12 @@ def test_cli_defaults_resolve_per_phase():
 
 
 def test_bidding_phase_entropy_preset():
-    """Fixed coefficients at about a third of the league's holding alphas
-    (no controller), on the league's cadence; bury inert on the pointer."""
+    """Fixed coefficients (no controller) on the league's cadence, none for
+    the heads the phase freezes."""
     hp = train_ppo.hyperparams_for("bidding")
     assert (hp.entropy_pick, hp.entropy_partner, hp.entropy_bury) == (
         0.08,
-        0.05,
+        0.0,
         0.04,
     )
     assert hp.entropy_play == 0.0

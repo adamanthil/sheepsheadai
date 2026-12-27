@@ -348,9 +348,10 @@ def bidding_trainer(
     cfg: ProgramConfig, paths: RunPaths, k: int, candidate: str
 ) -> list[str]:
     """Phase 3: the bidding-only policy-gradient phase (§4.4 step 6).
-    Resume from ``candidate`` with the play path frozen, league cadence, one
-    checkpoint at the end and no population snapshots. The league's greedy
-    health probe runs here too (decision log 10-02): with fixed coefficients
+    Resume from ``candidate`` training pick and bury only (search teaches
+    the plays and the partner choice), league cadence, one checkpoint at the
+    end and no population snapshots. The league's greedy health probe runs
+    here too (decision log 10-02): with fixed coefficients
     and no controller the bidding heads sharpen as far as reward pushes
     them, and the probe's PICK / ALONE / leaster rates and per-head entropy
     are the telemetry on that rate during the phase, not only at the

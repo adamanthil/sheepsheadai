@@ -396,7 +396,7 @@ class PPOAgent:
         self.set_deterministic_aux_scale(DETERMINISTIC_AUX_SCALE)
 
         # Which actor/encoder parameters the optimizer may move; see
-        # set_trainable_heads (the bidding-only phase freezes the play path).
+        # set_trainable_heads (the bidding-only phase freezes what search teaches).
         self.trainable_heads = "all"
 
         # Storage for trajectory data
@@ -575,21 +575,23 @@ class PPOAgent:
     # Actor parameters that belong to the PLAY decision: the shared adapter
     # every head reads, the hand-slot pointer (additive + bilinear) and the
     # play-under scalar. Everything else in the actor is a bidding head:
-    # pick, partner basic, two-tower call, and the bury pointer
+    # pick, the partner choice below, and the bury pointer
     # (``bury_pointer.*``) on architectures that have one. Without one the
     # play pointer scores BURY and UNDER too, and they are frozen with it.
     PLAY_HEAD_PREFIXES = ("actor_adapter", "pointer_", "play_under_head")
+    # The partner choice: ALONE and JD PARTNER, and the two-tower call.
+    PARTNER_HEAD_PREFIXES = ("partner_basic_head", "tw_")
 
     def set_trainable_heads(self, mode: str) -> None:
         """Choose which parameters the actor optimizer may move.
 
         ``"all"``   every encoder and actor parameter (the default).
         ``"bidding"`` the bidding-only PG phase of Training_Program_Redesign
-                    §4.4: encoder, actor adapter and play head FROZEN; the
-                    pick / partner / call heads, and the bury pointer where
+                    §4.4: encoder, actor adapter, play head and partner
+                    choice FROZEN; the pick head, and the bury pointer where
                     the architecture has one, train on terminal reward
-                    while the critics keep training. The frozen play head
-                    is what makes the phase composable with search-driven
+                    while the critics keep training. Freezing every head
+                    the search teaches is what makes the phase composable with search-driven
                     policy iteration — the two improvement operators never
                     touch the same parameters.
         ``"pick_seat"`` only the actor's pick seat residual trains; every
@@ -607,8 +609,10 @@ class PPOAgent:
             if mode == "pick_seat":
                 prm.requires_grad_(name.startswith("pick_seat_residual"))
                 continue
-            is_play = name.startswith(self.PLAY_HEAD_PREFIXES)
-            prm.requires_grad_(train_all or not is_play)
+            searched = name.startswith(
+                self.PLAY_HEAD_PREFIXES + self.PARTNER_HEAD_PREFIXES
+            )
+            prm.requires_grad_(train_all or not searched)
         self.trainable_heads = mode
 
     @property

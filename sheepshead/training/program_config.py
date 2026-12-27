@@ -185,10 +185,12 @@ class PolicyIterationConfig:
     # Search leaster play with terminal rollouts (section 4); retention is
     # then the bidding heads only. False was the 1.0 recipe.
     search_leasters: bool = True
-    # Search the picker's call in called-ace games. PPO and retention left
-    # every model choosing the called suit by its name; the search does not
-    # (Suit_Bias_202612 section 7). Picks, buries and the jack-of-diamonds
-    # partner choice stay PPO's: search adds nothing there or does worse.
+    # Search the picker's partner choice, in called-ace and jack-of-diamonds
+    # games. PPO and retention left every model choosing the called suit by
+    # its name; the search does not (Suit_Bias_202612 section 7). The bidding
+    # phase then trains pick and bury only, where search adds nothing or does
+    # worse, so no head has two teachers. Turned off, nothing improves the
+    # partner choice.
     search_calls: bool = True
     # Train on each saved game under a random naming of the fail suits every
     # time it is drawn, so nothing the network learns can hang on a suit's
