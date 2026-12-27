@@ -1,8 +1,8 @@
 # Sheepshead AI 2.2: Search Teaches the Call (December 2026)
 
 **Status (2026-12-27): built on branch `call-labels`, not merged and not launched.** 2.1 is
-paused in iteration 2's first corpus. Whether 2.2 teaches the network which suit to call is
-**not yet shown** (§4).
+paused in iteration 2's first corpus. **As planned, 2.2 does not teach which suit to call:** the
+test in §4.1 missed its bar (SB §7.10). The next step is the operator's decision.
 
 **2.2 is 2.1 with changes to how policy iteration learns bidding.** Everything up to θ₀, the
 network and the training of plays are 2.1's unless listed in §2. The operator named it 2.2 on
@@ -107,7 +107,9 @@ search's labels in separate training (SB §7.3), and in a simulation it began to
 to fifth update (SB §7.8), with calls averaged on their own. That simulation took far fewer and
 larger steps than a real update.
 
-### 4.1 The test before a launch (running since 2026-12-27 09:22)
+### 4.1 The test before a launch (2026-12-27: missed)
+
+**Result: 48.7 ± 0.3% after the fourth later update, against a bar of 58%.** Full read in SB §7.10.
 
 First 2.2's own iteration 1 training from θ₀ (§5), about an hour. Then four updates of real length, each
 on 7,000 new games where **only the partner choices are searched**. Play lessons come from iteration 1's
@@ -164,3 +166,4 @@ saved games. About 8 hours, nearly all of it training.
 - **2026-12-27.** Reviewed by a second session (§3.1). The operator decides that calls are averaged in
   with plays, and that 2.2 starts from θ₀.
 - **2026-12-27.** The operator confirms the start from θ₀ and has §4.1's test run before any launch.
+- **2026-12-27.** §4.1's test missed its bar.

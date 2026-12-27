@@ -352,5 +352,45 @@ Probability moved by suit names on 250 held-out games:
 Averaged over names, picks, buries and the jack of diamonds choice stayed close to θ₀ in every
 version.
 
+### 7.10 Five updates at the real call weight: the suit is not learned
+
+2026-12-27, the test in the [2.2 plan](Sheepshead_2.2_Plan_202612.md), §4.1. 2.2's iteration 1
+training from θ₀, then four updates of real length. Each added 7,000 new games in which only the
+partner choice was searched, with calls weighted to the 5% of the searched loss a real update gives
+them. The hands: 1,902 with a lone 7, 8 or 9 in one callable suit and a lone 10 or King in the other,
+never trained on, each read under all six suit names. One seed.
+
+| | Low suit on top, % | Its probability against the other suit, % | Preferred once averaged over names, % | Goes alone, % |
+|---|---|---|---|---|
+| θ₀ | 47.5 ± 0.2 | 49.7 | 25 | 42.2 |
+| Iteration 1's training | 48.6 ± 0.2 | 50.0 | 61 | 32.3 |
+| Later update 1 | 48.9 ± 0.2 | 50.1 | 91 | 31.0 |
+| Later update 2 | 49.6 ± 0.2 | 50.1 | 96 | 30.5 |
+| Later update 3 | 49.4 ± 0.2 | 50.2 | 96 | 30.2 |
+| Later update 4 | **48.7 ± 0.3** | 50.2 | 95 | 30.3 |
+
+**It misses the bar set beforehand, 58% and rising.** Search prefers the low suit on 68.5% of the
+same hands.
+
+- **On new games, before training on them,** the score missed per decision:
+
+| Read before training on | All partner choices | Which suit |
+|---|---|---|
+| Later update 1's games (θ₀ read 0.190 and 0.235) | 0.096 | 0.246 |
+| Later update 2's | 0.095 | 0.257 |
+| Later update 3's | 0.083 | 0.247 |
+| Later update 4's | 0.092 | 0.249 |
+
+  Each row is a different set of about 6,300 choices, so small differences between rows mean little.
+- **The lean is right but tiny.** Averaged over names, nearly every hand prefers the low suit, by a
+  fraction of a point. The suit's name still decides.
+- **Iteration 1 taught when to go alone;** the later updates added little.
+- **The weight is the likely cause.** In 7.8's simulation a call weight of 0.024 also stayed at 51%
+  through six updates, and a weight of 1 reached 93%. Nothing between was tried.
+- **Not measured:** head-to-head strength of these networks, and the effect of new searched plays.
+
+Scripts and results: `runs/call_labels/pretest.py`, `suit_read.py`, `weighted_distill.py` and
+`pretest/` in the `call-labels` worktree (git-ignored).
+
 Code: branch `call-labels` (`2c0a7113`, the labeling stage and its tests). The training and
 play-out scripts are scratch in that worktree's `runs/call_labels/` (git-ignored).
