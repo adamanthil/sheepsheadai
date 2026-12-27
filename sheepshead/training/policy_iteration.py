@@ -87,7 +87,11 @@ from sheepshead.search.decisions import infer_head
 from sheepshead.search.seat_models import masked_actor_probs
 from sheepshead.training.distill_corpus import file_sha16
 from sheepshead.training.stage_args import default_of, parse
-from sheepshead.training.suit_renaming import FAIL_SUIT_RENAMINGS, rename_episode
+from sheepshead.training.suit_renaming import (
+    FAIL_SUIT_RENAMINGS,
+    rename_action,
+    rename_episode,
+)
 
 # Rows per tilt batch in the target stage.
 TARGET_BATCH_ROWS = 2048
@@ -257,6 +261,20 @@ def _refresh_prefixes(agent, prefixes: list, stats: dict[str, list[float]]) -> N
     """Refresh the retention anchors of ``prefixes`` (episode openings) in
     one batch per step, appending each row's KL(refreshed || stored) to
     ``stats`` under its head."""
+    for _, _, ev, new in _prefix_policies(agent, prefixes):
+        if ev.get("distill_set") != "retention":
+            continue
+        old = torch.tensor(ev["anchor_probs"], dtype=torch.float64).clamp(min=1e-12)
+        kl = float((new * (new.log() - old.log())).sum())
+        stats.setdefault(infer_head(ev["valid_actions"]), []).append(kl)
+        ev["anchor_probs"] = [float(x) for x in new]
+
+
+def _prefix_policies(agent, prefixes: list):
+    """(prefix index, step, event, policy) for every event of ``prefixes``
+    (episode openings of bidding decisions, each from zero memory), encoded
+    in one batch per step. The policy is over the event's legal actions in
+    ascending order."""
     device = ppo_module.device
     memory = torch.zeros(len(prefixes), agent.state_size, device=device)
     with torch.no_grad():
@@ -272,18 +290,33 @@ def _refresh_prefixes(agent, prefixes: list, stats: dict[str, list[float]]) -> N
             probs = masked_actor_probs(
                 agent, encoded, states, valid, agent.action_size, device
             ).cpu()
-            for row, ev in enumerate(events):
-                if ev.get("distill_set") != "retention":
-                    continue
+            for row, (i, ev) in enumerate(zip(live, events)):
                 legal = sorted(ev["valid_actions"])
-                new = probs[row, [a - 1 for a in legal]].double().clamp(min=1e-12)
-                new = new / new.sum()
-                old = torch.tensor(ev["anchor_probs"], dtype=torch.float64).clamp(
-                    min=1e-12
-                )
-                kl = float((new * (new.log() - old.log())).sum())
-                stats.setdefault(infer_head(ev["valid_actions"]), []).append(kl)
-                ev["anchor_probs"] = [float(x) for x in new]
+                policy = probs[row, [a - 1 for a in legal]].double().clamp(min=1e-12)
+                yield i, step, ev, policy / policy.sum()
+
+
+def name_free_policies(
+    agent, prefixes: list, chunk: int = REFRESH_CHUNK_EPISODES
+) -> list[list[float]]:
+    """``agent``'s policy at the last decision of each prefix (an episode's
+    opening, bidding decisions only), averaged over every naming of the fail
+    suits, so it prefers no suit for its name. Over the legal actions in
+    ascending order."""
+    out: list[list[float]] = []
+    for start in range(0, len(prefixes), chunk):
+        part = prefixes[start : start + chunk]
+        total = [np.zeros(len(p[-1]["valid_actions"])) for p in part]
+        for renaming in FAIL_SUIT_RENAMINGS:
+            renamed = [rename_episode(p, renaming) for p in part]
+            for i, step, _, policy in _prefix_policies(agent, renamed):
+                if step == len(part[i]) - 1:
+                    legal = sorted(part[i][-1]["valid_actions"])
+                    names = [rename_action(a, renaming) for a in legal]
+                    order = sorted(names)
+                    total[i] += policy.numpy()[[order.index(a) for a in names]]
+        out += [(t / len(FAIL_SUIT_RENAMINGS)).tolist() for t in total]
+    return out
 
 
 def split_by_game(episodes: list, holdout_frac: float, seed: int) -> tuple[list, list]:
@@ -378,9 +411,36 @@ def searched_rows(shards: list[dict], action_size: int) -> dict:
     }
 
 
+def _name_free_bidding_priors(rows: dict, shards: list[dict], args) -> int:
+    """Replace the prior of every searched bidding row with the player's
+    policy averaged over the fail suits' names; returns how many.
+
+    A player that calls by name puts nearly everything on its favorite
+    suit, which outweighed the search's preference in 30% of the pairs of
+    calls it was given. Training renames the suits at every draw, so what
+    is left of the favorite in a target is noise there
+    (Suit_Bias_202612 section 7). Plays lean on names far less and would
+    need whole games replayed, so they keep the act-time policy."""
+    picked, prefixes = [], []
+    for r, (shard_idx, ep_idx, ev_idx) in enumerate(rows["refs"]):
+        episode = shards[shard_idx]["episodes"][ep_idx]
+        if infer_head(episode[ev_idx]["valid_actions"]) != "play":
+            picked.append(r)
+            prefixes.append(episode[: ev_idx + 1])
+    if not picked:
+        return 0
+    policies = name_free_policies(load_agent(args.ckpt), prefixes)
+    for r, prefix, policy in zip(picked, prefixes, policies):
+        rows["prior"][r] = torch.tensor(
+            sorted_valid_to_dense(policy, prefix[-1]["valid_actions"], len(ACTIONS))
+        )
+    return len(picked)
+
+
 def stage_target(args: PolicyIterationArgs) -> dict:
     """Write the targeted corpus: on every searched row, the tilt of
-    theta_k's act-time policy by the row's own search Q."""
+    theta_k's act-time policy by the row's own search Q; on bidding rows, of
+    that policy averaged over the fail suits' names."""
     log = _log_to(os.path.join(args.out_dir, "policy_iteration.log"))
     corpus_dir = args.corpus_dir
     assert corpus_dir is not None  # main() requires it for this stage
@@ -397,6 +457,13 @@ def stage_target(args: PolicyIterationArgs) -> dict:
             "the corpus has no searched rows (the search schedule never "
             "fired) — nothing to target"
         )
+    player = manifest.get("ckpt_sha256_16")
+    if player is not None and player != file_sha16(args.ckpt):
+        raise SystemExit(
+            f"the corpus was played by {player}, not by --ckpt "
+            f"({file_sha16(args.ckpt)}): its targets start from its player"
+        )
+    name_free = _name_free_bidding_priors(rows, shards, args)
     targets, z_parts = [], []
     for start in range(0, n_rows, TARGET_BATCH_ROWS):
         chunk = slice(start, start + TARGET_BATCH_ROWS)
@@ -436,6 +503,7 @@ def stage_target(args: PolicyIterationArgs) -> dict:
         os.replace(path + ".tmp", path)
     report: dict = {
         "rows": n_rows,
+        "name_free_priors": name_free,
         "eta": args.eta,
         "tilt_max": args.tilt_max,
         "kl_target_prior_p50": float(kl_prior.median()),
