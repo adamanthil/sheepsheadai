@@ -4,6 +4,7 @@ directory, with the reads taken on them kept beside.
     DIR/nodes.jsonl    the node set
     DIR/prices.json    what each cell and the wrong call are worth
     DIR/reads/LABEL.json, DIR/reads/LABEL.calls.json
+    DIR/reads/LABEL.search.json    with --search: what searching bids gains
 
 Prices are stored, not derived from the nodes: the standard families keep
 every fourth deal of the set they were priced on, which is enough for a
@@ -21,12 +22,18 @@ from sheepshead.eval.blunder_battery.families import FAMILIES
 from sheepshead.eval.blunder_battery.node_set import NodeSet
 from sheepshead.eval.blunder_battery.policy_read import Read, read
 from sheepshead.eval.blunder_battery.prices import Prices, score_missed
+from sheepshead.eval.blunder_battery.search_gain import (
+    DECISIONS,
+    Gain,
+    read_search_gain,
+)
 from sheepshead.eval.blunder_battery.verdict import cell_rates
 
 # Read on called-ace deals only, so its scores are per 100 of those and stay
 # out of the total over the other families.
 CALLED_ACE_ONLY = frozenset({"called_trick_fail", "called_trick_point_fail"})
 CALL_HANDS = 400
+SEARCH_DEALS = 600
 
 
 @dataclass(frozen=True)
@@ -60,6 +67,24 @@ class Battery:
             calls = read_calls(checkpoint, CALL_HANDS, workers)
             calls_at.write_text(json.dumps(asdict(calls)))
         return plays, CallRead(**json.loads(calls_at.read_text()))
+
+    def read_search(
+        self, label: str, checkpoint: str, workers: int
+    ) -> dict[str, Gain] | None:
+        """What searching its bids gains the checkpoint, from disk when
+        already taken; with no workers, only from disk."""
+        checkpoint = str(Path(checkpoint).resolve())
+        at = self.path / "reads" / f"{label}.search.json"
+        if not at.exists():
+            if not workers:
+                return None
+            gains = read_search_gain(checkpoint, SEARCH_DEALS, workers)
+            rows = {name: asdict(gain) for name, gain in gains.items()}
+            at.write_text(json.dumps({"probe": checkpoint, "gains": rows}))
+        raw = json.loads(at.read_text())
+        if raw["probe"] != checkpoint:
+            raise ValueError(f"{at} is a read of {raw['probe']}, not {checkpoint}")
+        return {name: Gain(**row) for name, row in raw["gains"].items()}
 
 
 def _table(head: list[str], rows: list[list[str]]) -> str:
@@ -128,5 +153,25 @@ def report(battery: Battery, reads: dict[str, tuple[Read, CallRead]]) -> str:
             _table(["Call", *labels], call_rows),
             "Probability of the named play, %",
             _table(["Family", "Cell", "Kind", "Decisions", *labels], cell_rows),
+        ]
+    )
+
+
+def search_report(gains: dict[str, dict[str, Gain] | None]) -> str:
+    """Markdown: what search gains per decision, for the labels read."""
+
+    def cell(read: dict[str, Gain] | None, name: str) -> str:
+        if read is None or name not in read:
+            return "–"
+        return f"{read[name].gain:+.3f} ± {read[name].error:.3f}"
+
+    rows = [
+        [name, *(cell(read, name) for read in gains.values())] for name in DECISIONS
+    ]
+    return "\n\n".join(
+        [
+            "Score per decision gained by taking the network's own search's choice "
+            "(above 0: search has something to teach; below 0: it picks worse)",
+            _table(["Decision", *gains], rows),
         ]
     )

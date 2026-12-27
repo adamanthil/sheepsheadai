@@ -21,6 +21,8 @@ The pieces, in the order data flows through them:
   that makes each cell worth.
 - ``call_preference``: which suit a picker calls, and whether the suit's
   name decides it.
+- ``search_gain``: what the network's own search would gain at each bidding
+  decision.
 - ``battery``: all of it on any checkpoint, in one report.
 - ``verdict``: two reads compared cell by cell, and each family's change in
   score.
