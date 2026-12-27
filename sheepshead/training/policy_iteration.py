@@ -87,6 +87,7 @@ from sheepshead.search.decisions import infer_head
 from sheepshead.search.seat_models import masked_actor_probs
 from sheepshead.training.distill_corpus import file_sha16
 from sheepshead.training.stage_args import default_of, parse
+from sheepshead.training.suit_renaming import FAIL_SUIT_RENAMINGS, rename_episode
 
 # Rows per tilt batch in the target stage.
 TARGET_BATCH_ROWS = 2048
@@ -823,7 +824,9 @@ def run_epoch(
     row-weighted mean telemetry and the step count. ``lr_at``, when given,
     is called before every optimizer step with the fraction of the pass's
     episodes already passed, in [0, 1). ``limit`` cuts a training pass to
-    the first ``limit`` episodes of its shuffle."""
+    the first ``limit`` episodes of its shuffle. With ``args.rename_suits``
+    a training pass draws each episode under a random naming of the fail
+    suits (``suit_renaming``); a held-out read keeps the names dealt."""
     totals: dict[str, float] = {}
     weights: dict[str, float] = {}
     conv_counts: dict = {}
@@ -837,6 +840,10 @@ def run_epoch(
         chunk = [
             episodes[i] for i in order[chunk_start : chunk_start + args.buffer_episodes]
         ]
+        if train and args.rename_suits:
+            chunk = [
+                rename_episode(ep, random.choice(FAIL_SUIT_RENAMINGS)) for ep in chunk
+            ]
         agent.reset_storage()
         store_episodes(agent, chunk)
         states, masks_t, kinds = agent._prepare_training_views()
@@ -1312,6 +1319,7 @@ class PolicyIterationArgs:
     lambda_ce: float = 1.0
     lambda_ret: float = 10.0
     q_weight: float = 0.0
+    rename_suits: bool = False
     replay_dirs: str = ""
     exclude_games: str = ""
     train_oracle: bool = True
@@ -1412,6 +1420,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="add q_weight * E_pi[Q_max - Q] / eta to each targeted row's CE: "
         "the student's expected score missed under the search's Q, at the "
         "target's temperature (0 = off, 1 = the target's own)",
+    )
+    dst.add_argument(
+        "--rename-suits",
+        action="store_true",
+        default=default_of(PolicyIterationArgs, "rename_suits"),
+        help="draw each episode under a random naming of the fail suits, "
+        "along with everything recorded for it",
     )
     dst.add_argument(
         "--replay-dirs",

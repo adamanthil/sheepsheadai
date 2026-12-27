@@ -752,3 +752,21 @@ def test_calls_are_retention_without_the_flag():
     agent = fresh_agent()
     episodes = [ep for i in range(8) for ep in generate_game(agent, i)["episodes"]]
     assert _bidding_sets(episodes)["partner"] == {"retention"}
+
+
+def test_only_a_training_pass_renames_the_suits(monkeypatch):
+    agent = fresh_agent()
+    episodes = _called_ace_games(agent)
+    renamed = []
+    monkeypatch.setattr(
+        policy_iteration,
+        "rename_episode",
+        lambda ep, renaming: renamed.append(renaming) or ep,
+    )
+    for train, on, expected in ((False, True, 0), (True, False, 0), (True, True, 40)):
+        renamed.clear()
+        policy_iteration.run_epoch(
+            agent, episodes, _trainer_args(rename_suits=on), train=train
+        )
+        assert len(renamed) == expected
+    assert len({tuple(r.items()) for r in renamed}) > 1
