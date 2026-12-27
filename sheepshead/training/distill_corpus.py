@@ -7,13 +7,12 @@ episode streams) and searches a schedule of PLAY decisions with the ISMCTS
 committee (``CommitteeConfig``). Every row carries a partition label the
 projection reads (``policy_iteration.py``):
 
-  searched   a play node, or with ``--search-calls`` a called-ace picker's
-             call, the committee searched and returned root statistics
+  searched   a play node, or with ``--search-calls`` a picker's partner
+             choice, the committee searched and returned root statistics
              for. The row stores the pooled evidence; the target is built
              from it in the target stage.
   retention  search does not speak there: the other bidding decisions
-             (pick, bury, the jack-of-diamonds partner choice), and
-             leaster play unless ``--search-leasters`` — anchored to
+             (pick and bury), and leaster play unless ``--search-leasters`` — anchored to
              theta_k's act-time policy. Alone-game PLAY is searched (the 1v4
              determinization has no hidden-partner uncertainty).
   none       eligible-but-unsearched play (the p-schedule passed it
@@ -46,10 +45,12 @@ Without the flag a leaster row is held to theta_k and nothing rewards
 improving it.
 
 Call search (``--search-calls``; Suit_Bias_202612 section 7): every
-called-ace call with a choice in it (ALONE included) is searched at
-``--iters``, outside the play schedule below. The other bidding decisions
-stay retention rows: search gained nothing on picks and the
-jack-of-diamonds choice, and chose worse buries than the policy.
+partner choice with more than one option, a called ace, the jack of
+diamonds or ALONE, is searched at ``--iters``, outside the play schedule
+below. Both kinds of game are searched because the same weights score ALONE
+in both, and the bidding phase leaves them to the search. Picks and buries
+stay retention rows: search gained nothing on picks and chose worse buries
+than the policy.
 
 The search schedule (§20.10): leads at ``p_base * boost_lead`` (clipped
 to ``p_max``), follows at ``p_base``; a nonzero floor keeps every eligible
@@ -446,9 +447,7 @@ def play_corpus_game(task: tuple) -> dict:
             searchable_play = head == "play" and (
                 search_leasters or not game.is_leaster
             )
-            searchable_call = (
-                search_calls and head == "partner" and mode == PARTNER_BY_CALLED_ACE
-            )
+            searchable_call = search_calls and head == "partner"
             if not (searchable_play or searchable_call):
                 dset = "retention"
             else:
@@ -743,8 +742,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--search-calls",
         action="store_true",
         default=default_of(CorpusArgs, "search_calls"),
-        help="search the picker's call in called-ace games too; without it "
-        "the call is a retention row",
+        help="search the picker's partner choice too, in both kinds of "
+        "game; without it the choice is a retention row",
     )
     ap.add_argument(
         "--node-telemetry", default=default_of(CorpusArgs, "node_telemetry")

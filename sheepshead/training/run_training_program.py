@@ -1496,7 +1496,7 @@ class Program(ProgramRun):
                     if pi.search_leasters
                     else "leasters on retention"
                 )
-                + (", called-ace calls searched" if pi.search_calls else "")
+                + (", partner choices searched" if pi.search_calls else "")
                 + f", eta {pi.eta:g}) at {pi.iters} iters"
                 + (f" ({pi.iters_schedule})" if pi.iters_schedule else "")
                 + f", {pi.replicates} replicate(s); {pi.passes_per_new_game} passes per "

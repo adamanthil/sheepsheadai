@@ -10,8 +10,8 @@ early warnings, shown in the program's status and report.
              says whether the last update helped. The rows are positions
              P_in's own play reached, so the comparison is on P_in's
              ground; its standard error is clustered by game, the unit the
-             rows come in. Searched calls are read as a group of their own
-             (``calls``); every other group is plays.
+             rows come in. Searched partner choices are read as a group of
+             their own (``calls``); every other group is plays.
   sharpness  After the update, P_out against P_in on the same chunk: the
              entropy of P_out and of the targets on the searched rows and
              KL(P_out || P_in), overall and on the called trick, and

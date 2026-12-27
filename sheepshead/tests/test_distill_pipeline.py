@@ -739,13 +739,15 @@ def test_called_ace_calls_are_searched_whatever_the_play_schedule():
         assert len(call["search_q"]) == len(call["valid_actions"])
 
 
-def test_jack_of_diamonds_calls_are_never_searched():
+def test_jack_of_diamonds_partner_choices_are_searched_too():
     agent = fresh_agent()
     worker_state(agent, search_calls=True)
     episodes = [
         ep for i in range(8) for ep in play_corpus_game((i, PARTNER_BY_JD))["episodes"]
     ]
-    assert _bidding_sets(episodes)["partner"] == {"retention"}
+    sets = _bidding_sets(episodes)
+    assert sets["partner"] == {"searched"}
+    assert sets["pick"] == sets["bury"] == {"retention"}
 
 
 def test_calls_are_retention_without_the_flag():
