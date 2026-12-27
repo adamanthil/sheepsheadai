@@ -1,14 +1,10 @@
 # Sheepshead AI 3.0 Plan (December 2026)
 
-**Status (2026-12-26): the network is built; a restart is not recommended yet.** The scratch
-tests (§6) show the call problem comes from noisy training results, not from the network's
-design, and that a restart alone would not fix it. **2.1's own search already prefers the
-right call (§6.5), so the proposal is to let search teach calls and try that on 2.1 first
-(§10).** 2.1 is paused in iteration 2.
-
-**Update, same night: that worked** ([suit bias notebook](Suit_Bias_202612.md), §7). 2.0's network
-learned the call from search labels, so calls are no longer a reason to restart from scratch.
-A policy iteration run with search-taught calls would be 2.2.
+**Status (2026-12-26, late): set aside.** Policy iteration continues as 2.2 with 2.0's network,
+because search labels taught it the call ([suit bias notebook](Suit_Bias_202612.md), §7). 3.0's
+network is built on the `call-tokens` branch. **Start with §11 if this is picked up again:** it
+says what is known, what F and 3.0's network each are, and what to try first. The sections
+before it were written while the restart was still planned.
 
 **3.0 is a full training run from scratch with one change to the network: the cards a
 picker can call become tokens in the main attention layers, and calls are scored the way
@@ -388,8 +384,53 @@ Open:
 that is no better at this so far. A restart would need reasons of its own, and it would need
 search-taught calls as well.
 
+## 11. If 3.0 is picked up again
+
+Written 2026-12-26, when the restart was set aside. Policy iteration continues as 2.2 with
+2.0's network, no auxiliary head, and calls searched inside the normal games (operator). 3.0
+means a run from scratch, and it now needs reasons beyond calls.
+
+**What is known about calls:**
+
+- **The design was not the cause.** 2.0's network learned the call from search labels in one
+  evening, with its whole network training. Training the call head alone did not work.
+- **Bootstrap and league are where the habit forms.** PPO gets one noisy result per hand. A
+  call that gets lucky becomes near certain, its gradient vanishes, and the favorite stays.
+  Policy iteration then has to undo it. A less biased PPO phase would leave it less to undo.
+- **Relabeling suits cannot fix that phase.** Fresh deals are already balanced across suits. It
+  helps only where one searched result is used again.
+
+**Two call designs, not to be confused:**
+
+| | 3.0's network (§3) | Test F's scorer (§2) |
+|---|---|---|
+| How a call is scored | Callable cards are tokens in the main attention layers, scored by a pointer | The call scorer pools the held cards of each suit, matched by a fixed rule |
+| Starts without a favorite | Not by design | Yes, set that way |
+| Learning from game results | Not tested in real games; no better than chance in the scratch test (§6.2) | **51.6% after 50,000 games from θ₁, rising at every checkpoint** |
+| Learning from search-style targets | Failed alone, level with 2.0's with the auxiliary head (§6.3) | Not tested |
+| Suit-specific rule | No | Yes |
+
+F is the only arm that learned the call from game results. Which part did it, seeing the cards
+directly or starting without a favorite, was not separated.
+
+**To try before a fresh run:**
+
+1. **Start calls without a favorite** in 3.0's network, and run it on real games as F was.
+   Together these would show whether tokens can do what F's fixed rule did.
+2. **Compare calls on the same deal during PPO.** Averaged comparisons were the only signal that
+   taught the scratch networks reliably (§6.3). The cost in a full league run is not known.
+3. **The auxiliary head of §6.3,** kept with the critic's other heads. It helped both networks
+   and is not used in play, but it is one more piece, and it was left out of 2.2 for that reason.
+4. **Read the suit order early,** at each bootstrap and league checkpoint, with the blunder
+   battery. 2.0's calls already ignored the holding during its bootstrap.
+
+**Carry over from 2.2 whatever it proves:** the target measured from the best action instead of
+the average ([suit bias notebook](Suit_Bias_202612.md), §7.2), calls searched in policy
+iteration, and relabeling the suits of saved games.
+
 ## Log
 
+- **2026-12-26, late:** The operator set the restart aside for 2.2 and asked for §11.
 - **2026-12-26, night:** The operator approved the test in §10. Search labels taught 2.1 θ₁ the
   call: +5.8 to +7.8 score per 100 called-ace hands picked, in play-outs.
 - **2026-12-26, evening:** Network built (`1390b5c5`). The scratch tests moved the diagnosis
