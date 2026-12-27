@@ -262,7 +262,7 @@ decisions with a choice). A policy without suit habits would not change at all.
   7 hours to an update, and a game drawn about 20 times sees 5.8 of the 6 anyway. The fallback is
   all six for searched calls only. 7.8 tests both.
 
-2.2 starts from θ₁ (operator, 2026-12-27). Its plan is
+2.2 starts from θ₀ (operator, 2026-12-27). Its plan is
 [`Sheepshead_2.2_Plan_202612.md`](Sheepshead_2.2_Plan_202612.md).
 
 ### 7.8 Can calls be learned inside the normal updates?

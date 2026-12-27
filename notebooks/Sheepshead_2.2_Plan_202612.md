@@ -109,8 +109,9 @@ larger steps than a real update.
 
 ### 4.1 The test before a launch (proposed)
 
-Four updates of real length from 2.1 θ₁, each on 7,000 new games where **only the partner choices are
-searched**. Play lessons come from iteration 1's saved games. About 7 hours, nearly all of it training.
+First 2.2's own iteration 1 training from θ₀ (§5), about an hour. Then four updates of real length, each
+on 7,000 new games where **only the partner choices are searched**. Play lessons come from iteration 1's
+saved games. About 8 hours, nearly all of it training.
 
 - **Calls keep the share of the loss they would really have.** With no new searched plays, calls would
   grow from about 5% of the searched decisions to several times that, which would flatter the test.
@@ -119,28 +120,25 @@ searched**. Play lessons come from iteration 1's saved games. About 7 hours, nea
 - **The rule, set beforehand:** on held-out hands with a lone low card and a lone 10 or King, the low
   suit is the top choice in at least 58% after the fourth update, and rising. About 200 hands give a
   standard error of 3.5%.
+- **The alternative** is to launch and apply the same rule to iteration 2's fourth update. That costs
+  nothing extra if it passes, but takes about 3.5 days to answer.
 - **If it misses:** give calls more weight, but far less than their own average did, and test again.
 
 ## 5. Starting it
 
-- **From 2.1 θ₁,** at iteration 2.
-- **Iteration 1's games** are replaced in the training window by a copy whose 6,312 partner choices were
-  searched afterwards with θ₀. As saved by 2.1, those choices would be held to the current network,
-  which works against the search for about three iterations.
-- **2.1's own files stay untouched** as the record of what θ₁ was trained on. The setting
-  `policy_iteration.window_substitutes` names the copy, the orchestrator checks that it holds the same
-  games by the same player, and every later update records the copy's hash. The sharpness read keeps
-  its fixed positions on 2.1's files.
-- **Set aside iteration 2's `update1` folder** with its 2,000 games. Their partner choices were not
-  searched, and the orchestrator refuses them.
-- **Launch with a config file for 2.2** that names the substitute, and use it at every relaunch. By run
-  name alone the setting would be missing, and later windows would go back to 2.1's copy.
-- **Rehearsed on a clone of the run (2026-12-27),** with every stage's launch blocked: it skips all that
-  2.1 finished, would start iteration 2's first search from θ₁, and its window is the substitute. The
-  copy is in the `call-labels` worktree's `runs/call_labels/iter1_partner/` and moves into the run's
-  folder at the switch.
-- **Iteration 1's gain in the stop rule** is 2.1's play-only read, later ones the searched-only read.
-  They mean the same thing, since plays were all that 2.1 searched.
+- **From θ₀, as 2.1 did,** for a clean comparison (operator, 2026-12-27).
+- **Iteration 1 is trained again, not searched again.** It uses 2.1's own 7,000 games, whose 6,312
+  partner choices were searched afterwards with θ₀. Training, certification, the bidding phase and the
+  panels took about 7 hours in 2.1.
+- **The comparison is like for like:** the same games, the same training seed and the same 700 games
+  held out.
+- **What it gives up:** 2.1's bidding phase and its +2.6 per 100 deals. Search has to teach that now.
+- **2.1's policy iteration is archived whole** in `pi_archive_2.1/`, its 2,000 games of iteration 2
+  included, as 2.0's was. Adapted from 2.1's restart script (last in the repo at `1f0221c1`), kept as
+  scratch in the `call-labels` worktree beside the searched games: `runs/call_labels/`
+  `restart_policy_iteration_2_2.py` and `iter1_partner/`.
+- **Rehearsed on a clone of the run (2026-12-27),** with every stage's launch blocked. The archive holds
+  every file, and a relaunch by run name goes straight to building iteration 1's targets.
 - **2.2 runs from a worktree of its own** at the merged commit, as 2.1 did.
 
 **Before launch, each needing the operator's word:** the merge into main, the tag `pipeline-2.1` at
@@ -148,6 +146,7 @@ searched**. Play lessons come from iteration 1's saved games. About 7 hours, nea
 
 **To read as it runs:**
 
+- **2.2 θ₁ against 2.1 θ₁, head to head:** the first comparison of the two recipes.
 - The blunder battery on every θₖ, added to 2.1 §10.1.
 - The first iteration's battery and head-to-head both before and after the bidding phase. The call
   should not change.
@@ -163,4 +162,4 @@ searched**. Play lessons come from iteration 1's saved games. About 7 hours, nea
 - **2026-12-27.** The four changes built and tested for one update (SB §7.9). The operator approves
   §3; the partner choice leaves the bidding phase.
 - **2026-12-27.** Reviewed by a second session (§3.1). The operator decides that calls are averaged in
-  with plays.
+  with plays, and that 2.2 starts from θ₀.
