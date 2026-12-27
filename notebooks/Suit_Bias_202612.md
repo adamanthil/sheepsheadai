@@ -2,7 +2,10 @@
 
 **Status (2026-12-26, night): fixed on a test copy of 2.1 θ₁ by letting search teach the
 call (§7).** In real play-outs the new calls score +5.8 to +7.8 per 100 called-ace hands
-picked. Both versions tested pass certification. 2.1 is paused, and nothing here is in a training recipe yet.
+picked. Both versions tested pass certification. 2.1 is paused.
+
+**Update (2026-12-27): not yet shown to work in the normal recipe.** One real update left the
+choice of suit at 50% (§7.9). The plan is [`Sheepshead_2.2_Plan_202612.md`](Sheepshead_2.2_Plan_202612.md).
 
 **1.1 and 2.1 choose which suit to call almost entirely by the suit's name, not by what
 the picker holds in it.** This is predictable, and it costs score. The likely cause is
@@ -259,7 +262,8 @@ decisions with a choice). A policy without suit habits would not change at all.
   7 hours to an update, and a game drawn about 20 times sees 5.8 of the 6 anyway. The fallback is
   all six for searched calls only. 7.8 tests both.
 
-Open: whether 2.2 starts from θ₀ or θ₁.
+2.2 starts from θ₁ (operator, 2026-12-27). Its plan is
+[`Sheepshead_2.2_Plan_202612.md`](Sheepshead_2.2_Plan_202612.md).
 
 ### 7.8 Can calls be learned inside the normal updates?
 

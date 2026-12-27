@@ -1,7 +1,8 @@
 # Sheepshead AI 2.1: Policy Iteration Restarted (December 2026)
 
-**Status (2026-12-26): iteration 1 is finished and iteration 2 is searching.** The
-run launched on 2026-12-25 at 08:06 (§8.1). Blunder reads for every iteration are in
+**Status (2026-12-27): paused on 2026-12-26 with iteration 1 finished** and 2,000 of
+7,000 games saved for iteration 2's first update. The proposed way on is
+[2.2](Sheepshead_2.2_Plan_202612.md). The run launched on 2026-12-25 at 08:06 (§8.1). Blunder reads for every iteration are in
 §10.1.
 
 **2.1 is 2.0 up to the league handoff, with a new policy iteration (ExIt) phase
