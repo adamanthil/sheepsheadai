@@ -16,7 +16,7 @@ theta_k corpus to a certified candidate.
              each phase draws that many episodes from the whole window,
              in full shuffles back to back, the last cut short
              (``pass_slices``). Retention KL to theta_k
-             on the rows search did not label (the bidding heads), the
+             on the rows search did not label (bidding decisions), the
              replayed chunks' anchors refreshed from --ckpt in memory
              (``refresh_retention_anchors``); value /
              aux / oracle regression on every row. Checkpoints + greedy
@@ -202,13 +202,13 @@ def refresh_retention_anchors(
     back. Files on disk and every other row are untouched.
 
     Retention rows are bidding decisions (pick, partner, bury: leasters are
-    searched), which come before a seat's first play and first trick
-    observation, so each episode's prefix up to its last retention row is
-    encoded from zero memory, batched by step across up to ``chunk``
-    episodes at a time (each prefix starts from zero memory, so the chunks
-    are independent). A retention row after a play or observation row (a
-    corpus made without searched leasters) is refused, before any anchor
-    is rewritten. Returns per-head row counts and the mean
+    searched, and a called-ace call may be), which come before a seat's
+    first play and first trick observation, so each episode's prefix up to
+    its last retention row is encoded from zero memory, batched by step
+    across up to ``chunk`` episodes at a time (each prefix starts from zero
+    memory, so the chunks are independent). A retention row after a play or
+    observation row (a corpus made without searched leasters) is refused,
+    before any anchor is rewritten. Returns per-head row counts and the mean
     KL(refreshed || stored) per head over every row."""
     prefixes = []
     for ep in episodes:

@@ -13,7 +13,8 @@ import numpy as np
 import pytest
 import torch
 
-from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE
+from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, PARTNER_BY_JD
+from sheepshead.search.decisions import infer_head
 from sheepshead.tests.distill_test_helpers import (
     always_pass,
     as_targeted,
@@ -657,3 +658,60 @@ def test_a_standard_game_keeps_its_rollout_depth_under_the_flag():
     assert not res["is_leaster"]
     calls = distill_corpus._W["teacher"].calls
     assert calls and all(not leaster and depth == 1 for leaster, depth in calls)
+
+
+def _called_ace_games(agent, **overrides) -> list:
+    """Targeted episodes of a few called-ace games, their calls searched."""
+    return [
+        ep
+        for i in range(8)
+        for ep in as_targeted(
+            generate_game(agent, game_idx=i, search_calls=True, **overrides)["episodes"]
+        )
+    ]
+
+
+def _bidding_sets(episodes) -> dict[str, set[str]]:
+    sets: dict[str, set[str]] = {}
+    for ev in (e for ep in episodes for e in ep if e["kind"] == "action"):
+        head = infer_head(ev["valid_actions"])
+        if head != "play" and len(ev["valid_actions"]) > 1:
+            sets.setdefault(head, set()).add(ev["distill_set"])
+    return sets
+
+
+def test_called_ace_calls_are_searched_whatever_the_play_schedule():
+    agent = fresh_agent()
+    episodes = [
+        ep
+        for i in range(8)
+        for ep in generate_game(
+            agent, game_idx=i, search_calls=True, p_base=0.0, p_min=0.0
+        )["episodes"]
+    ]
+    sets = _bidding_sets(episodes)
+    assert sets["partner"] == {"searched"}
+    assert sets["pick"] == sets["bury"] == {"retention"}
+    calls = [
+        e
+        for ep in episodes
+        for e in ep
+        if e["kind"] == "action" and e["distill_set"] == "searched"
+    ]
+    for call in calls:
+        assert len(call["search_q"]) == len(call["valid_actions"])
+
+
+def test_jack_of_diamonds_calls_are_never_searched():
+    agent = fresh_agent()
+    worker_state(agent, search_calls=True)
+    episodes = [
+        ep for i in range(8) for ep in play_corpus_game((i, PARTNER_BY_JD))["episodes"]
+    ]
+    assert _bidding_sets(episodes)["partner"] == {"retention"}
+
+
+def test_calls_are_retention_without_the_flag():
+    agent = fresh_agent()
+    episodes = [ep for i in range(8) for ep in generate_game(agent, i)["episodes"]]
+    assert _bidding_sets(episodes)["partner"] == {"retention"}

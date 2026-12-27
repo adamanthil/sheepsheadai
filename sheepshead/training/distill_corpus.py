@@ -7,13 +7,14 @@ episode streams) and searches a schedule of PLAY decisions with the ISMCTS
 committee (``CommitteeConfig``). Every row carries a partition label the
 projection reads (``policy_iteration.py``):
 
-  searched   a play node the committee searched and returned root
-             statistics for. The row stores the pooled evidence; the
-             target is built from it in the target stage.
-  retention  search does not speak there: the bidding heads
-             (pick/partner/bury, ALONE declaration included), and leaster
-             play unless ``--search-leasters`` — anchored to theta_k's
-             act-time policy. Alone-game PLAY is searched (the 1v4
+  searched   a play node, or with ``--search-calls`` a called-ace picker's
+             call, the committee searched and returned root statistics
+             for. The row stores the pooled evidence; the target is built
+             from it in the target stage.
+  retention  search does not speak there: the other bidding decisions
+             (pick, bury, the jack-of-diamonds partner choice), and
+             leaster play unless ``--search-leasters`` — anchored to
+             theta_k's act-time policy. Alone-game PLAY is searched (the 1v4
              determinization has no hidden-partner uncertainty).
   none       eligible-but-unsearched play (the p-schedule passed it
              over), forced nodes, committee failures: no policy loss,
@@ -43,6 +44,12 @@ the oracle is no more accurate than the limited critic and a playout is
 cheaper than evaluating it, so leaster labels do not depend on the oracle.
 Without the flag a leaster row is held to theta_k and nothing rewards
 improving it.
+
+Call search (``--search-calls``; Suit_Bias_202612 section 7): every
+called-ace call with a choice in it (ALONE included) is searched at
+``--iters``, outside the play schedule below. The other bidding decisions
+stay retention rows: search gained nothing on picks and the
+jack-of-diamonds choice, and chose worse buries than the policy.
 
 The search schedule (§20.10): leads at ``p_base * boost_lead`` (clipped
 to ``p_max``), follows at ``p_base``; a nonzero floor keeps every eligible
@@ -123,6 +130,7 @@ class CorpusArgs:
     p_min: float = 0.05
     p_max: float = 0.25
     search_leasters: bool = False
+    search_calls: bool = False
     node_telemetry: str | None = None
     resume: bool = False
     routed_encoder: str | None = None
@@ -293,11 +301,6 @@ def clear_worker_state() -> None:
     _W.clear()
 
 
-def acting_agent():
-    """The frozen policy this process's state was built around."""
-    return _W["agent"]
-
-
 def parse_iters_schedule(spec) -> dict:
     """``"t0-lead:1024,t1-lead:512"`` -> ``{(0, True): 1024, (1, True): 512}``,
     keyed by (trick, is_lead). Empty/None -> {} (every node at --iters)."""
@@ -408,6 +411,7 @@ def play_corpus_game(task: tuple) -> dict:
     game, det_rng = corpus_game(int(init_args["seed"]), game_idx, mode)
     collect_oracle = bool(init_args["collect_oracle"])
     search_leasters = bool(init_args.get("search_leasters", False))
+    search_calls = bool(init_args.get("search_calls", False))
     agent.reset_recurrent_state()
 
     seat_transitions: dict[int, list] = {pos: [] for pos in range(1, 6)}
@@ -442,12 +446,16 @@ def play_corpus_game(task: tuple) -> dict:
             searchable_play = head == "play" and (
                 search_leasters or not game.is_leaster
             )
-            if not searchable_play:
+            searchable_call = (
+                search_calls and head == "partner" and mode == PARTNER_BY_CALLED_ACE
+            )
+            if not (searchable_play or searchable_call):
                 dset = "retention"
             else:
-                if game.alone_called or game.is_leaster:
+                if searchable_call or game.alone_called or game.is_leaster:
                     is_lead, cs_elig = (
-                        all(c == "" for c in game.history[game.current_trick]),
+                        searchable_play
+                        and all(c == "" for c in game.history[game.current_trick]),
                         False,
                     )
                 else:
@@ -466,15 +474,20 @@ def play_corpus_game(task: tuple) -> dict:
                         if ACTIONS[a - 1].startswith("PLAY ")
                         and is_called_suit_fail(ACTIONS[a - 1][5:], called)
                     ]
-                p = schedule_p(
-                    is_lead,
-                    cs_elig,
-                    p_base=float(init_args["p_base"]),
-                    boost_lead=float(init_args["boost_lead"]),
-                    boost_cs=float(init_args["boost_cs"]),
-                    p_min=float(init_args["p_min"]),
-                    p_max=float(init_args["p_max"]),
-                )
+                if searchable_call:
+                    p, teacher, budget = 1.0, _W["teacher"], None
+                else:
+                    p = schedule_p(
+                        is_lead,
+                        cs_elig,
+                        p_base=float(init_args["p_base"]),
+                        boost_lead=float(init_args["boost_lead"]),
+                        boost_cs=float(init_args["boost_cs"]),
+                        p_min=float(init_args["p_min"]),
+                        p_max=float(init_args["p_max"]),
+                    )
+                    teacher = teacher_for_node(game.current_trick, is_lead)
+                    budget = budget_for_node(game.current_trick, is_lead)
                 if det_rng.random() < p:
                     counts[cls]["searched"] += 1
                     summary, (top_pair, pair_diffs) = search_node(
@@ -483,7 +496,7 @@ def play_corpus_game(task: tuple) -> dict:
                         valid_actions,
                         forced_public,
                         det_rng,
-                        teacher=teacher_for_node(game.current_trick, is_lead),
+                        teacher=teacher,
                         d_rollout=(LEASTER_D_ROLLOUT if game.is_leaster else None),
                     )
                     if summary is None:
@@ -498,10 +511,7 @@ def play_corpus_game(task: tuple) -> dict:
                         {
                             "game": game_idx,
                             "class": cls,
-                            "iters": int(
-                                budget_for_node(game.current_trick, is_lead)
-                                or init_args["iters"]
-                            ),
+                            "iters": int(budget or init_args["iters"]),
                             "n_valid": len(valid_actions),
                             "w": summary.w if summary else None,
                             "gap": summary.gap if summary else None,
@@ -730,6 +740,13 @@ def build_parser() -> argparse.ArgumentParser:
         "Sheepshead_2.0_Plan_202611 section 4)",
     )
     ap.add_argument(
+        "--search-calls",
+        action="store_true",
+        default=default_of(CorpusArgs, "search_calls"),
+        help="search the picker's call in called-ace games too; without it "
+        "the call is a retention row",
+    )
+    ap.add_argument(
         "--node-telemetry", default=default_of(CorpusArgs, "node_telemetry")
     )
     ap.add_argument(
@@ -802,6 +819,7 @@ def main(argv=None) -> int:
         "p_max": args.p_max,
         "routed_encoder": args.routed_encoder,
         "search_leasters": args.search_leasters,
+        "search_calls": args.search_calls,
         "play_weight_exponent": args.play_weight_exponent,
         "pool_ess_fraction": args.pool_ess_fraction,
         "pool_max_worlds": args.pool_max_worlds,

@@ -10,7 +10,8 @@ early warnings, shown in the program's status and report.
              says whether the last update helped. The rows are positions
              P_in's own play reached, so the comparison is on P_in's
              ground; its standard error is clustered by game, the unit the
-             rows come in.
+             rows come in. Searched calls are read as a group of their own
+             (``calls``); every other group is plays.
   sharpness  After the update, P_out against P_in on the same chunk: the
              entropy of P_out and of the targets on the searched rows and
              KL(P_out || P_in), overall and on the called trick, and
@@ -130,8 +131,17 @@ def policy_rows(
     return out
 
 
-def _searched(ev: dict) -> bool:
+def _targeted(ev: dict) -> bool:
     return ev.get("distill_set") == "targeted"
+
+
+def _searched(ev: dict) -> bool:
+    """A searched play."""
+    return _targeted(ev) and infer_head(ev["valid_actions"]) == "play"
+
+
+def _searched_call(ev: dict) -> bool:
+    return _targeted(ev) and infer_head(ev["valid_actions"]) == "partner"
 
 
 def _retention(ev: dict) -> bool:
@@ -265,13 +275,18 @@ def clustered_mean(values: list[float], clusters: list[int]) -> dict:
 def check(targeted: str, policy: str, previous: str | None) -> dict:
     episodes, games = _flatten(targeted)
     rows = list(_rows(episodes, games, _searched))
+    calls = list(_rows(episodes, games, _searched_call))
     policies = {"in": policy} | ({"prev": previous} if previous else {})
     read = {
-        name: policy_rows(ckpt, episodes, _searched) for name, ckpt in policies.items()
+        name: policy_rows(ckpt, episodes, _targeted) for name, ckpt in policies.items()
     }
     out: dict = {"policies": policies, "rows": len(rows)}
-    for group, member in (("all", lambda ev: True), (CALLED_TRICK, _called)):
-        chosen = [(key, game, ev) for key, game, ev in rows if member(ev)]
+    called_trick = [row for row in rows if _called(row[2])]
+    for group, chosen in (
+        ("all", rows),
+        (CALLED_TRICK, called_trick),
+        ("calls", calls),
+    ):
         stats = {}
         for name in policies:
             values = [
@@ -303,16 +318,21 @@ def sharpness(
 ) -> dict:
     episodes, games = _flatten(targeted)
     searched = list(_rows(episodes, games, _searched))
+    calls = list(_rows(episodes, games, _searched_call))
     retained = list(_rows(episodes, games, _retention))
 
     def either(ev: dict) -> bool:
-        return _searched(ev) or _retention(ev)
+        return _targeted(ev) or _retention(ev)
 
     p_in = policy_rows(policy_in, episodes, either)
     p_out = policy_rows(policy_out, episodes, either)
     out: dict = {"policies": {"in": policy_in, "out": policy_out, "theta0": theta0}}
-    for group, member in (("all", lambda ev: True), (CALLED_TRICK, _called)):
-        chosen = [(key, game, ev) for key, game, ev in searched if member(ev)]
+    called_trick = [row for row in searched if _called(row[2])]
+    for group, chosen in (
+        ("all", searched),
+        (CALLED_TRICK, called_trick),
+        ("calls", calls),
+    ):
         out[group] = {
             "rows": len(chosen),
             "entropy_out": _mean(entropy(p_out[key]) for key, _, _ in chosen),
