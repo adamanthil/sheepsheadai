@@ -1105,7 +1105,7 @@ class Program(ProgramRun):
             )
         self._save_state()
         # The leaster rule (operator, 2026-11-22): leaster play must not
-        # fall behind theta_k; and at iteration 1, the play-only tripwire.
+        # fall behind theta_k; and at iteration 1, the searched-only tripwire.
         leaster = cert["h2h"].get("leaster") or {}
         if leaster.get("n") and leaster.get("se"):
             self._tripwire(
@@ -1117,12 +1117,12 @@ class Program(ProgramRun):
                 why=f"more than {self.cfg.gates.leaster_edge_se:g} SE negative",
             )
         if k == 1:
-            play_only = cert.get("routed", {}).get("play_only")
+            searched = cert.get("routed", {}).get("searched_only")
             self._tripwire(
-                "iter1_play_only",
-                play_only["edge"] if play_only else None,
-                self.cfg.gates.iter1_play_only_min,
-                "iteration-1 play-only gain",
+                "iter1_searched_only",
+                searched["edge"] if searched else None,
+                self.cfg.gates.iter1_searched_only_min,
+                "iteration-1 gain from searched decisions",
             )
         self._check_stop(k, "cert")
         theta_next = self.run_bidding_phase(k, candidate, it_dir, rec)
@@ -1503,7 +1503,7 @@ class Program(ProgramRun):
                 f"new game ({pi.first_update_passes} for the first update) @ {pi.lr:g} "
                 f"{pi.lr_schedule}, q_weight {pi.q_weight:g}, lambda_ret {pi.lambda_ret:g}"
                 + (", fail suits renamed at every draw" if pi.rename_suits else ""),
-                f"stop: play-only gain < {pi.stop_se_multiple:g} SE for "
+                f"stop: searched-only gain < {pi.stop_se_multiple:g} SE for "
                 f"{pi.stop_flat_iterations} iterations, cap {pi.max_iterations}",
             )
             theta = self.run_policy_iteration(theta_0)
@@ -1569,15 +1569,16 @@ def parse_args(argv=None) -> argparse.Namespace:
 
 def _check_summary(check: dict) -> dict:
     """What the state keeps of an update's check: each group's means, and
-    each void-follow class's (a check.json from before those were read has
-    none)."""
+    each void-follow class's (a check.json from before those or the called
+    suit were read has none)."""
     out = {
         group: {name: stats.get("mean") for name, stats in check[group].items()}
         | {
             "in_minus_prev_se": check[group].get("in_minus_prev", {}).get("se"),
             "rows": check[group]["in"]["rows"],
         }
-        for group in ("all", "called_trick")
+        for group in ("all", "called_trick", "called_suit")
+        if group in check
     }
     if "void_follows" in check:
         out["void_follows"] = {

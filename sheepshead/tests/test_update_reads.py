@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 import torch
 
+from sheepshead.game import ACTION_IDS
 from sheepshead.rl.corpus_rows import TARGETED_SUBDIR
 from sheepshead.tests.distill_test_helpers import (
     as_targeted,
@@ -53,6 +54,17 @@ def test_the_check_reads_each_policy_and_their_paired_difference(tmp_path):
     assert same["all"]["in"]["games"] == 4
     alone = ur.check(targeted, ckpt, None)
     assert "prev" not in alone["all"] and "in_minus_prev" not in alone["all"]
+
+
+def test_the_called_suit_miss_leaves_going_alone_out():
+    aces = [ACTION_IDS[f"CALL A{suit}"] for suit in "CS"]
+    order = sorted([ACTION_IDS["ALONE"], *aces])
+    q = {ACTION_IDS["ALONE"]: -1.0, aces[0]: 0.2, aces[1]: 0.1}
+    ev = {"valid_actions": set(order), "search_q": [q[a] for a in order]}
+    for alone in (0.0, 0.6):
+        p = {ACTION_IDS["ALONE"]: alone, **dict.fromkeys(aces, (1 - alone) / 2)}
+        got = ur.called_suit_miss(np.array([p[a] for a in order]), ev)
+        assert got == pytest.approx(ur.SCORE_PER_Q * 0.05)
 
 
 def test_sharpness_of_an_unchanged_policy_is_zero_kl(tmp_path):
