@@ -292,8 +292,61 @@ update 5 and 75% and 74% at update 6 (two seeds), against 70–76% and 77–80%.
 from θ₁'s strong favorites in the targets: they prefer the low suit 58% of the time instead of 67%.
 Later updates are labeled by a network that has lost those favorites, so it should shrink.
 
-**Limits.** The labels are all θ₁'s, plays do not improve alongside, and a real update takes many
-more and smaller steps than 740.
+**Limits.** The labels are all θ₁'s, and plays do not improve alongside. The simulated updates also
+took 740 large steps, where a real later update takes about 21,900 small ones with about 3 searched
+calls in each. So neither the pace here nor "never learned" for mixed averaging is settled for the
+real trainer. 7.9 is its first update.
+
+### 7.9 One update in the real trainer
+
+Branch `call-labels` (`e466abec`) makes four changes to 2.1: called-ace calls are searched, targets
+are measured from the best option (cap 16), searched bidding has its own average, and each game is
+drawn under a random suit naming. Three versions each repeated 2.1's first update: θ₀, iteration 1's
+saved games, 10 passes, one seed each. The games' 3,084 called-ace deals had their calls searched
+afterwards.
+
+| | Relabeling only | All four | All four, calls averaged with plays |
+|---|---|---|---|
+| Head-to-head against 2.1's update, score per 100 deals | −0.1 ± 0.4 | **+1.4 ± 0.4** | **+1.9 ± 0.4** |
+| Only its bidding | −0.1 ± 0.3 | +1.8 ± 0.4 | +1.7 ± 0.4 |
+| Only its plays | −0.2 ± 0.3 | −0.6 ± 0.3 | −0.0 ± 0.3 |
+| Goes alone, % of picks (2.1's update 18.4) | 18.3 | 15.4 | 15.6 |
+| Battery total (2.1's update 4.65) | 4.54 | 4.61 | 4.51 |
+| Low card's suit over the 10 or King's, % (2.1's update 50.2) | 50.0 | 50.3 | 50.1 |
+
+Head-to-heads are 8,000 deals per partner mode, ± one standard error. The runs differ only by seed
+noise and the listed change, but one seed each cannot separate small differences.
+
+**The gain is going alone less, not choosing the suit better.** On all 319 held-out searched calls,
+averaged over the six suit names, by the search's own scores:
+
+| | θ₀ | Relabeling only | All four | Calls averaged with plays |
+|---|---|---|---|---|
+| Score missed per call | 0.395 | 0.394 | 0.207 | 0.212 |
+| From alone or call (319) | 0.206 | 0.207 | **0.021** | **0.025** |
+| From which suit, once calling (185) | 0.381 | 0.377 | 0.377 | 0.377 |
+| Goes alone where search would call, % (272) | 14.5 | 14.5 | 2.8 | 3.0 |
+| Goes alone where search would too, % (47) | 96.7 | 96.9 | 91.3 | 90.2 |
+| Low suit over the lone 10 or King's, % (43) | 50.3 | 49.7 | 49.6 | 49.8 |
+
+- **Which suit to call has not started to move.** 7.8 expected about 52% after the first update, so
+  this neither confirms nor rules out that later updates teach it.
+- **The labels do carry the lesson.** Search scores the low suit +0.54 ± 0.17 above the 10 or
+  King's on those 43 hands.
+- **Whether calls need their own average is still open.** Alone or call is learned equally well
+  either way; 7.8's difference was in the suit choice, which neither version has learned yet.
+
+**Relabeling removes most of the suit habit in one update and costs plays nothing measurable.**
+Probability moved by suit names on 250 held-out games:
+
+| Decision | θ₀ | 2.1's update | Relabeling only | All four |
+|---|---|---|---|---|
+| Call | 23.3% | 23.4% | 1.6% | 3.1% |
+| Bury | 12.8% | 12.7% | 1.5% | 1.5% |
+| Play | 3.2% | 3.1% | 1.9% | 2.0% |
+
+Averaged over names, picks, buries and the jack of diamonds choice stayed close to θ₀ in every
+version.
 
 Code: branch `call-labels` (`2c0a7113`, the labeling stage and its tests). The training and
 play-out scripts are scratch in that worktree's `runs/call_labels/` (git-ignored).
