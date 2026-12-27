@@ -1,11 +1,16 @@
 # Fail-Suit Bias in Calls and Buries (December 2026)
 
-**Status (2026-12-26): findings recorded; the plan in §5 is a draft, nothing in it is
-approved or scheduled.** The live 2.1 run is not affected.
+**Status (2026-12-26, night): fixed on a test copy of 2.1 θ₁ by letting search teach the
+call (§7).** In real play-outs the new calls score +5.8 to +7.8 per 100 called-ace hands
+picked. Certification is running. 2.1 is paused, and nothing here is in a training recipe yet.
 
 **1.1 and 2.1 choose which suit to call almost entirely by the suit's name, not by what
 the picker holds in it.** This is predictable, and it costs score. The likely cause is
 that the call scorer cannot see the holding. More entropy alone should not fix it.
+
+**Correction (§6, §7).** The main cause is the training signal. The hand summary barely shows
+the holding because noisy game scores never taught it to. The same network learns it from
+search's comparisons, provided the whole network trains.
 
 "Score" is game score, never card points. ± is one standard error.
 
@@ -74,7 +79,7 @@ callable:
   the summary, so the call scorer can only reweight what is already there.
 - **Not tested:** the oracle critic used in training, and a nonlinear readout.
 
-## 5. Draft plan
+## 5. First plan: a new call scorer (replaced by §7)
 
 **The change to test: a call scorer that sees the suit's cards.** Score each callable ace
 from the hand summary plus the tokens of the cards held in that suit, with the same weights
@@ -102,3 +107,100 @@ identically at first. The bidding phase can train it with the encoder frozen.
 Running arms beside the live run would slow it, so they should be short or wait for a gap.
 
 Scripts and data: `runs/suit_bias_202612/` (git-ignored).
+
+## 6. What the call scorer tests showed
+
+Three of these arms ran, for 50,000 games each: the current scorer stayed at 50%, one with
+attention to the hand ended at 50.1% (it could not have worked), and one that sees each suit's
+cards and starts without a favorite reached 51.6%, under the bar of 53% set in advance.
+Tables and the scratch tests that moved the diagnosis are in
+[the 3.0 plan](Sheepshead_3.0_Plan_202612.md), §2 and §6.
+
+## 7. Search teaches the call
+
+### 7.1 Where search has something to teach
+
+Policy iteration searches plays and holds every bidding decision to the policy. To see where
+that leaves score behind, each decision of 2.1 θ₁ was searched twice at 256 iterations. One
+search picks, the other scores that pick against the policy, so luck earns nothing.
+
+| Decision | Decisions | Gain from search's choice, score per decision |
+|---|---|---|
+| Pick or pass | 872 | +0.014 ± 0.008 |
+| **Call or alone, called ace** | 276 | **+0.065 ± 0.022** |
+| Partner or alone, jack of diamonds | 290 | −0.001 ± 0.006 |
+| First bury card | 566 | −0.33 ± 0.04 |
+| Second bury card | 566 | −0.26 ± 0.03 |
+
+- **Only the called-ace call has something to learn from search.** Picks and jack of diamonds
+  decisions can stay with PPO.
+- **Search picks worse buries than θ₁ does,** so bury labels would do harm at this budget.
+- **Limit:** the judge is θ₁'s own search, so errors shared by its policy and critic don't show.
+
+The blunder battery now takes this read with `run --search` (branch `unified-battery`).
+
+### 7.2 Method
+
+- **Labels.** θ₁ bids 27,000 called-ace deals, search reads each call at 256 iterations, and the
+  hand stops there: 23,927 labels in 49 minutes on 8 workers. 1,902 of them are the hands of §3,
+  where search puts the low suit +0.32 ± 0.02 ahead and prefers it 69% of the time.
+- **Six namings.** Each label trains under all six namings of the fail suits. The prior in the
+  target is θ₁'s policy averaged over them, so the target has no favorite suit.
+- **Loss.** Policy iteration's: cross-entropy to the target plus the expected miss, learning
+  rate 1e-4 on a cosine, 512 calls a step, 4,000 steps (23 minutes).
+- **Everything else is held** to what θ₁ did in 2,000 of its own games: picks, buries, plays and
+  jack of diamonds decisions, at the usual weight of 10.
+
+**A flaw in the target, found on the way.** The target pushes each action by its search value
+relative to the *average* action, capped at 8 on either side. Going alone is usually so much
+worse that both calls hit the upper cap in about 40% of the hands of §3, which erases the
+difference between them: the target preferred the low suit 57% of the time instead of 67%.
+Measuring from the *best* action with a cap of 16 fixes it. Among searched plays only 1.0% have
+two cards at the cap, so 2.1's play training is barely affected. The first runs used the flawed
+target and are not reported below.
+
+### 7.3 Results
+
+One training seed each. "With the head" adds a layer, used only in training, that predicts from
+the hand summary how many fail cards and card points the picker holds in each suit.
+
+| | θ₁ | Call head only | Whole network | Whole network, with the head |
+|---|---|---|---|---|
+| Low suit is the top choice, 206 held-out hands | 50% | 53% | 91% | **98%** |
+| Low suit, average probability | 50% | 50% | 70% | **80%** |
+| Low suit, battery's 400 hands, table sampling | 49.9% | – | 83.4% | **96.5%** |
+| Score missed per call, by search | 0.207 | 0.188 | 0.161 | **0.148** |
+| Alone, called ace (the labels ask for 13.9%) | 11.6% | 14.5% | 14.3% | 14.4% |
+| Called suit by name: H over C, H over S, S over C (want 50) | 97, 43, 92 | – | 54, 50, 62 | 51, 49, 51 |
+| Battery, wrong suit called, score per 100 called-ace deals | 2.29 | – | 0.76 | **0.16** |
+| Battery, play mistakes, score per 100 deals | 4.65 | – | 4.67 | 4.63 |
+
+**Real play-outs, without search.** New called-ace deals, 68,688 hands θ₁ picked. Where a version
+calls differently from θ₁, the hand is played both ways on the same deal, θ₁ in every seat on its
+top choices:
+
+| Version | Calls changed | Per changed call | Per 100 hands picked |
+|---|---|---|---|
+| Call head only | 33% | +0.06 ± 0.03 | +1.9 ± 1.0 |
+| Whole network | 31% | +0.19 ± 0.03 | **+5.8 ± 1.0** |
+| Whole network, with the head | 32% | +0.24 ± 0.03 | **+7.8 ± 1.0** |
+
+- **It works, and the whole network has to train.** Training the call head alone never learns
+  which suit to call: changing one ace for another gains it +0.04 ± 0.03. Its small gain is
+  mostly from going alone more.
+- **The head helps but isn't needed:** +2.0 ± 0.6 per 100 hands over the plain version, and it
+  starts learning sooner (64% against 51% at step 1,000).
+- **Nothing else moved much.** Divergence from θ₁ ended at 0.004 or less on picks, buries and
+  plays, and 0.008 or less on jack of diamonds decisions. The battery's play mistakes are flat.
+
+**Limits.** One seed per version. The gain is for the picker's side on called-ace hands, so
+overall strength moves less. Whether it lasts through later iterations is untested.
+
+### 7.4 Still to come
+
+Certification of both versions, including head to head against θ₁, then the search read of 7.1 on
+1.1, θ₀, θ₁ and both versions. If this goes into policy iteration, that run is **2.2** (operator,
+2026-12-26); 3.0 stays the name for a run from scratch.
+
+Code: branch `call-labels` (`2c0a7113`, the labeling stage and its tests). The training and
+play-out scripts are scratch in that worktree's `runs/call_labels/` (git-ignored).

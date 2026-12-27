@@ -6,6 +6,10 @@ design, and that a restart alone would not fix it. **2.1's own search already pr
 right call (§6.5), so the proposal is to let search teach calls and try that on 2.1 first
 (§10).** 2.1 is paused in iteration 2.
 
+**Update, same night: that worked** ([suit bias notebook](Suit_Bias_202612.md), §7). 2.0's network
+learned the call from search labels, so calls are no longer a reason to restart from scratch.
+A policy iteration run with search-taught calls would be 2.2.
+
 **3.0 is a full training run from scratch with one change to the network: the cards a
 picker can call become tokens in the main attention layers, and calls are scored the way
 buries and plays are.** The rules, the training phases and 2.1's policy iteration recipe
@@ -366,7 +370,8 @@ Open:
 
 ## 10. Proposal: let search teach calls
 
-Not approved. It needs no new network and no restart.
+**Done on 2026-12-26 through step 3's battery reads, and it worked:** results in the
+[suit bias notebook](Suit_Bias_202612.md), §7. Step 4 is not approved.
 
 1. **Label calls with search on 2.1 θ₁.** Deal hands, let the policy bid, search each call,
    and stop there. About 25,000 searches at 256 iterations is roughly an hour on 8 workers,
@@ -385,6 +390,8 @@ search-taught calls as well.
 
 ## Log
 
+- **2026-12-26, night:** The operator approved the test in §10. Search labels taught 2.1 θ₁ the
+  call: +5.8 to +7.8 score per 100 called-ace hands picked, in play-outs.
 - **2026-12-26, evening:** Network built (`1390b5c5`). The scratch tests moved the diagnosis
   from the design to the training signal, and search was found to prefer the right call.
   §10 proposes acting there before any restart.
