@@ -1027,38 +1027,12 @@ class Program(ProgramRun):
         earlier = order[max(0, len(order) - (pi.window_updates() - 1)) :]
         held = os.path.join(self.paths.update_dir(1, 1), "holdout_games.json")
         return stages.Window(
-            replay=[self._window_chunk(kk, jj) for kk, jj in earlier],
+            replay=[
+                os.path.join(self.paths.update_dir(kk, jj), TARGETED_SUBDIR)
+                for kk, jj in earlier
+            ],
             exclude=[held] if (1, 1) in earlier and os.path.exists(held) else [],
         )
-
-    def _window_chunk(self, k: int, j: int) -> str:
-        """The targeted corpus later windows train on for update (k, j): its
-        own, or the one ``window_substitutes`` names, which must hold the
-        same games by the same player."""
-        own = os.path.join(self.paths.update_dir(k, j), TARGETED_SUBDIR)
-        named = self.cfg.policy_iteration.window_substitutes.get(f"{k}.{j}")
-        if named is None:
-            return own
-        made = []
-        for chunk in (own, named):
-            manifest = os.path.join(chunk, "manifest.json")
-            if not os.path.exists(manifest):
-                raise NeedsReview(f"iter {k} update {j}: {chunk} has no targets")
-            with open(manifest) as f:
-                m = json.load(f)
-            made.append(
-                {
-                    "player": m.get("ckpt_sha256_16"),
-                    "seed": m.get("config", {}).get("seed"),
-                    "games": m.get("kept_games"),
-                }
-            )
-        if made[0] != made[1]:
-            raise NeedsReview(
-                f"iter {k} update {j}: the window substitute {named} holds "
-                f"{made[1]}, not the update's {made[0]}"
-            )
-        return named
 
     def _check_corpus_seed(self, k: int, j: int, seed: int, corpus_dir: str) -> None:
         """Every update deals games of its own: refuse ``seed`` when another
@@ -1142,9 +1116,7 @@ class Program(ProgramRun):
                 f"{leaster['se']:.4f}, in SE",
                 why=f"more than {self.cfg.gates.leaster_edge_se:g} SE negative",
             )
-        # An iteration certified under recipe 2.1 read the play-only route,
-        # which was all its search taught.
-        if k == 1 and "iter1_play_only" not in self.state.get("tripwires", {}):
+        if k == 1:
             searched = cert.get("routed", {}).get("searched_only")
             self._tripwire(
                 "iter1_searched_only",

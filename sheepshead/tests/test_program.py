@@ -1150,30 +1150,6 @@ def test_the_window_holds_whole_updates_in_run_order(tmp_path, monkeypatch):
     assert len(replay) == 11 and replay[0] == (2, 2) and exclude == []
 
 
-def test_a_substitute_stands_in_only_in_later_windows(tmp_path, monkeypatch):
-    """The relabeled copy replaces iteration 1's chunk in the window, its
-    held-out games still left out; a copy of other games is a review."""
-    p = _program(tmp_path, monkeypatch)
-    own = os.path.join(p.paths.update_dir(1, 1), "targeted")
-    copy = str(tmp_path / "relabeled")
-    made = {"ckpt_sha256_16": "abc", "config": {"seed": 7}, "kept_games": 100}
-    for path in (own, copy):
-        os.makedirs(path, exist_ok=True)
-        with open(os.path.join(path, "manifest.json"), "w") as f:
-            json.dump(made, f)
-    held = os.path.join(p.paths.update_dir(1, 1), "holdout_games.json")
-    with open(held, "w") as f:
-        json.dump({"games": [0]}, f)
-    p.cfg.policy_iteration.window_substitutes = {"1.1": copy}
-    window = p._window(2, 1)
-    assert window.replay == [copy] and window.exclude == [held]
-    assert p._window(1, 1).replay == []
-    with open(os.path.join(copy, "manifest.json"), "w") as f:
-        json.dump(made | {"config": {"seed": 8}}, f)
-    with pytest.raises(NeedsReview, match="holds .*not the update's"):
-        p._window(2, 1)
-
-
 def test_the_smoke_window_covers_replay_and_leaving(tmp_path, monkeypatch):
     p = _program(tmp_path, monkeypatch, ProgramConfig.smoke_config("s"))
     assert p.cfg.policy_iteration.window_updates() == 2
