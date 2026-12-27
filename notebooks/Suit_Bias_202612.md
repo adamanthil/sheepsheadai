@@ -2,7 +2,7 @@
 
 **Status (2026-12-26, night): fixed on a test copy of 2.1 θ₁ by letting search teach the
 call (§7).** In real play-outs the new calls score +5.8 to +7.8 per 100 called-ace hands
-picked. Certification is running. 2.1 is paused, and nothing here is in a training recipe yet.
+picked. Both versions tested pass certification. 2.1 is paused, and nothing here is in a training recipe yet.
 
 **1.1 and 2.1 choose which suit to call almost entirely by the suit's name, not by what
 the picker holds in it.** This is predictable, and it costs score. The likely cause is
@@ -198,15 +198,24 @@ overall strength moves less. Whether it lasts through later iterations is untest
 
 ### 7.4 Certification
 
-Whole network with the head against θ₁, 8,000 deals: **pass, +0.0086 ± 0.0033 score per deal**
-(+0.0177 in called-ace games, −0.0004 in jack of diamonds games). That is where the gain should
-be and where it should not. The convention, pick and leaster rates hold; going alone rises from
-10.2% to 11.6%. For scale, all of iteration 1's play training gained +0.043.
+Both versions pass against θ₁, over 8,000 deals each. Edge in score per deal:
+
+| Version | Overall | Called ace | Jack of diamonds | Leasters |
+|---|---|---|---|---|
+| Whole network | **+0.0083 ± 0.0032** | +0.0135 | +0.0031 | −0.0194 ± 0.0079 |
+| Whole network, with the head | **+0.0086 ± 0.0033** | +0.0177 | −0.0004 | −0.0008 ± 0.0084 |
+
+- **Head to head cannot tell the two versions apart.** The play-outs of 7.3 can: they compare
+  only the changed calls, on many more hands.
+- **The gain is mostly in called-ace games,** where it should be.
+- **One thing to watch:** the plain version lost ground in leasters, 2.5 standard errors. The
+  version with the head did not. It may be chance, as one of several reads.
+- The convention, pick and leaster rates hold. Going alone rises from 10.2% to 11.5% and 11.6%.
+- For scale, all of iteration 1's play training gained +0.043.
 
 ### 7.5 Still to come
 
-Certification of the version without the head, then the search read of 7.1 on 1.1, θ₀, θ₁ and
-both versions. If this goes into policy iteration, that run is **2.2** (operator,
+The search read of 7.1 on 1.1, θ₀, θ₁ and both versions. If this goes into policy iteration, that run is **2.2** (operator,
 2026-12-26); 3.0 stays the name for a run from scratch.
 
 Code: branch `call-labels` (`2c0a7113`, the labeling stage and its tests). The training and
