@@ -258,6 +258,12 @@ class PolicyIterationConfig:
     # The operator may replace it with an eta tuned per iteration.
     eta: float = 0.014
 
+    # Targeted corpora that stand in for an update's own in later training
+    # windows, by "iteration.update": the same games by the same player,
+    # labeled again (a recipe that searches decisions the first pass did
+    # not). The update's own files stay the record of what it trained on.
+    window_substitutes: dict[str, str] = field(default_factory=dict)
+
     def updates_in(self, k: int) -> int:
         """How many updates iteration ``k`` runs."""
         return self.first_iteration_updates if k == 1 else self.updates_per_iteration
