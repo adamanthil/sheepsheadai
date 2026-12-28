@@ -201,6 +201,9 @@ class CardReasoningEncoder(nn.Module):
         # Feature/memory width; pool widths scale with it (256 -> 64/64/32/32,
         # matching the historical constants exactly).
         self.d_model = int(d_model)
+        # Width of the recurrent state carried between decisions: the
+        # memory GRU's d_model unless a subclass carries more beside it.
+        self.state_size = self.d_model
         pool_big = self.d_model // 4
         pool_small = self.d_model // 8
 
@@ -470,7 +473,7 @@ class CardReasoningEncoder(nn.Module):
         Args:
             batch: List of observation dicts (``observation_for(player, agent)``:
                 get_state_dict plus the picker memory for legacy layouts)
-            memory_in: (B, 256) previous memory state, or None to use zeros
+            memory_in: (B, state_size) previous memory state, or None to use zeros
             device: Target device
 
         Returns:
@@ -573,7 +576,7 @@ class CardReasoningEncoder(nn.Module):
         # Initialize memory if not provided
         if memory_in is None:
             memory_in = torch.zeros(
-                (B, self.d_model), dtype=torch.float32, device=device
+                (B, self.state_size), dtype=torch.float32, device=device
             )
         elif device is not None:
             memory_in = memory_in.to(device)
@@ -800,7 +803,7 @@ class CardReasoningEncoder(nn.Module):
 
         Args:
             sequences: List of B sequences, each a list of observation dicts
-            memory_in: (B, 256) initial memory state, or None for zeros
+            memory_in: (B, state_size) initial memory state, or None for zeros
             device: Target device
 
         Returns:
@@ -829,7 +832,7 @@ class CardReasoningEncoder(nn.Module):
         # Initialize memory
         if memory_in is None:
             memory_state = torch.zeros(
-                (B, self.d_model), dtype=torch.float32, device=device
+                (B, self.state_size), dtype=torch.float32, device=device
             )
         else:
             memory_state = memory_in.to(device) if device is not None else memory_in

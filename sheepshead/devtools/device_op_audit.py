@@ -245,7 +245,7 @@ def path_batched_inference(agent, states, valid_lists, device, batch: int) -> No
     """Batched encode + masked actor forward + critic -- the shape the ISMCTS
     committee runs (mirrors ismcts._encode_seat_batched / _masked_actor_probs)."""
     states, valid_lists = states[:batch], valid_lists[:batch]
-    memory = torch.zeros((len(states), agent.encoder.d_model), device=device)
+    memory = torch.zeros((len(states), agent.state_size), device=device)
     with torch.no_grad():
         encoded = agent.encoder.encode_batch(states, memory_in=memory, device=device)
         masks = torch.stack(

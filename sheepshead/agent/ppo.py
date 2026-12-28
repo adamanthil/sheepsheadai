@@ -265,8 +265,9 @@ class PPOAgent:
 
         # Encoder with memory
         self.encoder = spec.build_encoder().to(device)
-        # Dict-based encoder → fixed d_model-wide features/memory (256 default)
-        self.state_size = int(self.encoder.d_model)
+        # The recurrent state carried between decisions, as the encoder sizes
+        # it (its d_model unless it carries more beside the memory GRU's).
+        self.state_size = int(self.encoder.state_size)
 
         # Per-player memory tracking
         self._player_memories = {}
@@ -421,7 +422,7 @@ class PPOAgent:
     ) -> torch.Tensor:
         """Return the recurrent memory vector for a player, or a zero vector if unset.
 
-        The returned tensor is (256,) on the requested device.
+        The returned tensor is (state_size,) on the requested device.
         """
         target_device = (
             device
