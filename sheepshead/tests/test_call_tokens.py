@@ -1,17 +1,18 @@
 """The call tokens of perceiver-recall-v3 (Sheepshead_3.0_Plan_202612
-section 3): which cards sit in them and when, that a pointer over them is
-what scores the calls, and that nothing else changed."""
+sections 3.1-3.2): which cards sit in them and when, and that a pointer over
+them is what scores the calls."""
 
 import pytest
 import torch
 
 from sheepshead.agent.architectures.encoders import (
-    CallTokenEncoder,
+    SuitSymmetricEncoder,
     callable_card_ids,
 )
+from sheepshead.agent.encoder import FAIL_SUITS
 from sheepshead.agent.observation import observation_for
 from sheepshead.agent.ppo import PPOAgent
-from sheepshead.agent.token_layout import CALL_SLOT_SUITS, CALL_TOKENS
+from sheepshead.agent.token_layout import CALL_TOKENS
 from sheepshead.game import (
     ACTION_IDS,
     ACTIONS,
@@ -43,7 +44,7 @@ def _choosing(hand, mode=PARTNER_BY_CALLED_ACE):
 
 def _slots(*cards):
     ids = {card[-1]: DECK_IDS[card] for card in cards}
-    return [ids.get(suit, 0) for suit in CALL_SLOT_SUITS]
+    return [ids.get(suit, 0) for suit in FAIL_SUITS]
 
 
 @pytest.mark.parametrize(
@@ -82,7 +83,7 @@ def test_the_slots_are_empty_except_at_the_choice(mode):
 def test_the_called_card_stays_in_its_suits_slot_for_every_seat():
     game, picker = _choosing(TRUMP5 + ["7C", "10S", "8H"])
     encoder = _agent().encoder
-    assert isinstance(encoder, CallTokenEncoder)
+    assert isinstance(encoder, SuitSymmetricEncoder)
 
     def mask():
         return [
@@ -99,11 +100,14 @@ def test_the_called_card_stays_in_its_suits_slot_for_every_seat():
 def test_a_card_offered_and_the_same_card_called_are_different_tokens():
     _, picker = _choosing(TRUMP5 + ["AC", "AH", "7S"])
     encoder = _agent().encoder
+    memory = torch.zeros(1, encoder.state_size)
     offered = encoder.marshal_batch([picker.get_state_dict()])
     picker.act(ACTION_IDS["CALL AS"])
     called = encoder.marshal_batch([picker.get_state_dict()])
-    first, first_mask, _ = encoder._extra_tokens(offered)
-    second, second_mask, _ = encoder._extra_tokens(called)
+    # The extra tokens are the call slots, then the suit tokens.
+    n = len(FAIL_SUITS)
+    first, first_mask, _ = (x[:, :n] for x in encoder._extra_tokens(offered, memory))
+    second, second_mask, _ = (x[:, :n] for x in encoder._extra_tokens(called, memory))
     assert torch.equal(first_mask, second_mask) and int(first_mask.sum()) == 1
     assert not torch.equal(first[first_mask], second[second_mask])
 
@@ -121,7 +125,7 @@ def test_the_call_pointer_scores_calls_and_only_calls():
     assert not any("tw_" in name for name in agent.actor.state_dict())
     _, picker = _choosing(TRUMP5 + ["7C", "10S", "8H"])
     before = _logits(agent, picker)
-    assert len({before[f"CALL A{s}"] for s in CALL_SLOT_SUITS}) == 3
+    assert len({before[f"CALL A{s}"] for s in FAIL_SUITS}) == 3
     with torch.no_grad():
         agent.actor.call_pointer.v.weight.add_(0.5)
     after = _logits(agent, picker)

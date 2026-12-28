@@ -24,10 +24,10 @@ from sheepshead.agent.oracle import (
 from .actors import MultiHeadRecurrentActorNetwork
 from .critics import RecurrentCriticNetwork
 from .encoders import (
-    CallTokenEncoder,
     PickSeatRecallEncoder,
     RecallEncoder,
     SharedReadoutEncoder,
+    SuitSymmetricEncoder,
 )
 
 
@@ -328,14 +328,16 @@ register(
     ArchitectureSpec(
         name="perceiver-recall-v3",
         description=(
-            "perceiver-recall-v2 with partner calls as tokens: the cards the "
-            "picker can call, then the called card, go through the "
-            "transformer in three slots of their own, a pointer scores them "
-            "as bury and play score the hand, and the called card leaves the "
-            "context token. For training from scratch "
-            "(Sheepshead_3.0_Plan_202612)."
+            "perceiver-recall-v2 made blind to the fail suits' names: the "
+            "suits share their ranks' card embeddings, suit enters only as a "
+            "learned attention bias for same- and different-suit pairs, and "
+            "each fail suit carries its own memory through a suit token and "
+            "one shared GRU. Partner calls are tokens, scored by a pointer as "
+            "bury and play score the hand, and the called card leaves the "
+            "context token. For training from scratch as 3.0 "
+            "(Sheepshead_3.0_Plan_202612 section 13)."
         ),
-        build_encoder=lambda: CallTokenEncoder(card_config=CardEmbeddingConfig()),
+        build_encoder=lambda: SuitSymmetricEncoder(card_config=CardEmbeddingConfig()),
         build_actor=_call_pointer_actor,
         build_critic=_aux_critic,
         has_aux_heads=True,

@@ -86,7 +86,7 @@ ORACLE_CONTEXT_SCALARS = len(ORACLE_HEADER_FIELDS) + 5 + 1
 
 def oracle_context_inputs(
     batch: List[Dict[str, Any]],
-    card: nn.Embedding,
+    card: nn.Module,
     device: torch.device | None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """The oracle context token's MLP input, (B, ORACLE_CONTEXT_SCALARS +

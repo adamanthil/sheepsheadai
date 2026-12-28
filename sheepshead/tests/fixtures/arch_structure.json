@@ -869,7 +869,7 @@
    ],
    "encoder": [
     "call_role.weight",
-    "card.weight",
+    "card.rows.weight",
     "card_reasoner.attn_layers.0.in_proj_bias",
     "card_reasoner.attn_layers.0.in_proj_weight",
     "card_reasoner.attn_layers.0.out_proj.bias",
@@ -902,6 +902,7 @@
     "card_reasoner.ffn_layers.3.0.weight",
     "card_reasoner.ffn_layers.3.2.bias",
     "card_reasoner.ffn_layers.3.2.weight",
+    "card_reasoner.group_bias",
     "card_reasoner.ln_attn.0.bias",
     "card_reasoner.ln_attn.0.weight",
     "card_reasoner.ln_attn.1.bias",
@@ -938,6 +939,12 @@
     "readout_query",
     "role.weight",
     "seat.weight",
+    "suit_gru.bias_hh",
+    "suit_gru.bias_ih",
+    "suit_gru.weight_hh",
+    "suit_gru.weight_ih",
+    "suit_in_proj.bias",
+    "suit_in_proj.weight",
     "token_mlp_call.0.bias",
     "token_mlp_call.0.weight",
     "token_mlp_hand.0.bias",
@@ -952,7 +959,7 @@
    "param_counts": {
     "actor": 256837,
     "critic": 244426,
-    "encoder": 684240
+    "encoder": 713264
    },
    "spec_has_aux_heads": true
   }

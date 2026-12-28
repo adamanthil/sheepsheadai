@@ -7,7 +7,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from sheepshead.agent.architectures.pick_seat import PickSeatResidual
-from sheepshead.agent.token_layout import CALL_SLOT_SUITS, CALL_TOKENS
+from sheepshead.agent.encoder import FAIL_SUITS
+from sheepshead.agent.token_layout import CALL_TOKENS
 from sheepshead.game import ACTION_IDS, DECK, get_card_suit
 
 
@@ -211,7 +212,7 @@ class MultiHeadRecurrentActorNetwork(nn.Module):
             "_call_card_ids", call_card_ids.clone().long(), persistent=False
         )
         call_slots = [
-            CALL_SLOT_SUITS.index(get_card_suit(DECK[cid - 1]))
+            FAIL_SUITS.index(get_card_suit(DECK[cid - 1]))
             for cid in call_card_ids.tolist()
         ]
         self.register_buffer(
