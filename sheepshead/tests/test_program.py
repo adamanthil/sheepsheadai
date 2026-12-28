@@ -2,6 +2,7 @@
 commands carry the pre-registered flags, the config round-trips as the
 pre-registration artifact, and the smoke preset covers every phase."""
 
+import copy
 import csv
 import json
 import os
@@ -23,6 +24,13 @@ from sheepshead.training.run_training_program import Program
 def _program(tmp_path, monkeypatch, cfg=None):
     monkeypatch.chdir(tmp_path)
     return Program(cfg or ProgramConfig(run_name="t"))
+
+
+def _gated_program(tmp_path, monkeypatch):
+    """A program with the 2.0 run's oracle gates on."""
+    cfg = ProgramConfig(run_name="t", arch="perceiver-recall-v2")
+    cfg.oracle.control_arch = "perceiver-recall-v2-gru-oracle"
+    return _program(tmp_path, monkeypatch, cfg)
 
 
 def _touch(path: str, text: str = "") -> str:
@@ -156,7 +164,7 @@ def test_bidding_command_runs_the_league_greedy_probe(tmp_path, monkeypatch):
 
 
 def test_league_commands_distinguish_generation_one(tmp_path, monkeypatch):
-    p = _program(tmp_path, monkeypatch)
+    p = _gated_program(tmp_path, monkeypatch)
     os.makedirs(p.paths.bootstrap_dir)
     open(p.paths.bootstrap_final, "wb").close()
     gen1 = stages.league_trainer(p.cfg, p.paths, 1, p.paths.bootstrap_final)
@@ -583,8 +591,8 @@ def test_a_partial_corpus_is_resumed_not_restarted(tmp_path, monkeypatch):
 # --------------------------------------------------------------------------- #
 def test_the_default_program_is_the_registered_run():
     cfg = ProgramConfig(run_name="x")
-    assert cfg.arch == "perceiver-recall-v2"
-    assert cfg.oracle.control_arch == "perceiver-recall-v2-gru-oracle"
+    assert cfg.arch == "perceiver-recall-v3"
+    assert cfg.oracle.control_arch is None
     assert cfg.oracle.gate_seeds == [42, 43] and cfg.oracle.shadow_until == 200_000
     pi = cfg.policy_iteration
     assert pi.search_leasters and pi.search_calls and pi.rename_suits
@@ -597,7 +605,7 @@ def test_the_default_program_is_the_registered_run():
 
 
 def test_generation_one_carries_the_shadow_critic(tmp_path, monkeypatch):
-    p = _program(tmp_path, monkeypatch)
+    p = _gated_program(tmp_path, monkeypatch)
     gen1 = stages.league_trainer(p.cfg, p.paths, 1, p.paths.bootstrap_final)
     gen2 = stages.league_trainer(p.cfg, p.paths, 2, p.paths.boundary_ckpt(1))
     assert gen1[gen1.index("--shadow-arch") + 1] == "perceiver-recall-v2-gru-oracle"
@@ -633,7 +641,7 @@ def _gate_json(p, passed):
 
 
 def test_the_oracle_phase_is_the_offline_gate(tmp_path, monkeypatch):
-    p = _program(tmp_path, monkeypatch)
+    p = _gated_program(tmp_path, monkeypatch)
     os.makedirs(os.path.join(p.run_dir, "oracle"))
     cmds = []
 
@@ -661,7 +669,7 @@ def test_the_oracle_phase_is_the_offline_gate(tmp_path, monkeypatch):
 
 
 def test_a_failed_offline_gate_halts_until_the_operator_chooses(tmp_path, monkeypatch):
-    p = _program(tmp_path, monkeypatch)
+    p = _gated_program(tmp_path, monkeypatch)
     os.makedirs(os.path.join(p.run_dir, "oracle"))
     open(os.path.join(p.run_dir, "oracle", "dataset.pt"), "w").close()
     p._run = lambda label, cmd, log_name: _gate_json(p, passed=False)
@@ -960,9 +968,9 @@ def test_the_final_phase_reads_the_release_under_the_reference_sampling(
 
 def test_a_config_file_must_be_for_this_recipe(tmp_path):
     good = json.loads(ProgramConfig(run_name="x").to_json())
-    assert good["recipe"] == "2.2"
+    assert good["recipe"] == "3.0"
     # Fields left out take their defaults.
-    partial = ProgramConfig.from_dict({"recipe": "2.2", "league": {"h2h_deals": 7}})
+    partial = ProgramConfig.from_dict({"recipe": "3.0", "league": {"h2h_deals": 7}})
     assert partial.league.h2h_deals == 7 and partial.oracle.shadow_until == 200_000
     # 1.0's saved config names no recipe: it must not be filled in with
     # this recipe's defaults.
@@ -976,15 +984,16 @@ def test_a_config_file_must_be_for_this_recipe(tmp_path):
         ProgramConfig.from_dict({**good, "recipe": "2.0"})
     with pytest.raises(ValueError, match=r"recipe '2.1'.*pipeline-2.1"):
         ProgramConfig.from_dict({**good, "recipe": "2.1"})
-    with pytest.raises(ValueError, match="recipe '3.0'"):
-        ProgramConfig.from_dict({**good, "recipe": "3.0"})
+    # 2.2 never ran, so no tag is named.
+    with pytest.raises(ValueError, match=r"recipe '2.2'; this tree runs '3.0'$"):
+        ProgramConfig.from_dict({**good, "recipe": "2.2"})
     # A knob this recipe dropped, or a typo, at any depth.
     with pytest.raises(ValueError, match="policy_iteration.committee_act_frac"):
         ProgramConfig.from_dict(
-            {"recipe": "2.2", "policy_iteration": {"committee_act_frac": 1.0}}
+            {"recipe": "3.0", "policy_iteration": {"committee_act_frac": 1.0}}
         )
     with pytest.raises(ValueError, match="unknown config field.*leauge"):
-        ProgramConfig.from_dict({"recipe": "2.2", "leauge": {}})
+        ProgramConfig.from_dict({"recipe": "3.0", "leauge": {}})
     path = tmp_path / "old.json"
     path.write_text(json.dumps({"run_name": "old"}))
     with pytest.raises(SystemExit, match="pipeline-1.0"):
@@ -1011,17 +1020,20 @@ def test_a_relaunch_reports_what_changed_in_the_config(tmp_path, monkeypatch):
 def test_every_stage_command_parses(smoke):
     cfg = ProgramConfig.smoke_config("s") if smoke else ProgramConfig(run_name="t")
     paths = RunPaths(cfg)
+    gated = copy.deepcopy(cfg)
+    gated.oracle.control_arch = "perceiver-recall-v2-gru-oracle"
     cmds = {
         "train_ppo": [
             stages.bootstrap_trainer(cfg, None),
             stages.league_trainer(cfg, paths, 1, paths.bootstrap_final),
+            stages.league_trainer(gated, paths, 1, paths.bootstrap_final),
             stages.bidding_trainer(cfg, paths, 1, "cand.pt"),
         ],
         "pretrain_oracle": [
             stages.oracle_generate(cfg, paths),
             stages.oracle_pretrain(cfg, paths),
         ],
-        "oracle_gate": [stages.oracle_offline_gate(cfg, paths)],
+        "oracle_gate": [stages.oracle_offline_gate(gated, paths)],
         "distill_corpus": [stages.corpus(cfg, 1, "theta.pt", "corpus")],
         "policy_iteration": [
             stages.targets(cfg, "theta.pt", "corpus", "out"),

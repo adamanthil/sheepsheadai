@@ -5,18 +5,18 @@ orchestrator runs and the pre-registration artifact it writes next to its
 state.
 
 Every number here is a decision recorded in the notebooks; the defaults ARE
-the pre-registered run: the 2.0 retrain on ``perceiver-recall-v2``, its
-policy iteration restarted in 2026-12 on rolling updates as recipe 2.1
-(Sheepshead_2.1_Plan_202612; bootstrap, oracle and league are 2.0's,
-shared) and continued as 2.2, which searches the called-ace call and
-renames the fail suits of every game it trains on (Suit_Bias_202612
-section 7). The 1.0 run's own configuration is the
+the pre-registered run: 3.0, a run from scratch on the suit-symmetric
+``perceiver-recall-v3`` (Sheepshead_3.0_Plan_202612). Its bootstrap, oracle
+and league are 2.0's without the oracle gates, and its policy iteration is
+2.1's rolling updates (Sheepshead_2.1_Plan_202612) with 2.2's changes: the
+partner choice is searched, and the fail suits of every game trained on are
+renamed (Suit_Bias_202612 section 7). The 1.0 run's own configuration is the
 ``config.json`` beside its state (``runs/202609_recall_rc/program``); a
 config file written before a field existed takes the field's default here,
 and the recipe code 1.0 ran that 2.0 dropped (committee acting, the
 advantage model and its blend) is gone from the tree: 1.0 is reproduced
 from the tag ``pipeline-1.0``, and 2.0's and 2.1's policy iteration from
-``pipeline-2.0`` and ``pipeline-2.1``. ``ProgramConfig.smoke_config()``
+``pipeline-2.0`` and ``pipeline-2.1`` (2.2 never ran). ``ProgramConfig.smoke_config()``
 scales everything to a minutes-long end-to-end check of the same code paths.
 """
 
@@ -32,7 +32,7 @@ from sheepshead.training.stop_rules import AuxReadinessConfig
 # file written for another recipe do not mean here what they meant there
 # (1.0's file would otherwise be filled in with this tree's defaults), and
 # the code that ran the other recipe is at its tag.
-RECIPE = "2.2"
+RECIPE = "3.0"
 RECIPE_TAGS = {
     "1.0": "pipeline-1.0",
     "2.0": "pipeline-2.0",
@@ -66,19 +66,22 @@ class OracleConfig:
     trains the control's first-seed fit beside it as a shadow critic until
     ``shadow_until``, where the online gate is read. A failed gate halts
     for review. ``control_arch = None`` runs neither gate: one fit of the
-    architecture's oracle, as 1.0 did.
+    architecture's oracle, as 1.0 did. 3.0 runs none: the only control
+    layout belongs to a network that sees suit names
+    (Sheepshead_3.0_Plan_202612 section 13.5).
     """
 
     episodes: int = 40_000
     gamma: float = 1.0
     max_epochs: int = 25
     patience: int = 3
-    control_arch: str | None = "perceiver-recall-v2-gru-oracle"
+    control_arch: str | None = None
     gate_seeds: list[int] = field(default_factory=lambda: [42, 43])
     # Offline: fail only if a gated stratum's seed-mean deficit exceeds this
     # dEV and the candidate is worse in all seed pairings.
     offline_dev_max: float = 0.005
-    # Online: the shadow's end episode (0 = no shadow), the trailing window
+    # Online (read only with a control_arch): the shadow's end episode (0 =
+    # no shadow), the trailing window
     # the verdict pools, and the two margins (pre-registered 2026-11-09).
     shadow_until: int = 200_000
     shadow_window: int = 100_000
@@ -397,8 +400,8 @@ class GateConfig:
 @dataclass
 class ProgramConfig:
     recipe: str = RECIPE
-    run_name: str = "202611_recall_v2"
-    arch: str = "perceiver-recall-v2"
+    run_name: str = "202612_recall_v3"
+    arch: str = "perceiver-recall-v3"
     seed: int = 42
     num_workers: int = 8
     worker_device: str | None = None
@@ -468,8 +471,9 @@ class ProgramConfig:
             greedy_eval_games=4,
             max_final_leaster_rate=101.0,  # a 40-episode run never escapes
         )
-        # Both gates run: the offline one on a 16-episode dataset, the
-        # shadow through generation 1. No PPO update fires in the smoke's
+        # No oracle gate runs, as in the registered run. With a control_arch
+        # set, both do: the offline one on a 16-episode dataset, the shadow
+        # through generation 1. No PPO update fires in the smoke's
         # league, so the online verdict has nothing to read and is recorded
         # as not evaluated; its arithmetic is covered by test_oracle_gate.
         cfg.oracle = OracleConfig(

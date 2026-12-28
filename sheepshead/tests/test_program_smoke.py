@@ -123,8 +123,11 @@ def test_a_smoke_run_stopped_inside_every_step_resumes_to_the_same_artifacts(
     update (where the window and the check's previous policy both exist):
     it runs, its done-marker is removed as an interruption would leave it,
     and the run halts. Each relaunch rebuilds that step's outputs the same:
-    byte for byte, or for a corpus game for game."""
+    byte for byte, or for a corpus game for game. The run is 2.0's network
+    with its oracle gates on, which the default program leaves off."""
     cfg = _smoke(tmp_path, monkeypatch)
+    cfg.arch = "perceiver-recall-v2"
+    cfg.oracle.control_arch = "perceiver-recall-v2-gru-oracle"
     up_dir = os.path.join("runs", cfg.run_name, "pi", "iter2", "update1")
     pending = list(STEPS)
     built: dict[str, str] = {}
