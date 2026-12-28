@@ -40,7 +40,7 @@ from sheepshead.game import (
 )
 from sheepshead.tests.game_test_utils import make_game
 from sheepshead.tests.ppo_test_helpers import play_episodes, seed_all
-from sheepshead.training.suit_renaming import (
+from sheepshead.tests.suit_renaming_helpers import (
     FAIL_SUIT_RENAMINGS,
     Renaming,
     rename_action,

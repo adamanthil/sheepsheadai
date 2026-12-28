@@ -8,9 +8,8 @@ Every number here is a decision recorded in the notebooks; the defaults ARE
 the pre-registered run: 3.0, a run from scratch on the suit-symmetric
 ``perceiver-recall-v3`` (Sheepshead_3.0_Plan_202612). Its bootstrap, oracle
 and league are 2.0's without the oracle gates, and its policy iteration is
-2.1's rolling updates (Sheepshead_2.1_Plan_202612) with 2.2's changes: the
-partner choice is searched, and the fail suits of every game trained on are
-renamed (Suit_Bias_202612 section 7). The 1.0 run's own configuration is the
+2.1's rolling updates (Sheepshead_2.1_Plan_202612) with the partner choice
+searched too (Suit_Bias_202612 section 7). The 1.0 run's own configuration is the
 ``config.json`` beside its state (``runs/202609_recall_rc/program``); a
 config file written before a field existed takes the field's default here,
 and the recipe code 1.0 ran that 2.0 dropped (committee acting, the
@@ -195,10 +194,6 @@ class PolicyIterationConfig:
     # worse, so no head has two teachers. Turned off, nothing improves the
     # partner choice.
     search_calls: bool = True
-    # Train on each saved game under a random naming of the fail suits every
-    # time it is drawn, so nothing the network learns can hang on a suit's
-    # name (same section).
-    rename_suits: bool = True
     iters: int = 256
     # Trick-indexed lead budget (§20.13 add. 29b): t0 leads 1024, t1 leads
     # 512, everything else at ``iters`` (~+22% search time over all-256).

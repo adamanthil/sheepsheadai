@@ -1501,8 +1501,7 @@ class Program(ProgramRun):
                 + (f" ({pi.iters_schedule})" if pi.iters_schedule else "")
                 + f", {pi.replicates} replicate(s); {pi.passes_per_new_game} passes per "
                 f"new game ({pi.first_update_passes} for the first update) @ {pi.lr:g} "
-                f"{pi.lr_schedule}, q_weight {pi.q_weight:g}, lambda_ret {pi.lambda_ret:g}"
-                + (", fail suits renamed at every draw" if pi.rename_suits else ""),
+                f"{pi.lr_schedule}, q_weight {pi.q_weight:g}, lambda_ret {pi.lambda_ret:g}",
                 f"stop: searched-only gain < {pi.stop_se_multiple:g} SE for "
                 f"{pi.stop_flat_iterations} iterations, cap {pi.max_iterations}",
             )

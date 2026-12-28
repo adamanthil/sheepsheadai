@@ -12,7 +12,6 @@ import torch
 
 from sheepshead.game import ACTIONS
 from sheepshead.rl.corpus_rows import TARGETED_SUBDIR, sorted_valid_to_dense
-from sheepshead.search.decisions import infer_head
 from sheepshead.tests.distill_test_helpers import fresh_agent, generate_game
 from sheepshead.training import policy_iteration as tpi
 from sheepshead.training.distill_corpus import ROW_SCHEMA_VERSION, file_sha16
@@ -21,7 +20,6 @@ from sheepshead.training.policy_iteration import (
     searched_rows,
     tilt_target,
 )
-from sheepshead.training.suit_renaming import rename_action, rename_episode
 
 
 def _corpus(agent, game_indices):
@@ -116,34 +114,6 @@ def test_searched_rows_measure_q_from_the_best_action():
         assert rows["prior"][r].tolist() == pytest.approx(
             sorted_valid_to_dense(event["anchor_probs"], valid, len(ACTIONS))
         )
-
-
-def test_a_call_target_does_not_depend_on_what_the_suits_were_called(tmp_path):
-    """The same searched call under two namings gets the same target, renamed;
-    the act-time policy alone would carry the player's favorite suit."""
-    agent = fresh_agent()
-    res = [generate_game(agent, game_idx=g, search_calls=True) for g in range(8)]
-    calls = [
-        ep[: i + 1]
-        for r in res
-        for ep in r["episodes"]
-        for i, e in enumerate(ep)
-        if e["kind"] == "action"
-        and e["distill_set"] == "searched"
-        and infer_head(e["valid_actions"]) == "partner"
-    ]
-    assert calls
-    renaming = {"C": "S", "S": "H", "H": "C"}
-    as_dealt = tpi.name_free_policies(agent, calls)
-    renamed = tpi.name_free_policies(
-        agent, [rename_episode(c, renaming) for c in calls]
-    )
-    for call, before, after in zip(calls, as_dealt, renamed):
-        legal = sorted(call[-1]["valid_actions"])
-        assert sum(before) == pytest.approx(1.0)
-        by_action = dict(zip(sorted(rename_action(a, renaming) for a in legal), after))
-        moved = [by_action[rename_action(a, renaming)] for a in legal]
-        assert moved == pytest.approx(before, abs=1e-5)
 
 
 def test_the_target_refuses_a_network_that_did_not_play_the_corpus(tmp_path):

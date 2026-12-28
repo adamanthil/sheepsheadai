@@ -585,10 +585,8 @@ def test_a_partial_corpus_is_resumed_not_restarted(tmp_path, monkeypatch):
     assert "--resume" in cmds[0]
     # The 2.0 corpus searches leasters.
     assert "--search-leasters" in cmds[0]
-    # The 2.2 corpus searches the called-ace calls, and its training renames
-    # the fail suits.
+    # Since 2.2 the corpus searches the partner choice too.
     assert "--search-calls" in cmds[0]
-    assert "--rename-suits" in fake.of("distill")[0]
     # Its search weights worlds by plays, from pools sized by ESS, and lets
     # the policy choose the picker's bury.
     for flag in ("--play-weight-exponent", "--pool-ess-fraction"):
@@ -605,7 +603,7 @@ def test_the_default_program_is_the_registered_run():
     assert cfg.oracle.control_arch is None
     assert cfg.oracle.gate_seeds == [42, 43] and cfg.oracle.shadow_until == 200_000
     pi = cfg.policy_iteration
-    assert pi.search_leasters and pi.search_calls and pi.rename_suits
+    assert pi.search_leasters and pi.search_calls
     assert pi.eta == 0.014
     assert list(cfg.final.references) == ["v1_1", "v1_0", "v2_release", "prod_30m"]
     assert cfg.final.release_reference == "v1_1"

@@ -254,7 +254,6 @@ def distill(
         lr=pi.lr,
         lr_schedule=pi.lr_schedule,
         q_weight=pi.q_weight,
-        rename_suits=pi.rename_suits,
         lambda_ret=pi.lambda_ret,
         eta=pi.eta,
         holdout_frac=pi.first_update_holdout if u == 1 else 0.0,

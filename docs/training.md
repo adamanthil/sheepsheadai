@@ -318,7 +318,7 @@ uv run python -m sheepshead.training.update_reads check \
 uv run python -m sheepshead.training.policy_iteration distill \
     --corpus-dir runs/202611_recall_v2/pi/iter2/update2/corpus --ckpt <player> \
     --out-dir runs/202611_recall_v2/pi/iter2/update2 --trunk-epochs 20 --head-epochs 0 \
-    --lr 1e-4 --lr-schedule cosine --q-weight 1.0 --lambda-ret 10.0 --holdout-frac 0.0 --seed 45 --rename-suits \
+    --lr 1e-4 --lr-schedule cosine --q-weight 1.0 --lambda-ret 10.0 --holdout-frac 0.0 --seed 45 \
     --replay-dirs runs/202611_recall_v2/pi/iter1/update1/targeted:runs/202611_recall_v2/pi/iter2/update1/targeted \
     --exclude-games runs/202611_recall_v2/pi/iter1/update1/holdout_games.json
 # 5. sharpness: how far the update moved, and on fixed positions (gates nothing)
