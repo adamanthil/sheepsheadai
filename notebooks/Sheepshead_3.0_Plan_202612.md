@@ -6,6 +6,10 @@ network is built on the `call-tokens` branch. **Start with §11 if this is picke
 says what is known, what F and 3.0's network each are, and what to try first. The sections
 before it were written while the restart was still planned.
 
+**Update (2026-12-27): a suit-symmetric network learns the call from single noisy scores where
+both earlier networks stay at chance (§12).** 2.2 as planned failed its own test the same day
+([suit bias notebook](Suit_Bias_202612.md), §7.10). Whether to restart is not decided.
+
 **3.0 is a full training run from scratch with one change to the network: the cards a
 picker can call become tokens in the main attention layers, and calls are scored the way
 buries and plays are.** The rules, the training phases and 2.1's policy iteration recipe
@@ -428,8 +432,84 @@ directly or starting without a favorite, was not separated.
 the average ([suit bias notebook](Suit_Bias_202612.md), §7.2), calls searched in policy
 iteration, and relabeling the suits of saved games.
 
+## 12. A suit-symmetric network (2026-12-27)
+
+**The idea: the network is never told a fail suit's name, only which cards share a suit.** The rules
+treat the three fail suits alike. A favorite suit name costs nothing on average, so nothing in PPO
+corrects it. If names cannot be expressed, that habit cannot form. The operator prefers this
+to sorting suits by the hand dealt, as the more general solution.
+
+### 12.1 Sketch
+
+| Part | 2.0's network | Symmetric |
+|---|---|---|
+| Card embedding | A row for each card | 14 trump rows and **6 fail ranks shared by the suits** |
+| Suit | Inside the embedding | A group number per token, seen only by attention |
+| Attention | Plain | Each head in each layer adds one learned number for *same fail suit* pairs and one for *different fail suit* pairs (32 numbers; pairs with a trump, the context or the memory get none) |
+| Calls | Hand summary × card embedding | Pointer over call tokens (§3.1). Needed: the aces share a row, so the old scorer would tie them |
+| Memory | One GRU state | One general state and **one per fail suit, updated by the same GRU weights** |
+| Suit tokens | None | Three copies of one learned vector: how each suit's GRU state enters and leaves attention, as the memory token does for the general state |
+
+One GRU state is not enough: to hold "seat 3 is out of clubs", some of its numbers would have to
+mean clubs, which gives the suits names again.
+
+### 12.2 Test
+
+The network above without the per-suit memory, built in scratch on `perceiver-recall-v3`.
+
+**Check before training:** renaming the suits changes the call preference by at most 4e-7 (2.0's
+network 1.3, 3.0's 0.04).
+
+**The task of §6.2,** one noisy score a hand, six seeds: every run put at least 97% on the low suit
+from 29,000 decisions on and ended at 99–100%. The other networks were at 49–50% after 307,000.
+
+**A harder task.** There, one rule is right for every hand, which could flatter a symmetric network.
+So: all hands with two or three callable aces, each suit worth
+0.6 − 0.05 × card points held in it − 0.2 × (cards held − 1), and every draw under a random suit
+naming for every network. The table gives the score won between a random call (0) and the best one
+(100), on 800 new hands, two seeds.
+
+| Training | Decisions | 2.0 | 3.0 (§3) | Symmetric | Symmetric, no suit tokens |
+|---|---|---|---|---|---|
+| One noisy score, policy gradient | 38,000 | 0, 0 | 0, 0 | **89, 77** | 89, 79 |
+| | 307,000 | 0, 0 | 0, 0 | **94, 94** | 94, 94 |
+| Search-like targets (limit about 53) | 19,000 | 0, 1 | 0, 0 | **33, 44** | 38, 45 |
+| | 38,000 | 2, 6 | 0, 0 | **59, 47** | 59, 48 |
+| | 153,000 | 41, 43 | 40, 0 | **48, 53** | 48, 54 |
+
+- **Symmetry is what helps, not the call tokens.** 3.0's network has the same tokens and pointer.
+- **It also learns faster from search,** reaching the limit in a fraction of the decisions.
+- **The suit tokens add nothing to a call.** Their purpose is memory across tricks, which this
+  does not test.
+- **2.0's network settles on favorite names,** as the real models do: renaming the suits moves
+  over half of its probability.
+
+**Speed.** The encoder took 1.25 times as long on the CPU and 1.8 times on MPS, on batches of 512.
+This is unoptimized scratch code, and search was not timed.
+
+### 12.3 What it does not show
+
+- The simulated noise (4.0 a hand) is assumed, the baseline is perfect, and nothing else is being
+  learned. In the league a call is 2.6% of decisions and its worth depends on later play.
+- The per-suit memory and a symmetric oracle are not built. Pick, bury and play were not tested.
+- A symmetric network can still learn a wrong rule about holdings. That would cost score, so
+  training has something to correct.
+
+### 12.4 If it goes ahead
+
+1. Build it as an architecture of its own: per-suit memory, the oracle, the aux heads and the
+   compiled encoder, with the exact renaming check as a test on whole games. Time it in search.
+2. Run the bootstrap only, about 9 hours at 2.0's speed, and apply §7's bar: 55%, where 2.0 read
+   49.5%. The league, about 6 days, only after that.
+3. Use 2.2's recipe for policy iteration, or one close to it (operator).
+
+Scripts: `sym.py`, `sym_nosuit.py`, `hard.py`, `speed.py` and their logs in
+`runs/scratch_202612/` of the `call-tokens` worktree (git-ignored).
+
 ## Log
 
+- **2026-12-27:** 2.2's pre-launch test missed. The operator chose the symmetric network's scratch
+  test over a heavier call weight, which could cost other lessons. It passed (§12).
 - **2026-12-26, late:** The operator set the restart aside for 2.2 and asked for §11.
 - **2026-12-26, night:** The operator approved the test in §10. Search labels taught 2.1 θ₁ the
   call: +5.8 to +7.8 score per 100 called-ace hands picked, in play-outs.
