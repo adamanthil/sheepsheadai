@@ -19,11 +19,17 @@ from sheepshead.agent.oracle import (
     HistoryOracleValueNetwork,
     OracleClass,
     OracleValueNetwork,
+    SuitSymmetricOracleValueNetwork,
 )
 
 from .actors import MultiHeadRecurrentActorNetwork
 from .critics import RecurrentCriticNetwork
-from .encoders import PickSeatRecallEncoder, RecallEncoder, SharedReadoutEncoder
+from .encoders import (
+    PickSeatRecallEncoder,
+    RecallEncoder,
+    SharedReadoutEncoder,
+    SuitSymmetricEncoder,
+)
 
 
 @dataclass(frozen=True)
@@ -102,6 +108,22 @@ def _bury_pointer_actor(action_size, action_groups, encoder, mappings):
         d_model=encoder.d_model,
         bilinear_pointer=True,
         bury_pointer=True,
+        **mappings,
+    )
+
+
+def _call_pointer_actor(action_size, action_groups, encoder, mappings):
+    """The bury-pointer actor with a third pointer, over the call tokens, in
+    place of the two-tower call scorer (Sheepshead_3.0_Plan_202612)."""
+    return MultiHeadRecurrentActorNetwork(
+        action_size,
+        action_groups,
+        d_card=encoder.d_card_dim,
+        d_token=encoder.d_token_dim,
+        d_model=encoder.d_model,
+        bilinear_pointer=True,
+        bury_pointer=True,
+        call_pointer=True,
         **mappings,
     )
 
@@ -299,6 +321,28 @@ register(
         build_actor=_bury_pointer_actor,
         build_critic=_aux_critic,
         has_aux_heads=True,
+    )
+)
+
+
+register(
+    ArchitectureSpec(
+        name="perceiver-recall-v3",
+        description=(
+            "perceiver-recall-v2 made blind to the fail suits' names: the "
+            "suits share their ranks' card embeddings, suit enters only as a "
+            "learned attention bias for same- and different-suit pairs, and "
+            "each fail suit carries its own memory through a suit token and "
+            "one shared GRU. Partner calls are tokens, scored by a pointer as "
+            "bury and play score the hand, and the called card leaves the "
+            "context token. For training from scratch as 3.0 "
+            "(Sheepshead_3.0_Plan_202612 section 13)."
+        ),
+        build_encoder=lambda: SuitSymmetricEncoder(card_config=CardEmbeddingConfig()),
+        build_actor=_call_pointer_actor,
+        build_critic=_aux_critic,
+        has_aux_heads=True,
+        build_oracle=SuitSymmetricOracleValueNetwork,
     )
 )
 

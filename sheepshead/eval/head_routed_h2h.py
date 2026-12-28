@@ -2,16 +2,20 @@
 
 Prices the bidding-drift contribution to a distilled checkpoint's h2h
 deficit by seating a chimera in the rigorous_eval gauntlet: BIDDING
-decisions (pick / partner-call / bury / alone — every non-play head)
-come from one checkpoint, PLAY decisions from another. Both underlying
-agents advance their own recurrent streams on the identical realized
-trajectory (PPO act() folds only the encoded state into memory, never
-the chosen action, so the non-chosen agent cannot desync).
+decisions (pick and bury) come from one checkpoint, the decisions policy
+iteration's search teaches (plays and the partner choice, ALONE included)
+from another. Both underlying agents advance their own recurrent streams
+on the identical realized trajectory (PPO act() folds only the encoded
+state into memory, never the chosen action, so the non-chosen agent cannot
+desync).
 
 Reading, with B = bidding ckpt, P = play ckpt, vs anchor A == B:
   edge(route(B,P)) - edge(P)  ~= EV recovered by undoing P's bidding
-  drift; edge(route(B,P)) ~= 0 means play distillation is EV-clean and
-  the whole deficit was bidding.
+  drift; edge(route(B,P)) ~= 0 means what search teaches is EV-clean and
+  the whole deficit was pick and bury.
+
+Cert files up to recipe 2.1 routed the partner choice with the bidding
+checkpoint, as their ``play_only`` and ``bidding_only`` reads.
 
 Usage:
   uv run python -m sheepshead.eval.head_routed_h2h \\
@@ -47,6 +51,9 @@ from sheepshead.eval.rigorous_eval import (
 from sheepshead.game import PARTNER_BY_CALLED_ACE, PARTNER_BY_JD
 from sheepshead.search.decisions import infer_head
 
+# The heads that follow the play checkpoint: what search teaches.
+SEARCHED_HEADS = ("play", "partner")
+
 
 def is_lead_decision(state) -> bool:
     """A play decision where the acting seat leads the current trick: the
@@ -56,7 +63,7 @@ def is_lead_decision(state) -> bool:
 
 
 class HeadRoutedAgent:
-    """Routes act() by head: play -> play_agent, everything else ->
+    """Routes act() by head: SEARCHED_HEADS -> play_agent, pick and bury ->
     bid_agent. With ``lead_agent`` set, play decisions split once more:
     LEADS (``is_lead_decision``) -> lead_agent, FOLLOWS -> play_agent.
     Every distinct underlying agent acts (and observes) exactly once per
@@ -110,9 +117,10 @@ class HeadRoutedAgent:
             )
             for agent in self._agents()
         }
-        if infer_head(valid_actions) != "play":
+        head = infer_head(valid_actions)
+        if head not in SEARCHED_HEADS:
             return outs[id(self.bid_agent)]
-        if self.lead_agent is not None and is_lead_decision(state):
+        if head == "play" and self.lead_agent is not None and is_lead_decision(state):
             return outs[id(self.lead_agent)]
         return outs[id(self.play_agent)]
 

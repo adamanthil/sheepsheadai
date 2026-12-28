@@ -5,17 +5,18 @@ orchestrator runs and the pre-registration artifact it writes next to its
 state.
 
 Every number here is a decision recorded in the notebooks; the defaults ARE
-the pre-registered run: the 2.0 retrain on ``perceiver-recall-v2``, its
-policy iteration restarted in 2026-12 on rolling updates as recipe 2.1
-(Sheepshead_2.1_Plan_202612; bootstrap, oracle and league are 2.0's,
-shared). The 1.0 run's own configuration is the
+the pre-registered run: 3.0, a run from scratch on the suit-symmetric
+``perceiver-recall-v3`` (Sheepshead_3.0_Plan_202612). Its bootstrap, oracle
+and league are 2.0's without the oracle gates, and its policy iteration is
+2.1's rolling updates (Sheepshead_2.1_Plan_202612) with the partner choice
+searched too (Suit_Bias_202612 section 7). The 1.0 run's own configuration is the
 ``config.json`` beside its state (``runs/202609_recall_rc/program``); a
 config file written before a field existed takes the field's default here,
 and the recipe code 1.0 ran that 2.0 dropped (committee acting, the
 advantage model and its blend) is gone from the tree: 1.0 is reproduced
-from the tag ``pipeline-1.0``, and 2.0's policy iteration from
-``pipeline-2.0``. ``ProgramConfig.smoke_config()`` scales everything to a
-minutes-long end-to-end check of the same code paths.
+from the tag ``pipeline-1.0``, and 2.0's and 2.1's policy iteration from
+``pipeline-2.0`` and ``pipeline-2.1`` (2.2 never ran). ``ProgramConfig.smoke_config()``
+scales everything to a minutes-long end-to-end check of the same code paths.
 """
 
 from __future__ import annotations
@@ -30,8 +31,12 @@ from sheepshead.training.stop_rules import AuxReadinessConfig
 # file written for another recipe do not mean here what they meant there
 # (1.0's file would otherwise be filled in with this tree's defaults), and
 # the code that ran the other recipe is at its tag.
-RECIPE = "2.1"
-RECIPE_TAGS = {"1.0": "pipeline-1.0", "2.0": "pipeline-2.0"}
+RECIPE = "3.0"
+RECIPE_TAGS = {
+    "1.0": "pipeline-1.0",
+    "2.0": "pipeline-2.0",
+    "2.1": "pipeline-2.1",
+}
 
 
 @dataclass
@@ -60,19 +65,22 @@ class OracleConfig:
     trains the control's first-seed fit beside it as a shadow critic until
     ``shadow_until``, where the online gate is read. A failed gate halts
     for review. ``control_arch = None`` runs neither gate: one fit of the
-    architecture's oracle, as 1.0 did.
+    architecture's oracle, as 1.0 did. 3.0 runs none: the only control
+    layout belongs to a network that sees suit names
+    (Sheepshead_3.0_Plan_202612 section 13.5).
     """
 
     episodes: int = 40_000
     gamma: float = 1.0
     max_epochs: int = 25
     patience: int = 3
-    control_arch: str | None = "perceiver-recall-v2-gru-oracle"
+    control_arch: str | None = None
     gate_seeds: list[int] = field(default_factory=lambda: [42, 43])
     # Offline: fail only if a gated stratum's seed-mean deficit exceeds this
     # dEV and the candidate is worse in all seed pairings.
     offline_dev_max: float = 0.005
-    # Online: the shadow's end episode (0 = no shadow), the trailing window
+    # Online (read only with a control_arch): the shadow's end episode (0 =
+    # no shadow), the trailing window
     # the verdict pools, and the two margins (pre-registered 2026-11-09).
     shadow_until: int = 200_000
     shadow_window: int = 100_000
@@ -179,6 +187,13 @@ class PolicyIterationConfig:
     # Search leaster play with terminal rollouts (section 4); retention is
     # then the bidding heads only. False was the 1.0 recipe.
     search_leasters: bool = True
+    # Search the picker's partner choice, in called-ace and jack-of-diamonds
+    # games. PPO and retention left every model choosing the called suit by
+    # its name; the search does not (Suit_Bias_202612 section 7). The bidding
+    # phase then trains pick and bury only, where search adds nothing or does
+    # worse, so no head has two teachers. Turned off, nothing improves the
+    # partner choice.
+    search_calls: bool = True
     iters: int = 256
     # Trick-indexed lead budget (§20.13 add. 29b): t0 leads 1024, t1 leads
     # 512, everything else at ``iters`` (~+22% search time over all-256).
@@ -216,8 +231,9 @@ class PolicyIterationConfig:
     cert_games: int = 1000
     cert_seeds: int = 4
     cert_h2h_deals: int = 8000
-    # Head-routed reads in the cert (§20.14 step 5): the play-only route is
-    # the compounding statistic; the bidding route is the drift guard.
+    # Head-routed reads in the cert (§20.14 step 5): the searched-only route
+    # is the compounding statistic; the pick-and-bury route is the drift
+    # guard.
     routed_reads: bool = True
     # Start the phase from an external theta_0 (validation on an existing
     # lineage) instead of the run's league handoff; the bidding phase then
@@ -234,7 +250,7 @@ class PolicyIterationConfig:
     probe_games: int | None = None
     # Tilt temperature of the distillation target in advantage units
     # (policy_iteration --eta), fixed for every iteration: each searched
-    # row's target is theta_k's policy tilted by the row's own centered
+    # row's target is theta_k's policy tilted by the row's own
     # search Q (label-only since 2026-11-26, Pooling_Ablation_202611).
     # 0.014 matches the label-only step to the 1.0 blend's at its 0.0097.
     # The operator may replace it with an eta tuned per iteration.
@@ -367,8 +383,9 @@ class GateConfig:
     # recorded +0.116, moved by the +0.019 the re-read moved 1.0's handoff,
     # to +0.135).
     handoff_composite_min: float = 0.070
-    # Iteration 1 cert: the play-only route (1.0 read +0.0198 +- 0.0029).
-    iter1_play_only_min: float = 0.010
+    # Iteration 1 cert: the searched-only route (1.0 read +0.0198 +- 0.0029
+    # on plays alone).
+    iter1_searched_only_min: float = 0.010
     # Every iteration's cert: halt when the leaster-hand edge against
     # theta_k is more than this many SE negative (the goal is leaster play
     # no worse than 1.0's).
@@ -378,8 +395,8 @@ class GateConfig:
 @dataclass
 class ProgramConfig:
     recipe: str = RECIPE
-    run_name: str = "202611_recall_v2"
-    arch: str = "perceiver-recall-v2"
+    run_name: str = "202612_recall_v3"
+    arch: str = "perceiver-recall-v3"
     seed: int = 42
     num_workers: int = 8
     worker_device: str | None = None
@@ -449,8 +466,9 @@ class ProgramConfig:
             greedy_eval_games=4,
             max_final_leaster_rate=101.0,  # a 40-episode run never escapes
         )
-        # Both gates run: the offline one on a 16-episode dataset, the
-        # shadow through generation 1. No PPO update fires in the smoke's
+        # No oracle gate runs, as in the registered run. With a control_arch
+        # set, both do: the offline one on a 16-episode dataset, the shadow
+        # through generation 1. No PPO update fires in the smoke's
         # league, so the online verdict has nothing to read and is recorded
         # as not evaluated; its arithmetic is covered by test_oracle_gate.
         cfg.oracle = OracleConfig(
@@ -523,7 +541,7 @@ class ProgramConfig:
             bootstrap_composite_min=-10.0,
             gen2_composite_min=-10.0,
             handoff_composite_min=-10.0,
-            iter1_play_only_min=-10.0,
+            iter1_searched_only_min=-10.0,
             leaster_edge_se=1e9,
         )
         return cfg

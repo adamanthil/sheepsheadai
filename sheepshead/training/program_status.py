@@ -115,7 +115,7 @@ def _iteration_lines(run_dir: str, cfg: dict, state: dict) -> list[str]:
         comp = cert.get("compounding") or cert["h2h"]
         leaster = cert["h2h"].get("leaster") or {}
         lines.append(
-            f"  iter {k}: play-only {comp['edge']:+.4f}±{comp['se']:.4f}  full h2h "
+            f"  iter {k}: searched-only {comp['edge']:+.4f}±{comp['se']:.4f}  full h2h "
             f"{cert['h2h']['edge']:+.4f}±{cert['h2h']['se']:.4f}"
             + (
                 f"  leaster hands {leaster['edge']:+.4f}±{leaster['se']:.4f}"
@@ -149,6 +149,17 @@ def _iteration_lines(run_dir: str, cfg: dict, state: dict) -> list[str]:
                 else ""
             )
         )
+        suit = u["check"].get("called_suit") or {}
+        if suit.get("in") is not None:
+            lines.append(
+                f"    called suit: missed {suit['in']:.4f}"
+                + (
+                    f" ({suit['in_minus_prev']:+.4f}±{suit['in_minus_prev_se']:.4f} "
+                    "vs the policy before)"
+                    if suit.get("in_minus_prev") is not None
+                    else ""
+                )
+            )
         cells = void_follow_cells(u["check"], sharp)
         if any(cells.values()):
             lines.append(

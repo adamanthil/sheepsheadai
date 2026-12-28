@@ -3,10 +3,11 @@
 Sheepshead_2.0_Plan_202611 section 5): one offline iteration from a frozen
 theta_k corpus to a certified candidate.
 
-    target   On every searched play row, tilt theta_k's act-time policy by
-             the row's own centered search Q at one temperature eta:
-             t ∝ p * exp(clip(q~ / eta, ±tilt_max)). Writes the TARGETED
-             CORPUS (search_target on every searched row) and
+    target   On every searched row, tilt theta_k's act-time policy by the
+             row's own search Q, measured from its best action, at one
+             temperature eta:
+             t ∝ p * exp(max((q - max q) / eta, -tilt_max)). Writes the
+             TARGETED CORPUS (search_target on every searched row) and
              target_report.json.
     distill  PG-off supervised projection: --trunk-epochs at --lr
              (everything trains), then --head-epochs bilinear-only epochs
@@ -15,7 +16,7 @@ theta_k corpus to a certified candidate.
              each phase draws that many episodes from the whole window,
              in full shuffles back to back, the last cut short
              (``pass_slices``). Retention KL to theta_k
-             on the rows search did not label (the bidding heads), the
+             on the rows search did not label (bidding decisions), the
              replayed chunks' anchors refreshed from --ckpt in memory
              (``refresh_retention_anchors``); value /
              aux / oracle regression on every row. Checkpoints + greedy
@@ -91,11 +92,13 @@ from sheepshead.training.stage_args import default_of, parse
 TARGET_BATCH_ROWS = 2048
 
 # Partition codes for the per-row policy-loss channel (0 = no policy loss).
-# targeted  = searched play rows with a Stage-2 target (CE toward it);
-# retention = bidding-head rows, and leaster-play rows of a corpus that did
-#             not search leasters (KL to theta_k's act-time policy — search
-#             does not speak there, so the projection must not move them:
-#             Learning without Forgetting, Li & Hoiem 2016).
+# targeted  = searched rows with a Stage-2 target (CE toward it): plays and
+#             partner choices, averaged together so no one kind of decision
+#             pulls harder on the shared network than another;
+# retention = the other bidding rows, and leaster-play rows of a corpus that
+#             did not search leasters (KL to theta_k's act-time policy —
+#             search does not speak there, so the projection must not move
+#             them: Learning without Forgetting, Li & Hoiem 2016).
 SET_CODES = {"none": 0, "targeted": 1, "retention": 3}
 
 # Adoption bars for ``cert`` (Training_Program_Redesign §4.4 / §20.9).
@@ -117,7 +120,7 @@ CERT_BARS = {
     # students read 3.1-3.3 at iteration 1 while gaining +0.015 to +0.022,
     # and the collapse the bar guards against (3.56 -> 2.12) still fails.
     "play_logit_spread_drop_max": 0.3,
-    # bidding-only route (§20.14 step 6): flag the iteration if the bidding
+    # pick-and-bury route (§20.14 step 6): flag the iteration if the bidding
     # heads drifted below this at 2 SE.
     "bidding_route_min": -0.003,
 }
@@ -201,13 +204,13 @@ def refresh_retention_anchors(
     back. Files on disk and every other row are untouched.
 
     Retention rows are bidding decisions (pick, partner, bury: leasters are
-    searched), which come before a seat's first play and first trick
-    observation, so each episode's prefix up to its last retention row is
-    encoded from zero memory, batched by step across up to ``chunk``
-    episodes at a time (each prefix starts from zero memory, so the chunks
-    are independent). A retention row after a play or observation row (a
-    corpus made without searched leasters) is refused, before any anchor
-    is rewritten. Returns per-head row counts and the mean
+    searched, and a called-ace call may be), which come before a seat's
+    first play and first trick observation, so each episode's prefix up to
+    its last retention row is encoded from zero memory, batched by step
+    across up to ``chunk`` episodes at a time (each prefix starts from zero
+    memory, so the chunks are independent). A retention row after a play or
+    observation row (a corpus made without searched leasters) is refused,
+    before any anchor is rewritten. Returns per-head row counts and the mean
     KL(refreshed || stored) per head over every row."""
     prefixes = []
     for ep in episodes:
@@ -307,8 +310,10 @@ def tilt_target(
     advantage units for every row (the KL-regularized improvement step,
     MPO / AWR form), so a row's target moves by how much its decision is
     worth. Identities: a zero advantage gives the prior back exactly; a
-    large edge on one action gives nearly one-hot; the clip bounds any
-    single update."""
+    large edge on one action gives nearly one-hot; a constant added to every
+    advantage changes nothing the clip does not touch. ``searched_rows``
+    measures advantages from the best action, so the clip only bounds how
+    far a bad action is pushed down and never ties the good ones."""
     z = (advantage / eta).clamp(-tilt_max, tilt_max)
     z = torch.where(legal, z, torch.zeros_like(z))
     logits = torch.log(prior.clamp(min=1e-12)) + z
@@ -317,10 +322,15 @@ def tilt_target(
 
 
 def searched_rows(shards: list[dict], action_size: int) -> dict:
-    """Every searched play row of a corpus as dense ``action_size`` tensors:
-    theta_k's act-time policy (``prior``), the committee's pooled Q centered
-    over the legal set (``advantage``), the legal mask, with the row's class
-    and its (shard, episode, event) reference."""
+    """Every searched row of a corpus as dense ``action_size`` tensors:
+    theta_k's act-time policy (``prior``), the committee's pooled Q less the
+    row's best (``advantage``, at most zero), the legal mask, with the row's
+    class and its (shard, episode, event) reference.
+
+    From the best action rather than the mean: one disastrous option (going
+    alone on a hand that cannot) drags the mean so far down that the clip
+    tied the two calls above it in 40% of the hands where the choice between
+    them matters (Suit_Bias_202612 section 7)."""
     prior, advantage, legal, classes, refs = [], [], [], [], []
     for shard_idx, shard in enumerate(shards):
         for ep_idx, episode in enumerate(shard["episodes"]):
@@ -340,9 +350,7 @@ def searched_rows(shards: list[dict], action_size: int) -> dict:
                 prior.append(
                     sorted_valid_to_dense(event["anchor_probs"], valid, action_size)
                 )
-                advantage.append(
-                    sorted_valid_to_dense(q - q.mean(), valid, action_size)
-                )
+                advantage.append(sorted_valid_to_dense(q - q.max(), valid, action_size))
                 mask = [False] * action_size
                 for action_id in valid:
                     mask[action_id - 1] = True
@@ -359,8 +367,8 @@ def searched_rows(shards: list[dict], action_size: int) -> dict:
 
 
 def stage_target(args: PolicyIterationArgs) -> dict:
-    """Write the targeted corpus: on every searched play row, the tilt of
-    theta_k's act-time policy by the row's own centered search Q."""
+    """Write the targeted corpus: on every searched row, the tilt of
+    theta_k's act-time policy by the row's own search Q."""
     log = _log_to(os.path.join(args.out_dir, "policy_iteration.log"))
     corpus_dir = args.corpus_dir
     assert corpus_dir is not None  # main() requires it for this stage
@@ -374,8 +382,14 @@ def stage_target(args: PolicyIterationArgs) -> dict:
     n_rows = len(rows["refs"])
     if n_rows == 0:
         raise SystemExit(
-            "the corpus has no searched play rows (the search schedule never "
+            "the corpus has no searched rows (the search schedule never "
             "fired) — nothing to target"
+        )
+    player = manifest.get("ckpt_sha256_16")
+    if player is not None and player != file_sha16(args.ckpt):
+        raise SystemExit(
+            f"the corpus was played by {player}, not by --ckpt "
+            f"({file_sha16(args.ckpt)}): its targets start from its player"
         )
     targets, z_parts = [], []
     for start in range(0, n_rows, TARGET_BATCH_ROWS):
@@ -1206,12 +1220,14 @@ def stage_cert(args: PolicyIterationArgs) -> dict:
     if args.routed_reads:
         from sheepshead.eval.head_routed_h2h import routed_h2h
 
-        # §20.14 step 5: the play-only route (bidding from theta_k) is the
-        # compounding statistic — it strips the +-0.005 bidding variance the
-        # trunk epochs add — and the bidding-only route is the drift guard.
+        # §20.14 step 5: the route that takes only the decisions search
+        # teaches (plays and the partner choice; pick and bury from theta_k)
+        # is the compounding statistic — it strips the variance the trunk
+        # epochs add to the rest — and the pick-and-bury route is the drift
+        # guard on that rest.
         for name, bid, play in (
-            ("play_only", args.ckpt, candidate),
-            ("bidding_only", candidate, args.ckpt),
+            ("searched_only", args.ckpt, candidate),
+            ("pick_bury_only", candidate, args.ckpt),
         ):
             t0 = time.time()
             res = routed_h2h(
@@ -1228,14 +1244,14 @@ def stage_cert(args: PolicyIterationArgs) -> dict:
     # Adoption gate (operator decision 2026-09-12): NON-INFERIORITY on the
     # full checkpoint — the per-iteration gain (~+0.003) sits inside the
     # 8000-deal SE, so positivity at 2 SE would reject every real step;
-    # compounding is judged by the program-level slope of the play-only
+    # compounding is judged by the program-level slope of the searched-only
     # route (stop_rules.iteration_stop), conventions are guards.
     if h2h["edge"] + 2.0 * h2h["se"] < 0.0:
         failures.append(f"h2h vs theta_k inferior at 2 SE ({h2h['edge']:+.4f})")
-    if "bidding_only" in routed:
-        b = routed["bidding_only"]
+    if "pick_bury_only" in routed:
+        b = routed["pick_bury_only"]
         if b["edge"] + 2.0 * b["se"] < CERT_BARS["bidding_route_min"]:
-            failures.append(f"bidding drift {b['edge']:+.4f} (route guard)")
+            failures.append(f"pick and bury drift {b['edge']:+.4f} (route guard)")
     if means["partner_trump_lead_rate"] < CERT_BARS["partner_trump_lead_min"]:
         failures.append(f"partner trump lead {means['partner_trump_lead_rate']:.1f}")
     if means["t0_trump_lead_rate"] > CERT_BARS["t0_trump_lead_max"]:
@@ -1262,14 +1278,16 @@ def stage_cert(args: PolicyIterationArgs) -> dict:
         "jd_reveal": jd_reveal,
         "h2h": h2h,
         "routed": routed,
-        # The compounding statistic for stop_rules: play-only route when
+        # The compounding statistic for stop_rules: searched-only route when
         # read, else the full h2h.
         "compounding": {
-            "edge": routed["play_only"]["edge"]
-            if "play_only" in routed
+            "edge": routed["searched_only"]["edge"]
+            if "searched_only" in routed
             else h2h["edge"],
-            "se": routed["play_only"]["se"] if "play_only" in routed else h2h["se"],
-            "source": "play_only" if "play_only" in routed else "h2h",
+            "se": routed["searched_only"]["se"]
+            if "searched_only" in routed
+            else h2h["se"],
+            "source": "searched_only" if "searched_only" in routed else "h2h",
         },
         "bars": CERT_BARS,
     }
@@ -1296,7 +1314,7 @@ class PolicyIterationArgs:
     buffer_episodes: int = 250
     batch_segments: int = 32
     eta: float = 0.014
-    tilt_max: float = 8.0
+    tilt_max: float = 16.0
     trunk_epochs: int = 6
     head_epochs: int = 4
     lr: float = 3e-5
@@ -1360,7 +1378,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--tilt-max",
         type=float,
         default=default_of(PolicyIterationArgs, "tilt_max"),
-        help="|z| clip (nats)",
+        help="the furthest an action is pushed below the best one (nats)",
     )
     dst = ap.add_argument_group("distill")
     # §20.14 step 4 (pinned 2026-09-12): six trunk epochs at 3e-5, then
@@ -1448,7 +1466,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="routed_reads",
         action="store_false",
         default=default_of(PolicyIterationArgs, "routed_reads"),
-        help="skip the head-routed play-only / bidding-only h2h reads",
+        help="skip the head-routed searched-only / pick-and-bury-only h2h reads",
     )
     crt.add_argument(
         "--no-bars",

@@ -17,9 +17,22 @@ from sheepshead.agent.token_layout import (
     TRICK_TOKENS,
     TRICK_TYPE_ID,
 )
-from sheepshead.game import DECK_IDS, TRUMP, UNDER_CARD_ID
+from sheepshead.game import DECK_IDS, TRUMP, TRUMP_SET, UNDER_CARD_ID
 
 PAD_CARD_ID = 0
+CARD_ID_COUNT = 34  # 0 = none, 1..32 = DECK, 33 = the under
+FAIL_SUITS = ("C", "S", "H")
+FAIL_RANKS = ("A", "10", "K", "9", "8", "7")
+
+
+def fail_suit_of_card() -> torch.Tensor:
+    """Card id -> its fail suit's index in ``FAIL_SUITS``, -1 for trump,
+    none and the under: (CARD_ID_COUNT,) long."""
+    table = [-1] * CARD_ID_COUNT
+    for card, cid in DECK_IDS.items():
+        if card not in TRUMP_SET:
+            table[cid] = FAIL_SUITS.index(card[-1])
+    return torch.tensor(table, dtype=torch.long)
 
 
 @dataclass
@@ -29,12 +42,97 @@ class CardEmbeddingConfig:
     max_points: float = 11.0
 
 
-class TransformerCardReasoning(nn.Module):
-    """Allows cards to reason about each other through self-attention before pooling."""
+class FailRankEmbedding(nn.Module):
+    """A card embedding that cannot tell the fail suits apart
+    (Sheepshead_3.0_Plan_202612 section 13.2): 22 rows, for none, the 14
+    trump, the 6 fail ranks and the under, and a fixed table from the 34
+    card ids to them. The ace of clubs, spades and hearts share one row.
 
-    def __init__(self, d_token: int, n_heads: int = 4, n_layers: int = 2):
+    Called with card ids like ``nn.Embedding``. ``weight`` is the
+    (34, d_card) table by card id, read off the rows, so a consumer that
+    indexes the embedding's weight by card id (the critic's trump keys, the
+    analysis page) reads the shared rows.
+    """
+
+    ROWS = 1 + len(TRUMP) + len(FAIL_RANKS) + 1
+    UNDER_ROW = ROWS - 1
+    row_of_card: torch.Tensor
+
+    def __init__(self, d_card: int, card_config: "CardEmbeddingConfig | None"):
+        super().__init__()
+        self.rows = nn.Embedding(self.ROWS, d_card, padding_idx=PAD_CARD_ID)
+        table = [PAD_CARD_ID] * CARD_ID_COUNT
+        for card, cid in DECK_IDS.items():
+            if card in TRUMP_SET:
+                table[cid] = 1 + TRUMP.index(card)
+            else:
+                table[cid] = 1 + len(TRUMP) + FAIL_RANKS.index(card[:-1])
+        table[UNDER_CARD_ID] = self.UNDER_ROW
+        self.register_buffer(
+            "row_of_card", torch.tensor(table, dtype=torch.long), persistent=False
+        )
+        if card_config is not None and card_config.use_informed_init:
+            with torch.no_grad():
+                self.rows.weight.copy_(
+                    self._informed_init(d_card, card_config.max_points)
+                )
+
+    @staticmethod
+    def _informed_init(d_card: int, max_points: float) -> torch.Tensor:
+        """``CardReasoningEncoder._build_informed_card_init`` with one fail
+        flag and one fail-rank channel in place of one per suit:
+          [0] trump flag, [1] fail flag, [2] trump rank (0..1),
+          [3] fail rank (0..1), [4] points (0..1), [5] under flag,
+          [6..] zeros (learned offsets).
+        """
+        if d_card < 6:
+            raise ValueError(f"d_card must be >= 6 for the informed init: {d_card}")
+        init = torch.zeros((FailRankEmbedding.ROWS, d_card), dtype=torch.float32)
+        points = {"Q": 3, "J": 2, "A": 11, "10": 10, "K": 4}
+        for i, card in enumerate(TRUMP):
+            row = init[1 + i]
+            row[0] = 1.0
+            row[2] = (len(TRUMP) - i) / len(TRUMP)
+            row[4] = points.get(card[:-1], 0) / max_points
+        last = len(FAIL_RANKS) - 1
+        for i, rank in enumerate(FAIL_RANKS):
+            row = init[1 + len(TRUMP) + i]
+            row[1] = 1.0
+            row[3] = (last - i) / last
+            row[4] = points.get(rank, 0) / max_points
+        init[FailRankEmbedding.UNDER_ROW, 5] = 1.0
+        return init
+
+    @property
+    def weight(self) -> torch.Tensor:
+        return self.rows.weight[self.row_of_card]
+
+    def forward(self, ids: torch.Tensor) -> torch.Tensor:
+        return self.rows(self.row_of_card[ids])
+
+
+class TransformerCardReasoning(nn.Module):
+    """Allows cards to reason about each other through self-attention before pooling.
+
+    ``group_bias`` (off by default; Sheepshead_3.0_Plan_202612 section 13.3):
+    each head of each layer adds one learned number to the attention score of
+    every pair of tokens in the same group and another to every pair in
+    different groups. A token's group is a fail suit (0, 1 or 2) or -1 for
+    none, and pairs with a -1 get nothing. A token is in its own group. The
+    group number itself never reaches a weight: only whether two tokens share
+    one does, so renaming the groups changes nothing.
+    """
+
+    def __init__(
+        self,
+        d_token: int,
+        n_heads: int = 4,
+        n_layers: int = 2,
+        group_bias: bool = False,
+    ):
         super().__init__()
         self.d_token = d_token
+        self.n_heads = int(n_heads)
 
         # Multi-head self-attention layers
         self.attn_layers = nn.ModuleList(
@@ -62,15 +160,33 @@ class TransformerCardReasoning(nn.Module):
         self.ln_attn = nn.ModuleList([nn.LayerNorm(d_token) for _ in range(n_layers)])
         self.ln_ffn = nn.ModuleList([nn.LayerNorm(d_token) for _ in range(n_layers)])
 
-    def forward(self, tokens: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+        # (layer, head, [same group, different group]); standard normal, as in
+        # the scratch test (Sheepshead_3.0_Plan_202612 section 12.2).
+        self.group_bias = (
+            nn.Parameter(torch.randn(n_layers, self.n_heads, 2)) if group_bias else None
+        )
+
+    def forward(
+        self,
+        tokens: torch.Tensor,
+        mask: torch.Tensor,
+        groups: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         """
         Args:
             tokens: (B, N, d_token) where N is total cards
             mask: (B, N) boolean, True = valid card
+            groups: (B, N) long, each token's group (-1 for none); required
+                exactly when the module was built with ``group_bias``
 
         Returns:
             tokens: (B, N, d_token) after cross-card reasoning
         """
+        if (groups is None) != (self.group_bias is None):
+            raise ValueError("groups are given exactly when group_bias is on")
+        if groups is not None:
+            return self._forward_grouped(tokens, mask, groups)
+
         # Convert mask to attention mask format (True = ignore)
         attn_mask = ~mask  # (B, N)
 
@@ -87,6 +203,37 @@ class TransformerCardReasoning(nn.Module):
             ffn_out = ffn(tokens)
             tokens = ln2(tokens + ffn_out)
 
+        return tokens
+
+    def _forward_grouped(
+        self, tokens: torch.Tensor, mask: torch.Tensor, groups: torch.Tensor
+    ) -> torch.Tensor:
+        """``forward`` with the group bias: one additive (B * heads, N, N)
+        attention mask per layer, holding the bias and -inf at padded keys."""
+        assert self.group_bias is not None
+        B, N = mask.shape
+        member = groups.ge(0)
+        both = member.unsqueeze(2) & member.unsqueeze(1)  # (B, N, N)
+        same = both & groups.unsqueeze(2).eq(groups.unsqueeze(1))
+        # (B, 1, N, N) indicators against (1, H, 1, 1) per-head numbers.
+        same_f = same.to(tokens.dtype).unsqueeze(1)
+        diff_f = (both & ~same).to(tokens.dtype).unsqueeze(1)
+        padded = torch.zeros((B, 1, 1, N), dtype=tokens.dtype, device=tokens.device)
+        padded = padded.masked_fill(~mask.view(B, 1, 1, N), float("-inf"))
+        for layer, (attn, ffn, ln1, ln2) in enumerate(
+            zip(self.attn_layers, self.ffn_layers, self.ln_attn, self.ln_ffn)
+        ):
+            bias = self.group_bias[layer].view(1, self.n_heads, 2, 1, 1)
+            scores = same_f * bias[:, :, 0] + diff_f * bias[:, :, 1] + padded
+            attn_out, _ = attn(
+                tokens,
+                tokens,
+                tokens,
+                attn_mask=scores.reshape(B * self.n_heads, N, N),
+                need_weights=False,
+            )
+            tokens = ln1(tokens + attn_out)
+            tokens = ln2(tokens + ffn(tokens))
         return tokens
 
 
@@ -188,6 +335,8 @@ class CardReasoningEncoder(nn.Module):
         n_reasoning_layers: int = 4,
         d_model: int = 256,
         observe_picker_memory: bool = True,
+        shared_fail_ranks: bool = False,
+        attention_group_bias: bool = False,
     ):
         super().__init__()
         # Allow config to override d_card
@@ -201,11 +350,19 @@ class CardReasoningEncoder(nn.Module):
         # Feature/memory width; pool widths scale with it (256 -> 64/64/32/32,
         # matching the historical constants exactly).
         self.d_model = int(d_model)
+        # Width of the recurrent state carried between decisions: the
+        # memory GRU's d_model unless a subclass carries more beside it.
+        self.state_size = self.d_model
         pool_big = self.d_model // 4
         pool_small = self.d_model // 8
 
-        # Embeddings
-        self.card = nn.Embedding(34, d_card, padding_idx=PAD_CARD_ID)  # 0..33
+        # Embeddings. ``shared_fail_ranks``: one row per fail rank, shared by
+        # the three suits (FailRankEmbedding, with its own informed start).
+        self.card: nn.Embedding | FailRankEmbedding = (
+            FailRankEmbedding(d_card, card_config)
+            if shared_fail_ranks
+            else nn.Embedding(CARD_ID_COUNT, d_card, padding_idx=PAD_CARD_ID)
+        )
         self.seat = nn.Embedding(6, 4)  # 0=unknown, 1-5=relative positions
         self.role = nn.Embedding(4, 4)  # 0=none, 1=picker, 2=partner, 3=both
         self.card_type = nn.Embedding(
@@ -213,7 +370,11 @@ class CardReasoningEncoder(nn.Module):
         )  # 0=context, 1=memory, 2=hand, 3=trick, 4=blind, 5=bury
 
         # Optional informed initialization for card embeddings
-        if card_config and card_config.use_informed_init:
+        if (
+            card_config
+            and card_config.use_informed_init
+            and isinstance(self.card, nn.Embedding)
+        ):
             init_table = self._build_informed_card_init(
                 d_card=d_card,
                 max_points=card_config.max_points,
@@ -243,7 +404,10 @@ class CardReasoningEncoder(nn.Module):
 
         # Card reasoning via transformer
         self.card_reasoner = TransformerCardReasoning(
-            d_token=d_token, n_heads=n_reasoning_heads, n_layers=n_reasoning_layers
+            d_token=d_token,
+            n_heads=n_reasoning_heads,
+            n_layers=n_reasoning_layers,
+            group_bias=attention_group_bias,
         )
 
         # Pools per bag
@@ -470,7 +634,7 @@ class CardReasoningEncoder(nn.Module):
         Args:
             batch: List of observation dicts (``observation_for(player, agent)``:
                 get_state_dict plus the picker memory for legacy layouts)
-            memory_in: (B, 256) previous memory state, or None to use zeros
+            memory_in: (B, state_size) previous memory state, or None to use zeros
             device: Target device
 
         Returns:
@@ -573,7 +737,7 @@ class CardReasoningEncoder(nn.Module):
         # Initialize memory if not provided
         if memory_in is None:
             memory_in = torch.zeros(
-                (B, self.d_model), dtype=torch.float32, device=device
+                (B, self.state_size), dtype=torch.float32, device=device
             )
         elif device is not None:
             memory_in = memory_in.to(device)
@@ -590,12 +754,10 @@ class CardReasoningEncoder(nn.Module):
         called_emb = self.card(obs["called_card_id"])  # (B, d_card)
 
         # Build context token from header + called card
-        context_tok = self.context_mlp(
-            torch.cat([header_scalar, called_emb], dim=1)
-        )  # (B, d_token)
+        context_tok = self._context_token(header_scalar, called_emb)  # (B, d_token)
 
         # 2. Project memory_in → memory_token
-        memory_tok = self.memory_in_proj(memory_in)  # (B, d_token)
+        memory_tok = self._memory_token(memory_in)  # (B, d_token)
 
         # 3. Derive actor role from picker_rel and partner_rel
         actor_role_id = (
@@ -643,6 +805,12 @@ class CardReasoningEncoder(nn.Module):
                     (B, 2), BURY_TYPE_ID, dtype=torch.long, device=device_actual
                 ),
             ]
+        extra = self._extra_tokens(obs, memory_in)
+        if extra is not None:
+            extra_tok, extra_mask, extra_type = extra
+            token_parts.append(extra_tok)
+            mask_parts.append(extra_mask)
+            type_parts.append(extra_type)
         all_tokens = torch.cat(token_parts, dim=1)  # (B, N, d_token)
         all_mask = torch.cat(mask_parts, dim=1)  # (B, N)
 
@@ -650,7 +818,12 @@ class CardReasoningEncoder(nn.Module):
         all_tokens = all_tokens + self.card_type(torch.cat(type_parts, dim=1))
 
         # 7. Run transformer
-        all_tokens = self.card_reasoner(all_tokens, all_mask)
+        groups = self._token_groups(obs)
+        all_tokens = (
+            self.card_reasoner(all_tokens, all_mask)
+            if groups is None
+            else self.card_reasoner(all_tokens, all_mask, groups)
+        )
 
         # 8. Extract post-attention tokens
         context_out = all_tokens[:, CONTEXT_TOKEN, :]  # (B, d_token)
@@ -683,6 +856,31 @@ class CardReasoningEncoder(nn.Module):
             all_tokens,
             all_mask,
         )
+
+    def _context_token(
+        self, header_scalar: torch.Tensor, called_emb: torch.Tensor
+    ) -> torch.Tensor:
+        """Overridable seam: the (B, d_token) context token from the
+        normalized header and the called card's embedding."""
+        return self.context_mlp(torch.cat([header_scalar, called_emb], dim=1))
+
+    def _memory_token(self, memory_in: torch.Tensor) -> torch.Tensor:
+        """Overridable seam: the (B, d_token) memory token from the
+        (B, state_size) state carried in."""
+        return self.memory_in_proj(memory_in)
+
+    def _extra_tokens(
+        self, obs: Dict[str, torch.Tensor], memory_in: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None:
+        """Overridable seam: (tokens (B, N, d_token), mask (B, N), token
+        type ids (B, N)) appended after the shared layout, or None."""
+        return None
+
+    def _token_groups(self, obs: Dict[str, torch.Tensor]) -> torch.Tensor | None:
+        """Overridable seam: each token's group for the attention bias,
+        (B, N) long over the whole sequence, or None for an encoder built
+        without ``attention_group_bias``."""
+        return None
 
     def _pool_fuse_update(
         self,
@@ -782,7 +980,7 @@ class CardReasoningEncoder(nn.Module):
 
         Args:
             sequences: List of B sequences, each a list of observation dicts
-            memory_in: (B, 256) initial memory state, or None for zeros
+            memory_in: (B, state_size) initial memory state, or None for zeros
             device: Target device
 
         Returns:
@@ -811,7 +1009,7 @@ class CardReasoningEncoder(nn.Module):
         # Initialize memory
         if memory_in is None:
             memory_state = torch.zeros(
-                (B, self.d_model), dtype=torch.float32, device=device
+                (B, self.state_size), dtype=torch.float32, device=device
             )
         else:
             memory_state = memory_in.to(device) if device is not None else memory_in

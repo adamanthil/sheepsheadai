@@ -15,10 +15,11 @@
               share one clock) and promotes its boundary snapshot to a HOF
               anchor.
   bidding     The bidding-only PG phase between policy-iteration rounds
-              (§4.4): the league phase with encoder, actor adapter and play
-              head FROZEN (PPOAgent.set_trainable_heads) so the pick /
-              partner / call heads re-optimize on terminal reward under the
-              improved play without touching what search installed. Fixed
+              (§4.4): the league phase with encoder, actor adapter, play
+              head and partner choice FROZEN (PPOAgent.set_trainable_heads)
+              so the pick and bury heads re-optimize on terminal reward
+              under the improved play and calls without touching what search
+              installed. Fixed
               entropy coefficients (BiddingHyperparams), no controller: the
               bidding heads sharpen as far as reward pushes them against a
               regularizer about a third of the league's; the deployed

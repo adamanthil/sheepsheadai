@@ -126,7 +126,7 @@ def play_game(task: tuple) -> dict:
             p = W["p_trick"].get(trick, 0.0)
             if det_rng.random() < p:
                 t0 = time.time()
-                s_lo, _ = dc._search_node(
+                s_lo, _ = dc.search_node(
                     game,
                     player,
                     valid_actions,
@@ -140,7 +140,7 @@ def play_game(task: tuple) -> dict:
                     saved = init_args["d_rollout"]
                     init_args["d_rollout"] = int(high_d)
                 try:
-                    s_hi, _ = dc._search_node(
+                    s_hi, _ = dc.search_node(
                         game,
                         player,
                         valid_actions,

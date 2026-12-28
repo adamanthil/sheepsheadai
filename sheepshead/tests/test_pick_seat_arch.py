@@ -200,4 +200,4 @@ def test_pick_seat_phase_anneals_pick_entropy(episode, expected):
 
     apply_schedules(episode, cast(MainPhaseContext, Context()))
     assert Context.training_agent.entropy_coeff_pick == pytest.approx(expected)
-    assert Context.training_agent.entropy_coeff_partner == 0.05
+    assert Context.training_agent.entropy_coeff_partner == 0.0

@@ -10,7 +10,10 @@ early warnings, shown in the program's status and report.
              says whether the last update helped. The rows are positions
              P_in's own play reached, so the comparison is on P_in's
              ground; its standard error is clustered by game, the unit the
-             rows come in.
+             rows come in. Searched partner choices are read as a group of
+             their own (``calls``), and again for the called suit alone
+             (``called_suit``: the miss among the calls once one is made,
+             which going alone less cannot improve); every other group is plays.
   sharpness  After the update, P_out against P_in on the same chunk: the
              entropy of P_out and of the targets on the searched rows and
              KL(P_out || P_in), overall and on the called trick, and
@@ -130,8 +133,17 @@ def policy_rows(
     return out
 
 
-def _searched(ev: dict) -> bool:
+def _targeted(ev: dict) -> bool:
     return ev.get("distill_set") == "targeted"
+
+
+def _searched(ev: dict) -> bool:
+    """A searched play."""
+    return _targeted(ev) and infer_head(ev["valid_actions"]) == "play"
+
+
+def _searched_call(ev: dict) -> bool:
+    return _targeted(ev) and infer_head(ev["valid_actions"]) == "partner"
 
 
 def _retention(ev: dict) -> bool:
@@ -234,6 +246,26 @@ def miss(probs: np.ndarray, q: np.ndarray) -> float:
     return float(SCORE_PER_Q * (probs * (q.max() - q)).sum())
 
 
+def _call_options(ev: dict) -> list[int]:
+    """Where the row's calls sit among its legal actions, ALONE left out."""
+    return [
+        i
+        for i, a in enumerate(sorted(ev["valid_actions"]))
+        if ACTIONS[a - 1].startswith("CALL ")
+    ]
+
+
+def _row_miss(probs: np.ndarray, ev: dict) -> float:
+    return miss(probs, np.asarray(ev["search_q"]))
+
+
+def called_suit_miss(probs: np.ndarray, ev: dict) -> float:
+    """The score missed among the calls alone, given that one is made."""
+    calls = _call_options(ev)
+    p = np.clip(probs[calls], 1e-12, None)
+    return miss(p / p.sum(), np.asarray(ev["search_q"])[calls])
+
+
 def entropy(p: np.ndarray) -> float:
     p = np.clip(p, 1e-12, None)
     return float(-(p * np.log(p)).sum())
@@ -265,24 +297,27 @@ def clustered_mean(values: list[float], clusters: list[int]) -> dict:
 def check(targeted: str, policy: str, previous: str | None) -> dict:
     episodes, games = _flatten(targeted)
     rows = list(_rows(episodes, games, _searched))
+    calls = list(_rows(episodes, games, _searched_call))
     policies = {"in": policy} | ({"prev": previous} if previous else {})
     read = {
-        name: policy_rows(ckpt, episodes, _searched) for name, ckpt in policies.items()
+        name: policy_rows(ckpt, episodes, _targeted) for name, ckpt in policies.items()
     }
     out: dict = {"policies": policies, "rows": len(rows)}
-    for group, member in (("all", lambda ev: True), (CALLED_TRICK, _called)):
-        chosen = [(key, game, ev) for key, game, ev in rows if member(ev)]
+    called_trick = [row for row in rows if _called(row[2])]
+    called_suit = [row for row in calls if len(_call_options(row[2])) > 1]
+    for group, chosen, missed in (
+        ("all", rows, _row_miss),
+        (CALLED_TRICK, called_trick, _row_miss),
+        ("calls", calls, _row_miss),
+        ("called_suit", called_suit, called_suit_miss),
+    ):
         stats = {}
         for name in policies:
-            values = [
-                miss(read[name][key], np.asarray(ev["search_q"]))
-                for key, _, ev in chosen
-            ]
+            values = [missed(read[name][key], ev) for key, _, ev in chosen]
             stats[name] = clustered_mean(values, [game for _, game, _ in chosen])
         if previous:
             diff = [
-                miss(read["in"][key], np.asarray(ev["search_q"]))
-                - miss(read["prev"][key], np.asarray(ev["search_q"]))
+                missed(read["in"][key], ev) - missed(read["prev"][key], ev)
                 for key, _, ev in chosen
             ]
             stats["in_minus_prev"] = clustered_mean(
@@ -303,16 +338,21 @@ def sharpness(
 ) -> dict:
     episodes, games = _flatten(targeted)
     searched = list(_rows(episodes, games, _searched))
+    calls = list(_rows(episodes, games, _searched_call))
     retained = list(_rows(episodes, games, _retention))
 
     def either(ev: dict) -> bool:
-        return _searched(ev) or _retention(ev)
+        return _targeted(ev) or _retention(ev)
 
     p_in = policy_rows(policy_in, episodes, either)
     p_out = policy_rows(policy_out, episodes, either)
     out: dict = {"policies": {"in": policy_in, "out": policy_out, "theta0": theta0}}
-    for group, member in (("all", lambda ev: True), (CALLED_TRICK, _called)):
-        chosen = [(key, game, ev) for key, game, ev in searched if member(ev)]
+    called_trick = [row for row in searched if _called(row[2])]
+    for group, chosen in (
+        ("all", searched),
+        (CALLED_TRICK, called_trick),
+        ("calls", calls),
+    ):
         out[group] = {
             "rows": len(chosen),
             "entropy_out": _mean(entropy(p_out[key]) for key, _, _ in chosen),

@@ -106,7 +106,7 @@ def bench_device(
     results = {}
     for batch in batch_sizes:
         observations = build_batch(states, batch)
-        memory = torch.zeros((batch, agent.encoder.d_model), device=device)
+        memory = torch.zeros((batch, agent.state_size), device=device)
         hand_ids = torch.as_tensor(
             np.stack([s["hand_ids"] for s in observations]),
             dtype=torch.long,

@@ -17,6 +17,12 @@ import time
 from sheepshead.training.program_config import ProgramConfig
 from sheepshead.training.train_ppo import episode_of
 
+# The tree this module was imported from. Stages run its code, whatever the
+# working directory or the environment's editable install names.
+_REPO_ROOT = os.path.dirname(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+)
+
 
 class StopAfter(Exception):
     """The ``stop_after`` boundary was reached: pause for operator work."""
@@ -329,7 +335,7 @@ class ProgramRun:
                 cmd,
                 stdout=logf,
                 stderr=subprocess.STDOUT,
-                env=dict(os.environ, PYTHONPATH="."),
+                env=dict(os.environ, PYTHONPATH=_REPO_ROOT),
                 pass_fds=() if self._lock_fd is None else (self._lock_fd,),
             )
             self._note_lock_holder(f"{label!r} pid {proc.pid}")

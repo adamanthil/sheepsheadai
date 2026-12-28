@@ -29,22 +29,21 @@ to start while a file named in `final.references`, `league.panel` or
 
 `uv run training-program` runs the whole program from one configuration tree
 (`sheepshead/training/program_config.py`). The defaults are the
-pre-registered run: the 2.0 retrain on `perceiver-recall-v2` (Sheepshead
-2.0 Plan notebook), its policy iteration restarted in December 2026 on
-rolling updates as recipe 2.1 (Sheepshead 2.1 Plan notebook). Bootstrap,
-oracle and league are 2.0's and shared; "2.0" alone now means the
-archived policy iteration (θ₁ to θ₄). The code that ran 2.0 is at the tag
-`pipeline-2.0`, and the code that ran 1.0 at `pipeline-1.0`. Each run's
-configuration loads at its tag and is refused here.
+pre-registered run, 3.0: a run from scratch on the suit-symmetric
+`perceiver-recall-v3` (Sheepshead 3.0 Plan notebook), with 2.0's bootstrap
+and league, no oracle gates, and 2.1's rolling policy iteration with the
+partner choice searched. The code that ran 1.0 and 2.0 is at the tags
+`pipeline-1.0` and `pipeline-2.0`; 2.1 runs from its own worktree. Each
+run's configuration loads in its own tree and is refused here.
 
 ```bash
-uv run training-program --run-name 202611_recall_v2             # the pre-registered run
+uv run training-program --run-name 202612_recall_v3             # the pre-registered run
 uv run training-program --config runs/x/config.json      # a modified program
-uv run training-program --dry-run --run-name 202611_recall_v2   # print the config and first command
+uv run training-program --dry-run --run-name 202612_recall_v3   # print the config and first command
 ```
 
 `--config` takes JSON shaped like `ProgramConfig`. It must name the recipe
-this tree runs (`"recipe": "2.1"`); fields it leaves out keep their
+this tree runs (`"recipe": "3.0"`); fields it leaves out keep their
 defaults, and a field that does not exist is an error. `--stop-after bootstrap`, `--stop-after oracle`, `--stop-after
 iter<k>.update<j>.<corpus|targets|distill>` or `--stop-after
 iter<k>.<cert|bidding>` pauses at that boundary; re-run without it to
@@ -53,10 +52,10 @@ resume.
 A long run is launched detached, with its output and pid beside the run:
 
 ```bash
-mkdir -p runs/202611_recall_v2
-nohup uv run --frozen training-program --run-name 202611_recall_v2 \
-    >> runs/202611_recall_v2/orchestrator.log 2>&1 &
-echo $! > runs/202611_recall_v2/orchestrator.pid
+mkdir -p runs/202612_recall_v3
+nohup uv run --frozen training-program --run-name 202612_recall_v3 \
+    >> runs/202612_recall_v3/orchestrator.log 2>&1 &
+echo $! > runs/202612_recall_v3/orchestrator.pid
 ```
 
 Do not `uv sync` while a run is live: the stages are started from the same
@@ -66,12 +65,12 @@ A long run therefore gets a worktree of its own, on a branch of the same
 name, with its own `.venv` and model files; only `runs/` is shared, linked
 to the main clone's so every run directory stays in one place. A worktree
 that links the main clone's `.venv` is not enough: a `uv sync` in the main
-clone would change the live run. For the 2.1 run, from the main clone
+clone would change the live run. For the 3.0 run, from the main clone
 once the code is merged:
 
 ```bash
-git worktree add -b sheepsheadai-2.1-run ../sheepsheadai-2.1-run main
-cd ../sheepsheadai-2.1-run
+git worktree add -b sheepsheadai-3.0-run ../sheepsheadai-3.0-run main
+cd ../sheepsheadai-3.0-run
 ln -s ../sheepsheadai/runs runs
 uv sync --frozen --extra dev                          # its own .venv, from uv.lock
 cp ../sheepsheadai/models/*.pt models/                # or: uv run python -m sheepshead.eval.fetch_models
@@ -106,8 +105,8 @@ once the run had launched (last in `a77c9ebd`,
 ### Watching a run
 
 ```bash
-uv run --frozen python -m sheepshead.training.program_status --run-name 202611_recall_v2
-uv run --frozen python -m sheepshead.training.program_status --run-name 202611_recall_v2 --watch 600
+uv run --frozen python -m sheepshead.training.program_status --run-name 202612_recall_v3
+uv run --frozen python -m sheepshead.training.program_status --run-name 202612_recall_v3 --watch 600
 ```
 
 `program_status` reads the run directory and nothing else. It prints the
@@ -163,19 +162,20 @@ Markers in `program.log`: `▶` stage start (command beneath), `✔` completion,
 | Phase | What it does | Time | Output | Decided by |
 |---|---|---|---|---|
 | 0 Bootstrap | shaped-reward self-play, 400k episodes | 6–8 h | `bootstrap/final.pt` | last greedy probe's leaster rate below 50% |
-| 1 Oracle | fits the history oracle and the recurrent control at two seeds | ~4–6 h | `oracle/oracle_init.pt`, `oracle/gate/` | offline oracle gate |
-| 2 League | terminal-reward PPO against a snapshot population, 1M episodes per generation | ~16 h per generation (generation 1 ~21 h), 3–10 generations | `league/checkpoints/checkpoint_<g>000000.pt` | handoff rule, aux-head readiness, convention bounds, online oracle gate at 200k, tripwires |
-| 3 Policy iteration | updates (search a chunk, train on the window), then certification and a bidding fine-tune per iteration | about 18 h of search per update's 7,000 games at 8 workers, then its training, four updates per iteration after the first, up to 10 iterations | `pi/iter<k>/bidding/final.pt` | adoption cert per iteration, leaster-hand rule; stops when play-only gain stalls |
+| 1 Oracle | fits the history oracle; with a control architecture set, both layouts at two seeds | ~3 h (~4–6 h with the gate) | `oracle/oracle_init.pt`, `oracle/gate/` | offline oracle gate, if on |
+| 2 League | terminal-reward PPO against a snapshot population, 1M episodes per generation | ~16 h per generation (generation 1 ~21 h), 3–10 generations | `league/checkpoints/checkpoint_<g>000000.pt` | handoff rule, aux-head readiness, convention bounds, online oracle gate at 200k if on, tripwires |
+| 3 Policy iteration | updates (search a chunk, train on the window), then certification and a bidding fine-tune per iteration | about 18 h of search per update's 7,000 games at 8 workers, then its training, four updates per iteration after the first, up to 10 iterations | `pi/iter<k>/bidding/final.pt` | adoption cert per iteration, leaster-hand rule; stops when searched-only gain stalls |
 | 4 Final | head-to-head reads against references, release reads, convention battery, exploitability audit | | `final/release.pt` | recorded for operator review |
 
 Tripwires (`gates` in the config) halt for review when the run is a full
 stage behind 1.0's curve: the PANEL-A and PANEL-B composite at the bootstrap
-end, at generation 2 and at the handoff; the play-only gain of iteration 1;
+end, at generation 2 and at the handoff; the searched-only gain of iteration 1;
 and any iteration whose leaster-hand edge is more than 2 SE negative.
 
 The commands below are the ones the orchestrator issues, for a run named
-`202611_recall_v2`, showing the arguments the program sets. The orchestrator
-builds each from the stage's own argument declaration
+`202611_recall_v2` (2.0) with its oracle gates on, showing the arguments
+the program sets. 3.0's name `perceiver-recall-v3` and run no gate. The
+orchestrator builds each from the stage's own argument declaration
 (`sheepshead/training/program_stages.py`) and spells out every value,
 defaults included; `program.log` has the full lines.
 
@@ -304,7 +304,7 @@ update):
 uv run python -m sheepshead.training.distill_corpus --resume --ckpt <player> \
     --out-dir runs/202611_recall_v2/pi/iter2/update2/corpus --games 7000 --workers 8 \
     --seed 20260905 --iters 256 --iters-schedule t0-lead:1024,t1-lead:512 --replicates 1 \
-    --search-leasters --play-weight-exponent 0.25 --pool-ess-fraction 0.25 --policy-discards \
+    --search-leasters --search-calls --play-weight-exponent 0.25 --pool-ess-fraction 0.25 --policy-discards \
     --node-telemetry runs/202611_recall_v2/pi/iter2/update2/corpus/nodes.jsonl
 # 2. targets: the player's policy tilted by each searched row's Q
 uv run python -m sheepshead.training.policy_iteration target \
@@ -330,8 +330,9 @@ uv run python -m sheepshead.training.update_reads sharpness \
     --out runs/202611_recall_v2/pi/iter2/update2/sharpness.json
 ```
 
-After the iteration's last update, the cert and the bidding phase run as
-before, from the last update's policy:
+After the iteration's last update come the cert and the bidding phase, from
+the last update's policy. The bidding phase trains pick and bury only; search
+teaches the plays and the partner choice:
 
 ```bash
 uv run python -m sheepshead.training.policy_iteration cert --ckpt <theta_k> \
@@ -372,7 +373,7 @@ The recipe (`policy_iteration` in the config):
 
 - **The window.** An update trains on its chunk and the chunks of the
   updates just before it in run order, every row of them. Their retention
-  rows (pick, call, bury) are re-anchored in memory to the network the
+  rows (pick, bury) are re-anchored in memory to the network the
   update starts from, so they hold bidding where the policy is now, after
   any bidding phase, rather than where it was when the chunk was played.
   Stored files and search targets never change. The current chunk keeps its
@@ -399,7 +400,7 @@ The recipe (`policy_iteration` in the config):
   trump lead at least 96.5%, trick-0 defender trump lead at most 4%, and a
   median play-logit spread no more than 0.3 below θ_k's.
 - After the cert the orchestrator reads two tripwires: the leaster-hand edge
-  (every iteration) and the play-only gain (iteration 1).
+  (every iteration) and the searched-only gain (iteration 1).
 - θ_{k+1} is the adopted bidding-phase checkpoint. It is also scored on
   PANEL-A and PANEL-B (`program/panel_iter<k>.npz`, `panelB_iter<k>.npz`),
   for the record only.
@@ -410,7 +411,7 @@ The recipe (`policy_iteration` in the config):
 The iteration summary and stop lines in `program.log`:
 
 ```
-iter 1: compounding gain (play_only) +0.0036±0.0023; full h2h +0.0029±0.0025; theta_1 = runs/.../bidding/final.pt
+iter 1: compounding gain (searched_only) +0.0036±0.0023; full h2h +0.0029±0.0025; theta_1 = runs/.../bidding/final.pt
 policy iteration STOP: <reason>
 ```
 
@@ -532,6 +533,8 @@ In `notebooks/`:
   criterion in §5, the launch runbook in §8.
 - [Sheepshead_2.1_Plan_202612.md](../notebooks/Sheepshead_2.1_Plan_202612.md):
   2.1, the policy iteration restarted on rolling updates.
+- [Sheepshead_3.0_Plan_202612.md](../notebooks/Sheepshead_3.0_Plan_202612.md):
+  the 3.0 run and its suit-symmetric network (§12, §13).
 - [Training_Program_Redesign_202609.md](../notebooks/Training_Program_Redesign_202609.md):
   the program. Phases in §4, stop rules and gates in §5, decision log in §0.
 - [CE_Teacher_Design_202608.md](../notebooks/CE_Teacher_Design_202608.md):

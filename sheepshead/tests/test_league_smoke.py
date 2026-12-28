@@ -105,21 +105,27 @@ class TestRunPhase:
         assert "oracle_state_dict" not in ckpt
         assert ckpt.get("arch") == "perceiver-recall"
 
-    def test_bidding_phase_freezes_the_play_path(self):
+    @pytest.mark.parametrize("arch", ["perceiver-recall", "perceiver-recall-v3"])
+    def test_bidding_phase_moves_only_what_search_does_not_teach(self, arch):
+        """On v3 the frozen partner choice includes the call pointer
+        (Sheepshead_3.0_Plan_202612 section 13.7, check 4)."""
         league = League(os.path.join(self.dir, "league"))
-        agent = self._agent("bidding")
+        agent = self._agent("bidding", arch)
         frozen_before = {
             k: v.detach().clone()
             for k, v in agent.actor.state_dict().items()
-            if k.startswith(agent.PLAY_HEAD_PREFIXES)
+            if k.startswith(agent.PLAY_HEAD_PREFIXES + agent.PARTNER_HEAD_PREFIXES)
         }
+        assert any(k.startswith("partner_basic_head") for k in frozen_before)
+        if arch == "perceiver-recall-v3":
+            assert any(k.startswith("call_pointer.") for k in frozen_before)
         encoder_before = {
             k: v.detach().clone() for k, v in agent.encoder.state_dict().items()
         }
         bidding_before = {
             k: v.detach().clone()
             for k, v in agent.actor.state_dict().items()
-            if not k.startswith(agent.PLAY_HEAD_PREFIXES)
+            if k not in frozen_before
         }
         end = self._run("bidding", agent, league)
         assert end == 8
@@ -221,8 +227,7 @@ def test_set_trainable_heads_partitions_the_actor():
     agent.set_trainable_heads("bidding")
     assert all(not p.requires_grad for p in agent.encoder.parameters())
     for name, p in agent.actor.named_parameters():
-        assert p.requires_grad == (not name.startswith(agent.PLAY_HEAD_PREFIXES)), name
-    assert any(p.requires_grad for p in agent.actor.parameters())
+        assert p.requires_grad == name.startswith("pick_head"), name
     assert all(p.requires_grad for p in agent.critic.parameters())
     agent.set_trainable_heads("all")
     assert all(p.requires_grad for p in agent.encoder.parameters())

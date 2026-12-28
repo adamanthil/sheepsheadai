@@ -19,7 +19,7 @@ from sheepshead.training.distill_corpus import ROW_SCHEMA_VERSION
 pytestmark = pytest.mark.slow
 
 ETA = 0.014
-TILT_MAX = 8.0
+TILT_MAX = 16.0
 
 
 def _v2_agent():
@@ -109,7 +109,7 @@ def test_label_only_stages_fit_no_model_and_train_the_history_oracle(tmp_path):
     assert report["eta"] == ETA and report["rows"] > 0
 
     # Every searched row's target is the tilt of theta_k's prior by its own
-    # centered Q at one temperature: t ∝ p * exp(clip(q~ / eta, ±8)).
+    # Q, less its best, at one temperature.
     targeted = torch.load(out_dir / "targeted" / "corpus_0000.pt", weights_only=False)
     rows = leaster_rows = 0
     for ep in targeted["episodes"]:
@@ -119,7 +119,7 @@ def test_label_only_stages_fit_no_model_and_train_the_history_oracle(tmp_path):
             rows += 1
             leaster_rows += int(e["node_class"].startswith("leaster|"))
             q = torch.tensor(e["search_q"], dtype=torch.float64)
-            z = ((q - q.mean()) / ETA).clamp(-TILT_MAX, TILT_MAX)
+            z = ((q - q.max()) / ETA).clamp(min=-TILT_MAX)
             prior = torch.tensor(e["anchor_probs"], dtype=torch.float64)
             expected = torch.softmax(prior.clamp(min=1e-12).log() + z, dim=0)
             assert torch.allclose(

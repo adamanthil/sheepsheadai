@@ -2,6 +2,7 @@
 commands carry the pre-registered flags, the config round-trips as the
 pre-registration artifact, and the smoke preset covers every phase."""
 
+import copy
 import csv
 import json
 import os
@@ -12,6 +13,7 @@ import time
 import pytest
 
 import sheepshead.training.run_training_program as rtp
+from sheepshead.training import program_run
 from sheepshead.training import program_stages as stages
 from sheepshead.training.distill_corpus import file_sha16
 from sheepshead.training.program_config import FinalConfig, ProgramConfig
@@ -23,6 +25,13 @@ from sheepshead.training.run_training_program import Program
 def _program(tmp_path, monkeypatch, cfg=None):
     monkeypatch.chdir(tmp_path)
     return Program(cfg or ProgramConfig(run_name="t"))
+
+
+def _gated_program(tmp_path, monkeypatch):
+    """A program with the 2.0 run's oracle gates on."""
+    cfg = ProgramConfig(run_name="t", arch="perceiver-recall-v2")
+    cfg.oracle.control_arch = "perceiver-recall-v2-gru-oracle"
+    return _program(tmp_path, monkeypatch, cfg)
 
 
 def _touch(path: str, text: str = "") -> str:
@@ -110,6 +119,15 @@ class FakeStages:
         return [cmd for label, cmd in self.calls if label.endswith(f" {step}")]
 
 
+def test_a_stage_runs_the_code_of_the_program_that_launched_it(tmp_path, monkeypatch):
+    p = _program(tmp_path, monkeypatch)
+    os.makedirs(p.program_dir, exist_ok=True)
+    show = "import sheepshead.training.program_run as m; print(m.__file__)"
+    p._run("show", [sys.executable, "-c", show], "show.log")
+    with open(os.path.join(p.program_dir, "show.log")) as f:
+        assert f.read().strip() == program_run.__file__
+
+
 def test_config_round_trips(tmp_path):
     cfg = ProgramConfig(run_name="x")
     cfg.league.max_generations = 5
@@ -156,7 +174,7 @@ def test_bidding_command_runs_the_league_greedy_probe(tmp_path, monkeypatch):
 
 
 def test_league_commands_distinguish_generation_one(tmp_path, monkeypatch):
-    p = _program(tmp_path, monkeypatch)
+    p = _gated_program(tmp_path, monkeypatch)
     os.makedirs(p.paths.bootstrap_dir)
     open(p.paths.bootstrap_final, "wb").close()
     gen1 = stages.league_trainer(p.cfg, p.paths, 1, p.paths.bootstrap_final)
@@ -567,6 +585,8 @@ def test_a_partial_corpus_is_resumed_not_restarted(tmp_path, monkeypatch):
     assert "--resume" in cmds[0]
     # The 2.0 corpus searches leasters.
     assert "--search-leasters" in cmds[0]
+    # Since 2.2 the corpus searches the partner choice too.
+    assert "--search-calls" in cmds[0]
     # Its search weights worlds by plays, from pools sized by ESS, and lets
     # the policy choose the picker's bury.
     for flag in ("--play-weight-exponent", "--pool-ess-fraction"):
@@ -577,21 +597,23 @@ def test_a_partial_corpus_is_resumed_not_restarted(tmp_path, monkeypatch):
 # --------------------------------------------------------------------------- #
 # 2.0: oracle gates, tripwires, release reads (Sheepshead_2.0_Plan section 5)
 # --------------------------------------------------------------------------- #
-def test_the_default_program_is_the_2_0_run():
+def test_the_default_program_is_the_registered_run():
     cfg = ProgramConfig(run_name="x")
-    assert cfg.arch == "perceiver-recall-v2"
-    assert cfg.oracle.control_arch == "perceiver-recall-v2-gru-oracle"
+    assert cfg.arch == "perceiver-recall-v3"
+    assert cfg.oracle.control_arch is None
     assert cfg.oracle.gate_seeds == [42, 43] and cfg.oracle.shadow_until == 200_000
     pi = cfg.policy_iteration
-    assert pi.search_leasters
+    assert pi.search_leasters and pi.search_calls
     assert pi.eta == 0.014
     assert list(cfg.final.references) == ["v1_1", "v1_0", "v2_release", "prod_30m"]
     assert cfg.final.release_reference == "v1_1"
-    assert cfg.gates.iter1_play_only_min == 0.010 and cfg.gates.leaster_edge_se == 2.0
+    assert (
+        cfg.gates.iter1_searched_only_min == 0.010 and cfg.gates.leaster_edge_se == 2.0
+    )
 
 
 def test_generation_one_carries_the_shadow_critic(tmp_path, monkeypatch):
-    p = _program(tmp_path, monkeypatch)
+    p = _gated_program(tmp_path, monkeypatch)
     gen1 = stages.league_trainer(p.cfg, p.paths, 1, p.paths.bootstrap_final)
     gen2 = stages.league_trainer(p.cfg, p.paths, 2, p.paths.boundary_ckpt(1))
     assert gen1[gen1.index("--shadow-arch") + 1] == "perceiver-recall-v2-gru-oracle"
@@ -627,7 +649,7 @@ def _gate_json(p, passed):
 
 
 def test_the_oracle_phase_is_the_offline_gate(tmp_path, monkeypatch):
-    p = _program(tmp_path, monkeypatch)
+    p = _gated_program(tmp_path, monkeypatch)
     os.makedirs(os.path.join(p.run_dir, "oracle"))
     cmds = []
 
@@ -655,7 +677,7 @@ def test_the_oracle_phase_is_the_offline_gate(tmp_path, monkeypatch):
 
 
 def test_a_failed_offline_gate_halts_until_the_operator_chooses(tmp_path, monkeypatch):
-    p = _program(tmp_path, monkeypatch)
+    p = _gated_program(tmp_path, monkeypatch)
     os.makedirs(os.path.join(p.run_dir, "oracle"))
     open(os.path.join(p.run_dir, "oracle", "dataset.pt"), "w").close()
     p._run = lambda label, cmd, log_name: _gate_json(p, passed=False)
@@ -792,7 +814,7 @@ def test_generation_two_and_the_handoff_read_the_composite(tmp_path, monkeypatch
     assert stub.judged
 
 
-def _cert_json(it_dir, leaster_edge, play_only):
+def _cert_json(it_dir, leaster_edge, searched_only):
     os.makedirs(it_dir, exist_ok=True)
     cert = {
         "candidate": "cand.pt",
@@ -804,8 +826,8 @@ def _cert_json(it_dir, leaster_edge, play_only):
             "leaster": {"edge": leaster_edge, "se": 0.01, "n": 600},
         },
         "probe_means": {"called_suit_lead_rate": 95.0},
-        "compounding": {"edge": play_only, "se": 0.003, "source": "play_only"},
-        "routed": {"play_only": {"edge": play_only, "se": 0.003}},
+        "compounding": {"edge": searched_only, "se": 0.003, "source": "searched_only"},
+        "routed": {"searched_only": {"edge": searched_only, "se": 0.003}},
     }
     with open(os.path.join(it_dir, "cert.json"), "w") as f:
         json.dump(cert, f)
@@ -830,24 +852,28 @@ def _earlier_updates(p, k):
 
 def test_a_leaster_edge_two_se_negative_halts_the_iteration(tmp_path, monkeypatch):
     p = _program(tmp_path, monkeypatch)
-    _cert_json(_iteration_ready_for_cert(p, 2), leaster_edge=-0.021, play_only=0.004)
+    _cert_json(
+        _iteration_ready_for_cert(p, 2), leaster_edge=-0.021, searched_only=0.004
+    )
     with pytest.raises(NeedsReview, match="iter2_leaster"):
         p.run_iteration(2, "theta.pt")
     # -0.019 +- 0.010 is inside 2 SE: no halt, and iteration 2 has no
-    # play-only floor.
+    # searched-only floor.
     (tmp_path / "ok").mkdir()
     p = _program(tmp_path / "ok", monkeypatch)
-    _cert_json(_iteration_ready_for_cert(p, 2), leaster_edge=-0.019, play_only=0.001)
+    _cert_json(
+        _iteration_ready_for_cert(p, 2), leaster_edge=-0.019, searched_only=0.001
+    )
     theta, _ = p.run_iteration(2, "theta.pt")
     assert theta == "cand.pt"
     assert p.state["tripwires"]["iter2_leaster"]["tripped"] is False
-    assert "iter1_play_only" not in p.state["tripwires"]
+    assert "iter1_searched_only" not in p.state["tripwires"]
 
 
-def test_iteration_one_reads_the_play_only_floor(tmp_path, monkeypatch):
+def test_iteration_one_reads_the_searched_only_floor(tmp_path, monkeypatch):
     p = _program(tmp_path, monkeypatch)
-    _cert_json(_iteration_ready_for_cert(p, 1), leaster_edge=0.0, play_only=0.009)
-    with pytest.raises(NeedsReview, match="iter1_play_only"):
+    _cert_json(_iteration_ready_for_cert(p, 1), leaster_edge=0.0, searched_only=0.009)
+    with pytest.raises(NeedsReview, match="iter1_searched_only"):
         p.run_iteration(1, "theta.pt")
     theta, _ = p.run_iteration(1, "theta.pt")  # the relaunch
     assert theta == "cand.pt"
@@ -950,9 +976,9 @@ def test_the_final_phase_reads_the_release_under_the_reference_sampling(
 
 def test_a_config_file_must_be_for_this_recipe(tmp_path):
     good = json.loads(ProgramConfig(run_name="x").to_json())
-    assert good["recipe"] == "2.1"
+    assert good["recipe"] == "3.0"
     # Fields left out take their defaults.
-    partial = ProgramConfig.from_dict({"recipe": "2.1", "league": {"h2h_deals": 7}})
+    partial = ProgramConfig.from_dict({"recipe": "3.0", "league": {"h2h_deals": 7}})
     assert partial.league.h2h_deals == 7 and partial.oracle.shadow_until == 200_000
     # 1.0's saved config names no recipe: it must not be filled in with
     # this recipe's defaults.
@@ -964,15 +990,18 @@ def test_a_config_file_must_be_for_this_recipe(tmp_path):
     # restarted) names the tag of the code that ran it.
     with pytest.raises(ValueError, match=r"recipe '2.0'.*pipeline-2.0"):
         ProgramConfig.from_dict({**good, "recipe": "2.0"})
-    with pytest.raises(ValueError, match="recipe '3.0'"):
-        ProgramConfig.from_dict({**good, "recipe": "3.0"})
+    with pytest.raises(ValueError, match=r"recipe '2.1'.*pipeline-2.1"):
+        ProgramConfig.from_dict({**good, "recipe": "2.1"})
+    # 2.2 never ran, so no tag is named.
+    with pytest.raises(ValueError, match=r"recipe '2.2'; this tree runs '3.0'$"):
+        ProgramConfig.from_dict({**good, "recipe": "2.2"})
     # A knob this recipe dropped, or a typo, at any depth.
     with pytest.raises(ValueError, match="policy_iteration.committee_act_frac"):
         ProgramConfig.from_dict(
-            {"recipe": "2.1", "policy_iteration": {"committee_act_frac": 1.0}}
+            {"recipe": "3.0", "policy_iteration": {"committee_act_frac": 1.0}}
         )
     with pytest.raises(ValueError, match="unknown config field.*leauge"):
-        ProgramConfig.from_dict({"recipe": "2.1", "leauge": {}})
+        ProgramConfig.from_dict({"recipe": "3.0", "leauge": {}})
     path = tmp_path / "old.json"
     path.write_text(json.dumps({"run_name": "old"}))
     with pytest.raises(SystemExit, match="pipeline-1.0"):
@@ -999,17 +1028,20 @@ def test_a_relaunch_reports_what_changed_in_the_config(tmp_path, monkeypatch):
 def test_every_stage_command_parses(smoke):
     cfg = ProgramConfig.smoke_config("s") if smoke else ProgramConfig(run_name="t")
     paths = RunPaths(cfg)
+    gated = copy.deepcopy(cfg)
+    gated.oracle.control_arch = "perceiver-recall-v2-gru-oracle"
     cmds = {
         "train_ppo": [
             stages.bootstrap_trainer(cfg, None),
             stages.league_trainer(cfg, paths, 1, paths.bootstrap_final),
+            stages.league_trainer(gated, paths, 1, paths.bootstrap_final),
             stages.bidding_trainer(cfg, paths, 1, "cand.pt"),
         ],
         "pretrain_oracle": [
             stages.oracle_generate(cfg, paths),
             stages.oracle_pretrain(cfg, paths),
         ],
-        "oracle_gate": [stages.oracle_offline_gate(cfg, paths)],
+        "oracle_gate": [stages.oracle_offline_gate(gated, paths)],
         "distill_corpus": [stages.corpus(cfg, 1, "theta.pt", "corpus")],
         "policy_iteration": [
             stages.targets(cfg, "theta.pt", "corpus", "out"),

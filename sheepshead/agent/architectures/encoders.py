@@ -3,17 +3,37 @@
 Subclasses of encoder.CardReasoningEncoder that override its two
 documented seams (_pool_fuse_update / _fuse_and_update_memory) to
 produce the perceiver family (PerceiverEncoder -> SharedReadoutEncoder ->
-RecallEncoder -> PickSeatRecallEncoder). State_dicts and RNG behavior
-are unchanged (checkpoints store no class paths)."""
+RecallEncoder -> PickSeatRecallEncoder and SuitSymmetricEncoder).
+State_dicts and RNG behavior are unchanged (checkpoints store no class
+paths)."""
 
 import torch
 import torch.nn as nn
 
-from sheepshead.agent.encoder import CardEmbeddingConfig, CardReasoningEncoder
+from sheepshead.agent.encoder import (
+    FAIL_SUITS,
+    PAD_CARD_ID,
+    CardEmbeddingConfig,
+    CardReasoningEncoder,
+    fail_suit_of_card,
+)
 from sheepshead.agent.token_layout import (
+    CALL_TYPE_ID,
     CONTEXT_TOKEN,
     MEMORY_TOKEN,
     RECALL_TOKEN_COUNT,
+    SUIT_TOKENS,
+    SUIT_TYPE_ID,
+    SYMMETRIC_TOKEN_COUNT,
+    SYMMETRIC_TYPE_COUNT,
+)
+from sheepshead.game import (
+    DECK,
+    DECK_IDS,
+    PARTNER_BY_CALLED_ACE,
+    UNDER_CARD_ID,
+    get_callable_cards,
+    get_card_suit,
 )
 
 # ---------------------------------------------------------------------------
@@ -274,6 +294,200 @@ class RecallEncoder(SharedReadoutEncoder):
             "all_tokens": all_tokens,
             "all_mask": all_mask,
         }
+
+
+def callable_card_ids(state: dict) -> list[int]:
+    """The cards the acting seat can call right now, one slot per fail suit
+    in ``FAIL_SUITS`` order (0 for none): zeros unless it is the picker of a
+    called-card hand who has not chosen yet. Everything is read off the
+    seat's own observation."""
+    slots = [PAD_CARD_ID] * len(FAIL_SUITS)
+    choosing = (
+        int(state["partner_mode"]) == PARTNER_BY_CALLED_ACE
+        and int(state["picker_rel"]) == 1
+        and not int(state["play_started"])
+        and not int(state["alone_called"])
+        and not int(state["called_card_id"])
+    )
+    if choosing:
+        hand = [DECK[int(i) - 1] for i in state["hand_ids"] if int(i)]
+        for call in get_callable_cards(hand):
+            card = call.split()[0]
+            slots[FAIL_SUITS.index(get_card_suit(card))] = DECK_IDS[card]
+    return slots
+
+
+class SuitSymmetricEncoder(RecallEncoder):
+    """The ``perceiver-recall-v3`` encoder: a ``RecallEncoder`` that cannot
+    tell the fail suits apart by name, only which cards share a suit
+    (Sheepshead_3.0_Plan_202612 sections 12 and 13). Rename the fail suits
+    throughout a game and it does the same thing under the new names.
+
+    - **Cards.** The fail suits share their rank's embedding row
+      (``FailRankEmbedding``). Each token has a group: its card's fail
+      suit, or none for trump, empty slots, the context and the memory.
+      The under in a trick takes the called card's suit, public and the
+      suit it plays as. Groups reach only the attention bias
+      (``TransformerCardReasoning``'s ``group_bias``): they are never
+      embedded or used as an index into a weight.
+    - **Calls** are tokens (section 3.1). Three slots, one per fail suit,
+      hold the cards the picker can call while it chooses and the called
+      card afterwards, for every seat, with a role saying which. The
+      called card's embedding no longer enters the context token (3.2).
+      The actor scores calls with a pointer over these slots.
+    - **Memory.** Beside the general state (``d_model``, the memory token
+      and ``memory_gru`` as before), each fail suit carries a state of its
+      own (``suit_state_size``). Each enters attention as a suit token, the
+      one shared projection of its state plus the one learned vector of
+      its token type, in that suit's group; afterwards each suit token
+      drives the one shared ``suit_gru`` for its own state. One general
+      state alone would have to give some of its numbers to a suit
+      ("seat 3 is out of clubs"), which names the suits again. The state
+      carried between decisions is one row, ``[general, C, S, H]``
+      (``state_size``).
+
+    The shared readout covers all 21 tokens and is blind to their order,
+    so the summary the heads read cannot name a suit either.
+    """
+
+    TOKEN_COUNT = SYMMETRIC_TOKEN_COUNT
+    _suit_of_card: torch.Tensor
+
+    def __init__(
+        self,
+        card_config: "CardEmbeddingConfig | None" = None,
+        suit_state_size: int = 64,
+        **kw,
+    ):
+        super().__init__(
+            card_config=card_config,
+            shared_fail_ranks=True,
+            attention_group_bias=True,
+            **kw,
+        )
+        d_token = self.d_token_dim
+        self.card_type = nn.Embedding(SYMMETRIC_TYPE_COUNT, d_token)
+        self.context_mlp = nn.Sequential(
+            nn.Linear(len(self.HEADER_FIELDS), d_token), nn.SiLU()
+        )
+        self.call_role = nn.Embedding(2, 4)  # 0 = can be called, 1 = was called
+        self.token_mlp_call = nn.Sequential(
+            nn.Linear(self.d_card_dim + 4, d_token), nn.SiLU()
+        )
+        self.suit_state_size = int(suit_state_size)
+        self.suit_in_proj = nn.Linear(self.suit_state_size, d_token)
+        self.suit_gru = nn.GRUCell(d_token, self.suit_state_size)
+        self.state_size = self.d_model + len(FAIL_SUITS) * self.suit_state_size
+        self.register_buffer("_suit_of_card", fail_suit_of_card(), persistent=False)
+
+    def param_groups(self, base_lr: float, card_lr_scale: float = 0.1):
+        groups = super().param_groups(base_lr, card_lr_scale)
+        groups.append(
+            {
+                "params": [
+                    *self.call_role.parameters(),
+                    *self.token_mlp_call.parameters(),
+                    *self.suit_in_proj.parameters(),
+                    *self.suit_gru.parameters(),
+                ],
+                "lr": base_lr,
+            }
+        )
+        return groups
+
+    def marshal_batch(self, batch, device=None):
+        marshalled = super().marshal_batch(batch, device)
+        slots = torch.tensor([callable_card_ids(s) for s in batch], dtype=torch.long)
+        marshalled["callable_ids"] = slots if device is None else slots.to(device)
+        return marshalled
+
+    def _context_token(self, header_scalar, called_emb):
+        return self.context_mlp(header_scalar)
+
+    def _memory_token(self, memory_in):
+        return self.memory_in_proj(memory_in[:, : self.d_model])
+
+    def _suit_states(self, memory_in: torch.Tensor) -> torch.Tensor:
+        """(B, 3, suit_state_size): each fail suit's row of the state."""
+        B = memory_in.size(0)
+        return memory_in[:, self.d_model :].reshape(B, len(FAIL_SUITS), -1)
+
+    def _call_ids(self, obs) -> torch.Tensor:
+        """(B, 3) the card in each call slot: the callable cards while the
+        picker chooses, then the called card in its suit's slot."""
+        called = obs["called_card_id"].unsqueeze(1)
+        slots = torch.arange(len(FAIL_SUITS), device=called.device)
+        return torch.where(
+            self._suit_of_card[called].eq(slots), called, obs["callable_ids"]
+        )
+
+    def _extra_tokens(self, obs, memory_in):
+        call_ids = self._call_ids(obs)
+        was_called = call_ids.eq(obs["called_card_id"].unsqueeze(1)) & call_ids.ne(
+            PAD_CARD_ID
+        )
+        call_tok = self.token_mlp_call(
+            torch.cat([self.card(call_ids), self.call_role(was_called.long())], dim=-1)
+        )
+        suit_tok = self.suit_in_proj(self._suit_states(memory_in))
+        B, n = call_ids.shape
+        types = torch.tensor(
+            [CALL_TYPE_ID] * n + [SUIT_TYPE_ID] * len(FAIL_SUITS),
+            device=call_ids.device,
+        ).expand(B, -1)
+        mask = torch.cat([call_ids.ne(PAD_CARD_ID), torch.ones_like(was_called)], dim=1)
+        return torch.cat([call_tok, suit_tok], dim=1), mask, types
+
+    def _token_groups(self, obs):
+        suit = self._suit_of_card
+        trick_ids = obs["trick_card_ids"]
+        B = trick_ids.size(0)
+        called_suit = suit[obs["called_card_id"]].unsqueeze(1)
+        trick = torch.where(trick_ids.eq(UNDER_CARD_ID), called_suit, suit[trick_ids])
+        none = torch.full((B, 2), -1, dtype=torch.long, device=trick_ids.device)
+        suits = torch.arange(len(FAIL_SUITS), device=trick_ids.device).expand(B, -1)
+        return torch.cat(
+            [none, suit[obs["hand_ids"]], trick, suit[self._call_ids(obs)], suits],
+            dim=1,
+        )
+
+    def _pool_fuse_update(
+        self,
+        context_out,
+        hand_tok_out,
+        hand_mask,
+        trick_tok_out,
+        trick_mask,
+        blind_tok_out,
+        blind_mask,
+        bury_tok_out,
+        bury_mask,
+        memory_in,
+        all_tokens,
+        all_mask,
+    ):
+        out = super()._pool_fuse_update(
+            context_out,
+            hand_tok_out,
+            hand_mask,
+            trick_tok_out,
+            trick_mask,
+            blind_tok_out,
+            blind_mask,
+            bury_tok_out,
+            bury_mask,
+            memory_in[:, : self.d_model],
+            all_tokens,
+            all_mask,
+        )
+        B = all_tokens.size(0)
+        n = len(FAIL_SUITS)
+        suit_out = self.suit_gru(
+            all_tokens[:, SUIT_TOKENS].reshape(B * n, -1),
+            self._suit_states(memory_in).reshape(B * n, -1),
+        )
+        out["memory_out"] = torch.cat([out["memory_out"], suit_out.view(B, -1)], 1)
+        return out
 
 
 class PickSeatRecallEncoder(RecallEncoder):

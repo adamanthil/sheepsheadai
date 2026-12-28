@@ -99,14 +99,12 @@ def test_without_the_head_the_play_pointer_scores_all_three():
     assert torch.equal(bury, play) and torch.equal(under, play)
 
 
-def test_the_bidding_phase_trains_the_bury_pointer_and_freezes_play():
+def test_the_bidding_phase_trains_pick_and_bury_and_freezes_the_rest():
     agent = _agent()
     agent.set_trainable_heads("bidding")
     for name, prm in agent.actor.named_parameters():
-        is_play = name.startswith(agent.PLAY_HEAD_PREFIXES)
-        assert prm.requires_grad == (not is_play), name
-        if name.startswith(BURY_PREFIX):
-            assert prm.requires_grad and not is_play
+        trains = name.startswith(("pick_head", BURY_PREFIX))
+        assert prm.requires_grad == trains, name
     agent.set_trainable_heads("all")
     assert all(p.requires_grad for p in agent.actor.parameters())
 
