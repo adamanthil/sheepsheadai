@@ -1,19 +1,22 @@
 # Sheepshead AI 3.0 Plan (December 2026)
 
-**Status (2026-12-26, late): set aside.** Policy iteration continues as 2.2 with 2.0's network,
-because search labels taught it the call ([suit bias notebook](Suit_Bias_202612.md), §7). 3.0's
-network is built on the `call-tokens` branch. **Start with §11 if this is picked up again:** it
-says what is known, what F and 3.0's network each are, and what to try first. The sections
-before it were written while the restart was still planned.
+**Status (2026-12-27): the suit-symmetric network is to be built and reviewed. No training run is
+approved.** One session builds it, another reviews (operator). **Build from §13.** §12 has the
+reason and the evidence.
 
-**Update (2026-12-27): a suit-symmetric network learns the call from single noisy scores where
-both earlier networks stay at chance (§12).** 2.2 as planned failed its own test the same day
-([suit bias notebook](Suit_Bias_202612.md), §7.10). Whether to restart is not decided.
+| Section | Still holds? |
+|---|---|
+| §1, §2, §6, §8 | Yes, as the record of the problem and the tests |
+| §3 The network | Call tokens (§3.1–3.3) carry over. **§13 replaces the rest** |
+| §4 Training changes | Yes, except relabeling: see §13.6 |
+| §5 Plan, §7 bootstrap stop | §7's bars hold. §13.8 replaces §5's steps |
+| §9 Decisions 1–3 | Yes. 4 and 5 are superseded by §13.9 |
+| §10, §11 | History: search teaching calls became 2.2, whose test missed its bar ([suit bias notebook](Suit_Bias_202612.md), §7.10) |
 
-**3.0 is a full training run from scratch with one change to the network: the cards a
-picker can call become tokens in the main attention layers, and calls are scored the way
-buries and plays are.** The rules, the training phases and 2.1's policy iteration recipe
-carry over.
+**3.0 is a full training run from scratch with a network that cannot tell the fail suits apart by
+name.** It also makes the cards a picker can call into tokens, scored the way buries and plays are.
+The rules and the training phases carry over from 2.0, and policy iteration uses 2.2's recipe or one
+close to it.
 
 It builds on:
 
@@ -95,6 +98,8 @@ The plan before the result was:
   search labels plays only.
 
 ## 3. The network
+
+*Written for the call-token design. Build from §13, which keeps §3.1–3.3.*
 
 Everything not listed is 2.0's `perceiver-recall-v2`.
 
@@ -190,6 +195,8 @@ mistake while this plan was drafted. It is a recorded choice:
 Everything else is 2.0's bootstrap, oracle and league, then 2.1's recipe (2.1 §3–§4).
 
 ## 5. Plan and cost
+
+*Replaced by §13.8.*
 
 | Step | Time | Go on if |
 |---|---|---|
@@ -441,6 +448,8 @@ to sorting suits by the hand dealt, as the more general solution.
 
 ### 12.1 Sketch
 
+The full specification is §13.
+
 | Part | 2.0's network | Symmetric |
 |---|---|---|
 | Card embedding | A row for each card | 14 trump rows and **6 fail ranks shared by the suits** |
@@ -495,21 +504,136 @@ This is unoptimized scratch code, and search was not timed.
 - A symmetric network can still learn a wrong rule about holdings. That would cost score, so
   training has something to correct.
 
-### 12.4 If it goes ahead
-
-1. Build it as an architecture of its own: per-suit memory, the oracle, the aux heads and the
-   compiled encoder, with the exact renaming check as a test on whole games. Time it in search.
-2. Run the bootstrap only, about 9 hours at 2.0's speed, and apply §7's bar: 55%, where 2.0 read
-   49.5%. The league, about 6 days, only after that.
-3. Use 2.2's recipe for policy iteration, or one close to it (operator).
-
 Scripts: `sym.py`, `sym_nosuit.py`, `hard.py`, `speed.py` and their logs in
 `runs/scratch_202612/` of the `call-tokens` worktree (git-ignored).
+
+## 13. Build specification
+
+**One rule decides every question here: rename the fail suits throughout a game and the network must
+do the same thing under the new names.** Values, pick, alone and the auxiliary heads must not move.
+Calls, buries and plays must move with their cards. §13.7 tests this on whole games.
+
+Sizes and details marked † are proposals by this plan's author, not tested or decided.
+
+### 13.1 Where to build
+
+- **Branch from `call-labels` and cherry-pick `1390b5c5`** (`call-tokens`: call slots and call
+  pointer).† The two combine without conflicts. `call-labels` has 2.2's policy iteration and
+  `training/suit_renaming.py`, which the tests need. Branching from it does not merge it to `main`.
+- **Replace `perceiver-recall-v3`** with this network rather than registering a fourth name.† No
+  checkpoint of it exists outside scratch.
+- `perceiver-recall-v2` and older must stay bit-identical (the architecture goldens).
+
+### 13.2 Embeddings and suit groups
+
+- **Card embedding: 22 rows of 16:** empty, 14 trump, 6 fail ranks, the under. A fixed table maps the
+  34 card ids to rows. The informed start (`_build_informed_card_init`) has a flag and a rank channel
+  for each fail suit; these become one "fail" flag and one fail-rank channel.
+- **The actor and critic read `encoder.card` directly.** `seen_trump_mask_logits` indexes it by card
+  id and needs the row map. The two-tower call scorer goes away.
+- **Every token gets a group:** 0, 1 or 2 for a fail suit, −1 for none. Groups are used only in
+  §13.3. **They must never be embedded, concatenated or used as an index into learned weights.**
+
+| Token | Group |
+|---|---|
+| Context, memory, empty slots, trump | −1 |
+| Hand, trick and call cards | The card's fail suit |
+| The under (id 33) in a trick | **The called card's suit**, public and the suit it plays as† |
+| Suit tokens | 0, 1, 2 |
+
+### 13.3 Attention
+
+- In each of the 4 layers, each of the 4 heads adds one learned number to the score of
+  same-group pairs and another to different-group pairs. Pairs with a −1 get nothing. 32 numbers.
+- Start them from a normal distribution with standard deviation 1, as in the test. A token is in
+  the same group as itself.
+- **`TransformerCardReasoning` is shared with the oracle and the older architectures.** Add the bias
+  as an option that is off by default.
+- The readout and the pointers need no bias. No layer may add a position or slot embedding.
+
+### 13.4 Tokens and memory
+
+**21 tokens:** context, memory, 8 hand, 5 trick, 3 call, 3 suit. The called card's embedding stays out
+of the context token (§3.2).
+
+| | General | Per fail suit |
+|---|---|---|
+| State carried between decisions | 256 | 64 each† |
+| Into attention | `memory_in_proj`, as now | One shared projection of the state + **one** learned vector |
+| Out of attention | The memory token drives the GRU, as now | Each suit token drives **one shared** `GRUCell(64, 64)` |
+
+- **The carried state becomes one row of 256 + 3 × 64 = 448 numbers,** so callers keep passing a
+  single tensor. `ppo.py` sets `state_size` from `encoder.d_model`; it must come from the encoder's
+  own state size. Search, the world pool and policy iteration size memory from `agent.state_size`.
+  `bench_inference_device.py` and `device_op_audit.py` use `d_model` and need changing.
+- The shared readout covers all 21 tokens. The 256-wide summary then cannot name a suit.
+
+### 13.5 Heads and the oracle
+
+- **Calls:** the pointer over call tokens. **Its parameters must join `PARTNER_HEAD_PREFIXES`**
+  (now `partner_basic_head`, `tw_`), or the bidding phase would train the call against search.
+- **Pick, alone, jack of diamonds, play under, limited critic, auxiliary heads:** unchanged. They read
+  the summary, and the auxiliary heads predict only trump, points, the partner and the result.
+- **The history oracle must be symmetric too.** It supplies PPO's baseline and scores search's
+  positions, so a suit preference there would be taught back to the policy.
+  - Shared fail ranks and the attention bias, as above. A card's group is its own suit; the oracle
+    sees the under's real card.
+  - Its context takes the called and under cards' embeddings, which would lose their suits. Mark the
+    called card on its own token instead (one flag). The under already has one.
+  - It needs no suit tokens: it has no memory, and all 32 cards are always present.
+- **No oracle gate:**† `control_arch` is `perceiver-recall-v2-gru-oracle`, a different network. Set it
+  to `None` for this run.
+
+### 13.6 What symmetry makes unnecessary
+
+Random suit naming in policy iteration (`rename_suits`) and 2.2's name-free targets do nothing for a
+symmetric network. Leave both on:† they are harmless, and the trainer keeps one path.
+
+### 13.7 Acceptance
+
+1. **Exact renaming, on whole games** in both partner modes, including leasters, going alone and
+   under calls, under all six namings, with memory carried through. Policy, value, auxiliary heads,
+   carried state (its suit rows permuted) and oracle value agree to 1e-5. Run it on an untrained
+   network and on one after a few training steps.
+2. **The check can fail:** embedding the group number anywhere makes it fail.
+3. **Two suits alike in every respect** get equal probability.
+4. **The bidding phase** leaves the call pointer, alone and jack of diamonds weights untouched.
+5. **Older architectures** are bit-identical; the full suites, type check and lint pass.
+6. **The compiled encoder** matches eager to its usual tolerance, and falls back to eager no more
+   often than for `perceiver-recall-v2`.
+7. **`hard.py` rerun on the real architecture** still wins about 94% from single noisy scores.
+8. **Speed:** time per searched game and per training step against `perceiver-recall-v2`, same games and
+   settings, machine idle. The scratch encoder took 1.25 times as long (CPU) and 1.8 (MPS). 2.1's
+   first corpus of 7,000 games took 17.7 hours, so this decides what a policy iteration costs.
+9. **A small end-to-end run** through every phase, and a resume.
+
+### 13.8 Steps
+
+| Step | Time | Go on if |
+|---|---|---|
+| 1. Build, in commits of one idea each | – | |
+| 2. Review by the other session | – | §13.7 |
+| 3. Speed read to the operator | – | The operator accepts the cost |
+| 4. Bootstrap, then stop (`--stop-after bootstrap`) | About 9 h at 2.0's speed | §7: the low suit called in at least 55%, panel above −0.294 |
+| 5. Oracle and league | 3 h and about 6 days at 2.0's speed | 2.0's gates, plus the call reads each generation |
+| 6. Policy iteration | 2.2's recipe or close to it | 2.1 §4 |
+
+Steps 4, 5 and 6 each need the operator's word.
+
+### 13.9 Open for the operator
+
+1. **What slowdown is acceptable,** once measured.
+2. **What happens to 2.1 and 2.2.** 2.1 stays paused, and 2.2 is built but missed its test. Neither
+   blocks this build.
+3. **Whether the call gets more weight in 3.0's policy iteration.** The operator declined it for 2.2,
+   because it could cost other lessons. A symmetric network may not need it.
 
 ## Log
 
 - **2026-12-27:** 2.2's pre-launch test missed. The operator chose the symmetric network's scratch
   test over a heavier call weight, which could cost other lessons. It passed (§12).
+- **2026-12-27:** The operator has another session build the network and this plan's author review it.
+  §13 written as the specification.
 - **2026-12-26, late:** The operator set the restart aside for 2.2 and asked for §11.
 - **2026-12-26, night:** The operator approved the test in §10. Search labels taught 2.1 θ₁ the
   call: +5.8 to +7.8 score per 100 called-ace hands picked, in play-outs.
