@@ -6,8 +6,8 @@ theta_k corpus to a certified candidate.
     target   On every searched row, tilt theta_k's act-time policy by the
              row's own search Q, measured from its best action, at one
              temperature eta:
-             t ∝ p * exp(max((q - max q) / eta, -tilt_max)). Writes the TARGETED
-             CORPUS (search_target on every searched row) and
+             t ∝ p * exp(max((q - max q) / eta, -tilt_max)). Writes the
+             TARGETED CORPUS (search_target on every searched row) and
              target_report.json.
     distill  PG-off supervised projection: --trunk-epochs at --lr
              (everything trains), then --head-epochs bilinear-only epochs
@@ -95,10 +95,10 @@ TARGET_BATCH_ROWS = 2048
 # targeted  = searched rows with a Stage-2 target (CE toward it): plays and
 #             partner choices, averaged together so no one kind of decision
 #             pulls harder on the shared network than another;
-# retention = the other bidding rows, and leaster-play rows of a corpus that did
-#             not search leasters (KL to theta_k's act-time policy — search
-#             does not speak there, so the projection must not move them:
-#             Learning without Forgetting, Li & Hoiem 2016).
+# retention = the other bidding rows, and leaster-play rows of a corpus that
+#             did not search leasters (KL to theta_k's act-time policy —
+#             search does not speak there, so the projection must not move
+#             them: Learning without Forgetting, Li & Hoiem 2016).
 SET_CODES = {"none": 0, "targeted": 1, "retention": 3}
 
 # Adoption bars for ``cert`` (Training_Program_Redesign §4.4 / §20.9).

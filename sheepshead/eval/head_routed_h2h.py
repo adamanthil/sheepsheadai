@@ -4,10 +4,10 @@ Prices the bidding-drift contribution to a distilled checkpoint's h2h
 deficit by seating a chimera in the rigorous_eval gauntlet: BIDDING
 decisions (pick and bury) come from one checkpoint, the decisions policy
 iteration's search teaches (plays and the partner choice, ALONE included)
-from another. Both underlying
-agents advance their own recurrent streams on the identical realized
-trajectory (PPO act() folds only the encoded state into memory, never
-the chosen action, so the non-chosen agent cannot desync).
+from another. Both underlying agents advance their own recurrent streams
+on the identical realized trajectory (PPO act() folds only the encoded
+state into memory, never the chosen action, so the non-chosen agent cannot
+desync).
 
 Reading, with B = bidding ckpt, P = play ckpt, vs anchor A == B:
   edge(route(B,P)) - edge(P)  ~= EV recovered by undoing P's bidding

@@ -12,8 +12,8 @@ projection reads (``policy_iteration.py``):
              for. The row stores the pooled evidence; the target is built
              from it in the target stage.
   retention  search does not speak there: the other bidding decisions
-             (pick and bury), and leaster play unless ``--search-leasters`` — anchored to
-             theta_k's act-time policy. Alone-game PLAY is searched (the 1v4
+             (pick and bury), and leaster play unless
+             ``--search-leasters`` — anchored to theta_k's act-time policy. Alone-game PLAY is searched (the 1v4
              determinization has no hidden-partner uncertainty).
   none       eligible-but-unsearched play (the p-schedule passed it
              over), forced nodes, committee failures: no policy loss,

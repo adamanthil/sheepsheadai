@@ -3,9 +3,9 @@
 Subclasses of encoder.CardReasoningEncoder that override its two
 documented seams (_pool_fuse_update / _fuse_and_update_memory) to
 produce the perceiver family (PerceiverEncoder -> SharedReadoutEncoder ->
-RecallEncoder -> PickSeatRecallEncoder and
-SuitSymmetricEncoder). State_dicts and RNG behavior
-are unchanged (checkpoints store no class paths)."""
+RecallEncoder -> PickSeatRecallEncoder and SuitSymmetricEncoder).
+State_dicts and RNG behavior are unchanged (checkpoints store no class
+paths)."""
 
 import torch
 import torch.nn as nn

@@ -173,9 +173,9 @@ end, at generation 2 and at the handoff; the searched-only gain of iteration 1;
 and any iteration whose leaster-hand edge is more than 2 SE negative.
 
 The commands below are the ones the orchestrator issues, for a run named
-`202611_recall_v2` (2.0) with its oracle gates on, showing the arguments the
-program sets. 3.0's name `perceiver-recall-v3` and run no gate. The orchestrator
-builds each from the stage's own argument declaration
+`202611_recall_v2` (2.0) with its oracle gates on, showing the arguments
+the program sets. 3.0's name `perceiver-recall-v3` and run no gate. The
+orchestrator builds each from the stage's own argument declaration
 (`sheepshead/training/program_stages.py`) and spells out every value,
 defaults included; `program.log` has the full lines.
 

@@ -594,9 +594,9 @@ class PPOAgent:
                     choice FROZEN; the pick head, and the bury pointer where
                     the architecture has one, train on terminal reward
                     while the critics keep training. Freezing every head
-                    the search teaches is what makes the phase composable with search-driven
-                    policy iteration — the two improvement operators never
-                    touch the same parameters.
+                    the search teaches is what makes the phase composable
+                    with search-driven policy iteration — the two
+                    improvement operators never touch the same parameters.
         ``"pick_seat"`` only the actor's pick seat residual trains; every
                     other actor and encoder parameter is frozen while the
                     critics keep training, so a gain is attributable to

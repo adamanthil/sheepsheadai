@@ -114,10 +114,10 @@ class BiddingHyperparams(LeagueHyperparams):
     it sharper than the league held it and the phase should let it, without
     going to the ~0 regime where a fixed 0.05 produced near-deterministic
     bidding in the retention run's first generations. Partner and play are
-    0: search teaches both and this phase freezes them. Bury keeps the league value: perceiver-recall-v2 scores
-    BURY and UNDER with a pointer of its own, which trains here; on the
-    earlier pointer architectures the frozen play pointer scores them and
-    the coefficient is inert.
+    0: search teaches both and this phase freezes them. Bury keeps the
+    league value: since perceiver-recall-v2 BURY and UNDER have a pointer of
+    their own, which trains here; on the earlier pointer architectures the
+    frozen play pointer scores them and the coefficient is inert.
 
     Opponents: each seat is the current agent with ``self_play_share``
     (0.5, vs the league's 0.15), else a PFSP draw from the league-era
