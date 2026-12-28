@@ -1,8 +1,9 @@
 # Sheepshead AI 3.0 Plan (December 2026)
 
 **Status (2026-12-27): the bootstrap is running,** as `202612_recall_v3`, launched 22:54. It stops
-when the bootstrap ends. The network was built and reviewed the same day. The league and
-policy iteration each still need the operator's word. **§14 is the current record:** what was built,
+when the bootstrap ends. The network was built and reviewed the same day. Going on
+from there needs the operator's word, and then runs through the league into policy iteration without
+another pause. **§14 is the current record:** what was built,
 the review, the speed and the launch. §13 is the specification, §12 the reason and the evidence.
 
 | Section | Still holds? |
@@ -718,13 +719,16 @@ By the operator, 2026-12-27:
 1. **The slowdown is accepted.**
 2. **Merge to `main`, create the run's own worktree and launch the bootstrap,** stopping when it ends.
 3. **Make §14.2's changes first,** to keep the code clean before a long run.
+4. **Pause after the bootstrap, but not between the league and policy iteration.** This replaces
+   §13.8's rule that steps 5 and 6 each need the operator's word.
 
 Still open:
 
-- **The league and policy iteration,** each after the phase before it.
+- **Whether to go on after the bootstrap** (§14.6).
 - **2.1 and 2.2.** 2.1 stays paused. 2.2 can still be run from the branch `call-labels`,
   but nothing plans to.
-- **Whether calls get more weight in policy iteration** (§13.9, item 3).
+- **Whether calls get more weight in policy iteration** (§13.9, item 3). Unless the operator decides
+  otherwise, they don't: they are averaged in with plays.
 
 ### 14.6 Launch
 
@@ -746,7 +750,8 @@ same command there without `--stop-after`, or with the next stop.
 1. Read the blunder battery on `bootstrap/final.pt` for the suit called, against §7's table.
 2. **Go on if** the low suit is called at least 55% of the time and the panel composite is above
    −0.294. 2.0 read 49.5% and −0.223. The pairs of suit names must read 50%; anything else is a bug.
-3. Ask the operator before the oracle and league.
+3. Ask the operator before going on. The relaunch, without `--stop-after`, then runs the oracle,
+   league and policy iteration in one go, halting only if a gate fails.
 
 **Later cleanup, on `main`, which cannot disturb the run:** split `agent/ppo.py` and
 `run_training_program.py`, review which `research/` scripts to keep, and check the builder's report
