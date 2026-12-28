@@ -1,7 +1,7 @@
 # Sheepshead AI 3.0 Plan (December 2026)
 
-**Status (2026-12-27): built, reviewed and approved for the bootstrap.** The operator accepted the
-slowdown and approved the run `202612_recall_v3`, stopping when the bootstrap ends. The league and
+**Status (2026-12-27): the bootstrap is running,** as `202612_recall_v3`, launched 22:54. It stops
+when the bootstrap ends. The network was built and reviewed the same day. The league and
 policy iteration each still need the operator's word. **§14 is the current record:** what was built,
 the review, the speed and the launch. §13 is the specification, §12 the reason and the evidence.
 
@@ -735,6 +735,9 @@ own Python environment and model files and the shared `runs/`:
 training-program --run-name 202612_recall_v3 --stop-after bootstrap
 ```
 
+**Launched 2026-12-27 22:54** from `18a4aa5f`, the merge to `main`. It runs detached and does not
+need any session open. It has 1,214,527 parameters.
+
 **Do not sync, switch or remove that worktree while the run is live.** To go on after a pause, run the
 same command there without `--stop-after`, or with the next stop.
 
@@ -752,7 +755,7 @@ that the compiled encoder, off by default, skips the seat input of 1.1's network
 ## Log
 
 - **2026-12-27, night:** Built, reviewed, merged to `main`. The operator accepted the slowdown and
-  approved the bootstrap (§14).
+  approved the bootstrap, launched at 22:54 (§14).
 - **2026-12-27:** 2.2's pre-launch test missed. The operator chose the symmetric network's scratch
   test over a heavier call weight, which could cost other lessons. It passed (§12).
 - **2026-12-27:** The operator has another session build the network and this plan's author review it.
