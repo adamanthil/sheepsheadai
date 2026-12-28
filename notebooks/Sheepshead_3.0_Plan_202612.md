@@ -2,8 +2,8 @@
 
 **Status (2026-12-28): the bootstrap is done and clears both bars (§15).** It calls the right suit
 81.6% of the time, against 2.0's 49.5%, and its panel composite is −0.146 against −0.223. The run,
-`202612_recall_v3`, is paused. Going on needs the operator's word, and then runs through the league
-into policy iteration without another pause. **§14 and §15 are the current record:** what was built,
+`202612_recall_v3`, continues into the league with a faster suit bias, then into policy iteration
+without another pause. **§14 and §15 are the current record:** what was built,
 the review, the launch and the results. §13 is the specification, §12 the reason and the evidence.
 
 | Section | Still holds? |
@@ -869,11 +869,11 @@ tokens against 15), and learning the suit bias was the larger cost. Attention to
 of learned numbers, and PyTorch's fast CPU attention cannot learn through a mask, so training fell
 back to a slower routine.
 
-The branch `fast-suit-bias` (`d17b3b26`, **not merged**) carries the bias in the queries and keys
+The faster version (`d17b3b26`, merged to `main` on 2026-12-28) carries the bias in the queries and keys
 instead. Each key gains a one-hot of its suit group and each query the bias it gives each group, so
 their product adds the same number to the score. Weights keep their names and shapes.
 
-| | v2 | v3 as launched | v3 on the branch | Saved |
+| | v2 | v3 in the bootstrap | v3 from the league on | Saved |
 |---|---|---|---|---|
 | League update, ms per decision | 4.15 | 6.19 | 4.97 | 20% |
 | Searched game, 8 workers | 6.7 s † | 9.79 s | 8.73 s | 11% |
@@ -887,15 +887,16 @@ take about 7 days for 2.0's eight generations rather than 8.
 within 3 parts in a million. All 965 training tests pass, 4 skipped. The other six networks, search
 and the toy training program are bit for bit the same as `main`.
 
-### 15.5 Next
+### 15.5 On to the league
 
-Waiting on the operator: whether to merge the faster bias, and whether to start the league. The league
-then runs on into policy iteration without a pause, halting only if a gate fails.
+The operator approved both on 2026-12-28: merging the faster bias, and going on. The bootstrap ran on
+the old code and everything after it runs on the new, from the same checkpoint. The league runs on
+into policy iteration without a pause, halting only if a gate fails.
 
 ## Log
 
 - **2026-12-28:** Bootstrap finished at 10:38 and paused after its panels at 11:58. Both bars cleared.
-  A faster suit bias is built and tested on a branch (§15).
+  The operator approved merging a faster suit bias and going on to the league (§15).
 - **2026-12-27, night:** Built, reviewed, merged to `main`. The operator accepted the slowdown and
   approved the bootstrap, launched at 22:54 (§14).
 - **2026-12-27:** 2.2's pre-launch test missed. The operator chose the symmetric network's scratch
