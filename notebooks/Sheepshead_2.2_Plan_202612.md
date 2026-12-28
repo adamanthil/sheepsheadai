@@ -2,7 +2,12 @@
 
 **Status (2026-12-27): built on branch `call-labels`, not merged and not launched.** 2.1 is
 paused in iteration 2's first corpus. **As planned, 2.2 does not teach which suit to call:** the
-test in §4.1 missed its bar (SB §7.10). The next step is the operator's decision.
+test in §4.1 missed its bar (SB §7.10).
+
+**Update (2026-12-27, night): the operator chose a run from scratch instead,** 3.0, with a network
+that cannot see suit names ([3.0 plan](Sheepshead_3.0_Plan_202612.md), §14). It uses 2.2's policy
+iteration without the random suit names and name-free targets (§14.2 there). `main` now runs 3.0;
+2.2 as described here is on the branch `call-labels`.
 
 **2.2 is 2.1 with changes to how policy iteration learns bidding.** Everything up to θ₀, the
 network and the training of plays are 2.1's unless listed in §2. The operator named it 2.2 on

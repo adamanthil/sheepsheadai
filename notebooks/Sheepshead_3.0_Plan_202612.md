@@ -1,22 +1,24 @@
 # Sheepshead AI 3.0 Plan (December 2026)
 
-**Status (2026-12-27): the suit-symmetric network is to be built and reviewed. No training run is
-approved.** One session builds it, another reviews (operator). **Build from §13.** §12 has the
-reason and the evidence.
+**Status (2026-12-27): built, reviewed and approved for the bootstrap.** The operator accepted the
+slowdown and approved the run `202612_recall_v3`, stopping when the bootstrap ends. The league and
+policy iteration each still need the operator's word. **§14 is the current record:** what was built,
+the review, the speed and the launch. §13 is the specification, §12 the reason and the evidence.
 
 | Section | Still holds? |
 |---|---|
 | §1, §2, §6, §8 | Yes, as the record of the problem and the tests |
 | §3 The network | Call tokens (§3.1–3.3) carry over. **§13 replaces the rest** |
-| §4 Training changes | Yes, except relabeling: see §13.6 |
-| §5 Plan, §7 bootstrap stop | §7's bars hold. §13.8 replaces §5's steps |
-| §9 Decisions 1–3 | Yes. 4 and 5 are superseded by §13.9 |
+| §4 Training changes | Yes, except relabeling, which is not used: see §14.2 |
+| §5 Plan, §7 bootstrap stop | §7's bars hold. §13.8 replaces §5's steps, §14.4 its times |
+| §9 Decisions 1–3 | Yes. 4 and 5 are superseded by §14.5 |
+| §13 Build specification | Built as written, † proposals included, except §13.6 |
 | §10, §11 | History: search teaching calls became 2.2, whose test missed its bar ([suit bias notebook](Suit_Bias_202612.md), §7.10) |
 
 **3.0 is a full training run from scratch with a network that cannot tell the fail suits apart by
 name.** It also makes the cards a picker can call into tokens, scored the way buries and plays are.
-The rules and the training phases carry over from 2.0, and policy iteration uses 2.2's recipe or one
-close to it.
+The rules and the training phases carry over from 2.0, and policy iteration uses 2.2's recipe less
+its two suit-name workarounds (§14.2).
 
 It builds on:
 
@@ -371,7 +373,8 @@ Settled by the operator on 2026-12-26:
 
 Open:
 
-4. **Whether to go ahead**, after tests F and G and the scratch test.
+4. **Whether to go ahead**, after tests F and G and the scratch test. *Settled: yes, with the
+   suit-symmetric network (§14.5).*
 5. **What happens to 2.1.** It stays paused with 2,000 of its 7,000 games saved. If 3.0 goes
    ahead, 2.1 θ₁ is its last network and a reference for 3.0.
 
@@ -586,6 +589,8 @@ of the context token (§3.2).
 
 ### 13.6 What symmetry makes unnecessary
 
+*Superseded: both were removed before launch (§14.2).*
+
 Random suit naming in policy iteration (`rename_suits`) and 2.2's name-free targets do nothing for a
 symmetric network. Leave both on:† they are harmless, and the trainer keeps one path.
 
@@ -622,14 +627,132 @@ Steps 4, 5 and 6 each need the operator's word.
 
 ### 13.9 Open for the operator
 
+*Item 1 is settled and item 2 partly: see §14.5.*
+
 1. **What slowdown is acceptable,** once measured.
 2. **What happens to 2.1 and 2.2.** 2.1 stays paused, and 2.2 is built but missed its test. Neither
    blocks this build.
 3. **Whether the call gets more weight in 3.0's policy iteration.** The operator declined it for 2.2,
    because it could cost other lessons. A symmetric network may not need it.
 
+## 14. Build, review and launch (2026-12-27)
+
+### 14.1 What was built
+
+Branch `suit-symmetric`, from `call-labels`, following §13. `perceiver-recall-v3` is now the
+suit-symmetric network with a suit-symmetric history oracle. Merging it to `main` also brought in
+2.2's policy iteration, which had not been merged.
+
+**§13.7's checks.** "Both" means the building session and the reviewer each ran it.
+
+| Check | Result | Run by |
+|---|---|---|
+| 1. Renaming on whole games | Largest difference 8.6e-7 untrained, 8.3e-7 after three PPO updates (bar 1e-5) | Both |
+| 2. The check can fail | Embedding the group number: 0.97. A weight per suit on the memory: 0.40 | Both |
+| 3. Two suits alike | Equal to 1.3e-7. The suit that differs is 4e-4 or more away | Both |
+| 4. Bidding phase | Call pointer, alone and jack of diamonds weights unchanged | Both |
+| 5. Older architectures, search, program | Bit-identical. Suites, types and lint pass | Both |
+| 6. Compiled encoder | Matches eager to 3.6e-6 (v2: 3.3e-6), no fallbacks | Builder |
+| 7. `hard.py`, single noisy scores | 93% and 94% after 307,000 decisions, two seeds. Scratch: 94% and 94% | Builder |
+| 8. Speed | §14.3 | Builder |
+| 9. End-to-end run and a resume | Passed, the interrupted step rebuilt byte for byte | Both, separately |
+
+**The reviewer's own checks:**
+
+- **180 random games, hand order shuffled as well as suits renamed.** At normal weights the largest
+  difference was 5e-7. With every weight shaken at random it was 6e-6 on the policy and 8e-5 on the
+  value, and shuffling alone, with no renaming, gave the same. So that is rounding, not a leak.
+- **Every legal call had the right card in its call slot,** under calls included.
+- **The blunder battery reads the network.** Untrained, on part of the battery, all three suit pairs
+  (§8) come out at 50%, and so does the low suit.
+
+No fault was found in the network.
+
+### 14.2 Changes made after the review
+
+- **3.0 is the program's default,** as recipe 3.0: `perceiver-recall-v3`, run `202612_recall_v3`, no
+  oracle gate. A relaunch by run name rebuilds the configuration from the defaults, so with 2.0's
+  defaults it would have gone back to 2.0's network settings.
+- **2.2's two suit-name workarounds are gone:** training on each saved game under random suit names,
+  and starting call targets from the policy averaged over all six namings. Neither does anything for
+  a network that cannot see suit names. §13.6 had said to leave them on. 2.2 as built is on the
+  branch `call-labels`.
+- **Each training stage now runs the code of the program that launched it.** Before, a stage started
+  in the wrong folder could silently run whatever code the Python environment pointed at.
+
+2.2's other changes stay: search teaches the partner choice in both game types, targets are measured
+from the best action, and the bidding phase trains only pick and bury.
+
+### 14.3 Speed
+
+Fresh networks, same games and settings, each timed twice in the order v2, v3, v3, v2. Repeats
+agreed within about 2%. The machine was not idle.
+
+| | v2 | v3 | Ratio |
+|---|---|---|---|
+| Searched game, 8 workers | 6.7 s | 9.2 s | **1.37** |
+| Policy iteration training, 1,000 games, one pass | 43 s | 65 s | **1.52** |
+| League PPO update | 48 s | 71 s | **1.48** |
+| Self-play | 45 s | 53 s | 1.18 |
+
+### 14.4 Expected times
+
+Estimates from 2.0's and 2.1's times and the ratios above.
+
+| Phase | 2.0 / 2.1 | 3.0 |
+|---|---|---|
+| Bootstrap and its panel reads | 9 h | 11–13 h |
+| League | 5.9 days, 8 generations | 7–9 days for as many generations |
+| First search of 7,000 games | 17.7 h | About 24 h |
+
+**Will it need fewer games?** Probably for fail-suit decisions: a lesson learned in one suit holds in
+all three, and in the scratch test it learned calls within 29,000 decisions where v2 had not after
+307,000 (§12.2). Trump, points and most of bidding were never split by suit and should gain less. The
+limits on generations and iterations stay as they are, because both phases already stop when gains
+flatten. Generation 1 against 2.0's is the first fair comparison.
+
+### 14.5 Decisions
+
+By the operator, 2026-12-27:
+
+1. **The slowdown is accepted.**
+2. **Merge to `main`, create the run's own worktree and launch the bootstrap,** stopping when it ends.
+3. **Make §14.2's changes first,** to keep the code clean before a long run.
+
+Still open:
+
+- **The league and policy iteration,** each after the phase before it.
+- **2.1 and 2.2.** 2.1 stays paused. 2.2 can still be run from the branch `call-labels`,
+  but nothing plans to.
+- **Whether calls get more weight in policy iteration** (§13.9, item 3).
+
+### 14.6 Launch
+
+From a worktree of its own, `../sheepsheadai-3.0-run` on the branch `sheepsheadai-3.0-run`, with its
+own Python environment and model files and the shared `runs/`:
+
+```
+training-program --run-name 202612_recall_v3 --stop-after bootstrap
+```
+
+**Do not sync, switch or remove that worktree while the run is live.** To go on after a pause, run the
+same command there without `--stop-after`, or with the next stop.
+
+**When the bootstrap ends,** the program reads the panels and pauses. Then:
+
+1. Read the blunder battery on `bootstrap/final.pt` for the suit called, against §7's table.
+2. **Go on if** the low suit is called at least 55% of the time and the panel composite is above
+   −0.294. 2.0 read 49.5% and −0.223. The pairs of suit names must read 50%; anything else is a bug.
+3. Ask the operator before the oracle and league.
+
+**Later cleanup, on `main`, which cannot disturb the run:** split `agent/ppo.py` and
+`run_training_program.py`, review which `research/` scripts to keep, and check the builder's report
+that the compiled encoder, off by default, skips the seat input of 1.1's network.
+
 ## Log
 
+- **2026-12-27, night:** Built, reviewed, merged to `main`. The operator accepted the slowdown and
+  approved the bootstrap (§14).
 - **2026-12-27:** 2.2's pre-launch test missed. The operator chose the symmetric network's scratch
   test over a heavier call weight, which could cost other lessons. It passed (§12).
 - **2026-12-27:** The operator has another session build the network and this plan's author review it.
