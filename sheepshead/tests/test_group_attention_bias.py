@@ -95,3 +95,41 @@ def test_padded_tokens_are_not_attended_to():
     poked[~mask] = 100.0
     after = reasoner(poked, mask, groups)
     assert torch.allclose(before[mask], after[mask], atol=1e-6)
+
+
+def _score_mask_reference(reasoner, tokens, mask, groups):
+    """The bias as its definition states it: added to the attention scores,
+    one (B * heads, N, N) mask per layer."""
+    B, N = mask.shape
+    grouped = groups.ge(0)
+    both = grouped.unsqueeze(2) & grouped.unsqueeze(1)
+    same = both & groups.unsqueeze(2).eq(groups.unsqueeze(1))
+    padded = torch.zeros(B, 1, 1, N, dtype=tokens.dtype).masked_fill(
+        ~mask.view(B, 1, 1, N), -torch.inf
+    )
+    for layer, attn in enumerate(reasoner.attn_layers):
+        bias = reasoner.group_bias[layer].view(1, reasoner.n_heads, 2, 1, 1)
+        scores = same.unsqueeze(1) * bias[:, :, 0]
+        scores = scores + (both & ~same).unsqueeze(1) * bias[:, :, 1] + padded
+        out, _ = attn(
+            tokens, tokens, tokens, attn_mask=scores.flatten(0, 1), need_weights=False
+        )
+        tokens = reasoner.ln_attn[layer](tokens + out)
+        tokens = reasoner.ln_ffn[layer](tokens + reasoner.ffn_layers[layer](tokens))
+    return tokens
+
+
+def test_outputs_and_gradients_match_a_bias_added_to_the_scores():
+    tokens, mask, groups = _inputs()
+    reasoner = _reasoner(True).double()
+    tokens = tokens.double()
+    results = []
+    for forward in (reasoner, lambda *a: _score_mask_reference(reasoner, *a)):
+        reasoner.zero_grad()
+        out = forward(tokens, mask, groups)
+        out[mask].square().sum().backward()
+        results.append((out[mask], [p.grad.clone() for p in reasoner.parameters()]))
+    (out, grads), (expected_out, expected_grads) = results
+    assert torch.allclose(out, expected_out, atol=1e-12)
+    for grad, expected in zip(grads, expected_grads, strict=True):
+        assert torch.allclose(grad, expected, atol=1e-10)

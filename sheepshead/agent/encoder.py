@@ -1,9 +1,11 @@
 import itertools
+import math
 from dataclasses import dataclass
 from typing import Any, Dict, List
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from sheepshead.agent.token_layout import (
     BASE_TYPE_COUNT,
@@ -23,6 +25,9 @@ PAD_CARD_ID = 0
 CARD_ID_COUNT = 34  # 0 = none, 1..32 = DECK, 33 = the under
 FAIL_SUITS = ("C", "S", "H")
 FAIL_RANKS = ("A", "10", "K", "9", "8", "7")
+# Entries the group bias adds to each query and key: one per fail suit and one
+# always unused, because widths that are multiples of 4 run faster.
+GROUP_SLOTS = 4
 
 
 def fail_suit_of_card() -> torch.Tensor:
@@ -208,30 +213,51 @@ class TransformerCardReasoning(nn.Module):
     def _forward_grouped(
         self, tokens: torch.Tensor, mask: torch.Tensor, groups: torch.Tensor
     ) -> torch.Tensor:
-        """``forward`` with the group bias: one additive (B * heads, N, N)
-        attention mask per layer, holding the bias and -inf at padded keys."""
+        """``forward`` with the group bias, through the attention layers' own
+        weights.
+
+        The bias travels in the queries and keys, not in an attention mask:
+        PyTorch's fast CPU attention cannot pass a gradient to a mask, and
+        training would fall back to a slower one. Each key gains a one-hot of
+        its token's group, and each query the bias its token gives to a key
+        of each group, so their dot product adds exactly that bias to the
+        score. A token in no group gains zeros on both sides. The fast path
+        also needs values as wide as the keys, so they gain zeros, dropped
+        from the output.
+        """
         assert self.group_bias is not None
         B, N = mask.shape
-        member = groups.ge(0)
-        both = member.unsqueeze(2) & member.unsqueeze(1)  # (B, N, N)
-        same = both & groups.unsqueeze(2).eq(groups.unsqueeze(1))
-        # (B, 1, N, N) indicators against (1, H, 1, 1) per-head numbers.
-        same_f = same.to(tokens.dtype).unsqueeze(1)
-        diff_f = (both & ~same).to(tokens.dtype).unsqueeze(1)
+        d_head = self.d_token // self.n_heads
+        group_ids = torch.arange(GROUP_SLOTS, device=groups.device)
+        in_group = groups.unsqueeze(-1).eq(group_ids)  # (B, N, slots)
+        grouped = groups.ge(0).unsqueeze(-1)
+        same = in_group.to(tokens.dtype).unsqueeze(1)  # (B, 1, N, slots)
+        diff = (grouped & ~in_group).to(tokens.dtype).unsqueeze(1)
+        key_group = same.expand(-1, self.n_heads, -1, -1)
+        # Attention divides every score by sqrt(d_head); the bias is added
+        # after that, so its share of the dot product is scaled up first.
+        bias = self.group_bias * math.sqrt(d_head)
         padded = torch.zeros((B, 1, 1, N), dtype=tokens.dtype, device=tokens.device)
         padded = padded.masked_fill(~mask.view(B, 1, 1, N), float("-inf"))
         for layer, (attn, ffn, ln1, ln2) in enumerate(
             zip(self.attn_layers, self.ffn_layers, self.ln_attn, self.ln_ffn)
         ):
-            bias = self.group_bias[layer].view(1, self.n_heads, 2, 1, 1)
-            scores = same_f * bias[:, :, 0] + diff_f * bias[:, :, 1] + padded
-            attn_out, _ = attn(
-                tokens,
-                tokens,
-                tokens,
-                attn_mask=scores.reshape(B * self.n_heads, N, N),
-                need_weights=False,
+            assert isinstance(attn, nn.MultiheadAttention)
+            q, k, v = (
+                F.linear(tokens, attn.in_proj_weight, attn.in_proj_bias)
+                .view(B, N, 3, self.n_heads, d_head)
+                .permute(2, 0, 3, 1, 4)
             )
+            layer_bias = bias[layer].view(1, self.n_heads, 1, 2)
+            query_group = same * layer_bias[..., :1] + diff * layer_bias[..., 1:]
+            attn_out = F.scaled_dot_product_attention(
+                torch.cat([q, query_group], dim=-1),
+                torch.cat([k, key_group], dim=-1),
+                F.pad(v, (0, GROUP_SLOTS)),
+                attn_mask=padded,
+                scale=1.0 / math.sqrt(d_head),
+            )[..., :d_head]
+            attn_out = attn.out_proj(attn_out.transpose(1, 2).reshape(B, N, -1))
             tokens = ln1(tokens + attn_out)
             tokens = ln2(tokens + ffn(tokens))
         return tokens
