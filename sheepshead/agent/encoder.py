@@ -17,9 +17,22 @@ from sheepshead.agent.token_layout import (
     TRICK_TOKENS,
     TRICK_TYPE_ID,
 )
-from sheepshead.game import DECK_IDS, TRUMP, UNDER_CARD_ID
+from sheepshead.game import DECK_IDS, TRUMP, TRUMP_SET, UNDER_CARD_ID
 
 PAD_CARD_ID = 0
+CARD_ID_COUNT = 34  # 0 = none, 1..32 = DECK, 33 = the under
+FAIL_SUITS = ("C", "S", "H")
+FAIL_RANKS = ("A", "10", "K", "9", "8", "7")
+
+
+def fail_suit_of_card() -> torch.Tensor:
+    """Card id -> its fail suit's index in ``FAIL_SUITS``, -1 for trump,
+    none and the under: (CARD_ID_COUNT,) long."""
+    table = [-1] * CARD_ID_COUNT
+    for card, cid in DECK_IDS.items():
+        if card not in TRUMP_SET:
+            table[cid] = FAIL_SUITS.index(card[-1])
+    return torch.tensor(table, dtype=torch.long)
 
 
 @dataclass
@@ -27,6 +40,75 @@ class CardEmbeddingConfig:
     use_informed_init: bool = True
     d_card: int = 16  # requires >= 10 for informed initialization
     max_points: float = 11.0
+
+
+class FailRankEmbedding(nn.Module):
+    """A card embedding that cannot tell the fail suits apart
+    (Sheepshead_3.0_Plan_202612 section 13.2): 22 rows, for none, the 14
+    trump, the 6 fail ranks and the under, and a fixed table from the 34
+    card ids to them. The ace of clubs, spades and hearts share one row.
+
+    Called with card ids like ``nn.Embedding``. ``weight`` is the
+    (34, d_card) table by card id, read off the rows, so a consumer that
+    indexes the embedding's weight by card id (the critic's trump keys, the
+    analysis page) reads the shared rows.
+    """
+
+    ROWS = 1 + len(TRUMP) + len(FAIL_RANKS) + 1
+    UNDER_ROW = ROWS - 1
+    row_of_card: torch.Tensor
+
+    def __init__(self, d_card: int, card_config: "CardEmbeddingConfig | None"):
+        super().__init__()
+        self.rows = nn.Embedding(self.ROWS, d_card, padding_idx=PAD_CARD_ID)
+        table = [PAD_CARD_ID] * CARD_ID_COUNT
+        for card, cid in DECK_IDS.items():
+            if card in TRUMP_SET:
+                table[cid] = 1 + TRUMP.index(card)
+            else:
+                table[cid] = 1 + len(TRUMP) + FAIL_RANKS.index(card[:-1])
+        table[UNDER_CARD_ID] = self.UNDER_ROW
+        self.register_buffer(
+            "row_of_card", torch.tensor(table, dtype=torch.long), persistent=False
+        )
+        if card_config is not None and card_config.use_informed_init:
+            with torch.no_grad():
+                self.rows.weight.copy_(
+                    self._informed_init(d_card, card_config.max_points)
+                )
+
+    @staticmethod
+    def _informed_init(d_card: int, max_points: float) -> torch.Tensor:
+        """``CardReasoningEncoder._build_informed_card_init`` with one fail
+        flag and one fail-rank channel in place of one per suit:
+          [0] trump flag, [1] fail flag, [2] trump rank (0..1),
+          [3] fail rank (0..1), [4] points (0..1), [5] under flag,
+          [6..] zeros (learned offsets).
+        """
+        if d_card < 6:
+            raise ValueError(f"d_card must be >= 6 for the informed init: {d_card}")
+        init = torch.zeros((FailRankEmbedding.ROWS, d_card), dtype=torch.float32)
+        points = {"Q": 3, "J": 2, "A": 11, "10": 10, "K": 4}
+        for i, card in enumerate(TRUMP):
+            row = init[1 + i]
+            row[0] = 1.0
+            row[2] = (len(TRUMP) - i) / len(TRUMP)
+            row[4] = points.get(card[:-1], 0) / max_points
+        last = len(FAIL_RANKS) - 1
+        for i, rank in enumerate(FAIL_RANKS):
+            row = init[1 + len(TRUMP) + i]
+            row[1] = 1.0
+            row[3] = (last - i) / last
+            row[4] = points.get(rank, 0) / max_points
+        init[FailRankEmbedding.UNDER_ROW, 5] = 1.0
+        return init
+
+    @property
+    def weight(self) -> torch.Tensor:
+        return self.rows.weight[self.row_of_card]
+
+    def forward(self, ids: torch.Tensor) -> torch.Tensor:
+        return self.rows(self.row_of_card[ids])
 
 
 class TransformerCardReasoning(nn.Module):
