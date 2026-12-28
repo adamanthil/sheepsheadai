@@ -139,13 +139,17 @@ def test_a_calls_score_depends_on_the_cards_held_in_its_suit():
     assert a["CALL AC"] != b["CALL AC"] and a["CALL AS"] != b["CALL AS"]
 
 
-def test_every_new_weight_trains_and_the_bidding_phase_reaches_the_pointer():
+def test_every_new_weight_trains_and_the_bidding_phase_freezes_the_pointer():
+    """The call is a partner choice: search teaches it, so the bidding phase
+    leaves its pointer alone, as it leaves ALONE and JD PARTNER."""
     agent = _agent()
     grouped = {id(p) for g in agent.encoder.param_groups(1e-4) for p in g["params"]}
     assert {id(p) for p in agent.encoder.parameters()} == grouped
     agent.set_trainable_heads("bidding")
     pointer = list(agent.actor.call_pointer.parameters())
-    assert pointer and all(p.requires_grad for p in pointer)
+    assert pointer and not any(p.requires_grad for p in pointer)
+    assert not any(p.requires_grad for p in agent.actor.partner_basic_head.parameters())
+    assert all(p.requires_grad for p in agent.actor.bury_pointer.parameters())
 
 
 def test_hands_without_a_call_ignore_the_empty_slots():

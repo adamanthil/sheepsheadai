@@ -580,8 +580,10 @@ class PPOAgent:
     # (``bury_pointer.*``) on architectures that have one. Without one the
     # play pointer scores BURY and UNDER too, and they are frozen with it.
     PLAY_HEAD_PREFIXES = ("actor_adapter", "pointer_", "play_under_head")
-    # The partner choice: ALONE and JD PARTNER, and the two-tower call.
-    PARTNER_HEAD_PREFIXES = ("partner_basic_head", "tw_")
+    # The partner choice: ALONE and JD PARTNER, and the call: the two-tower
+    # scorer, or the pointer over the call tokens where the architecture
+    # has one.
+    PARTNER_HEAD_PREFIXES = ("partner_basic_head", "tw_", "call_pointer")
 
     def set_trainable_heads(self, mode: str) -> None:
         """Choose which parameters the actor optimizer may move.
