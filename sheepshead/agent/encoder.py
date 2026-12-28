@@ -30,11 +30,27 @@ class CardEmbeddingConfig:
 
 
 class TransformerCardReasoning(nn.Module):
-    """Allows cards to reason about each other through self-attention before pooling."""
+    """Allows cards to reason about each other through self-attention before pooling.
 
-    def __init__(self, d_token: int, n_heads: int = 4, n_layers: int = 2):
+    ``group_bias`` (off by default; Sheepshead_3.0_Plan_202612 section 13.3):
+    each head of each layer adds one learned number to the attention score of
+    every pair of tokens in the same group and another to every pair in
+    different groups. A token's group is a fail suit (0, 1 or 2) or -1 for
+    none, and pairs with a -1 get nothing. A token is in its own group. The
+    group number itself never reaches a weight: only whether two tokens share
+    one does, so renaming the groups changes nothing.
+    """
+
+    def __init__(
+        self,
+        d_token: int,
+        n_heads: int = 4,
+        n_layers: int = 2,
+        group_bias: bool = False,
+    ):
         super().__init__()
         self.d_token = d_token
+        self.n_heads = int(n_heads)
 
         # Multi-head self-attention layers
         self.attn_layers = nn.ModuleList(
@@ -62,15 +78,33 @@ class TransformerCardReasoning(nn.Module):
         self.ln_attn = nn.ModuleList([nn.LayerNorm(d_token) for _ in range(n_layers)])
         self.ln_ffn = nn.ModuleList([nn.LayerNorm(d_token) for _ in range(n_layers)])
 
-    def forward(self, tokens: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+        # (layer, head, [same group, different group]); standard normal, as in
+        # the scratch test (Sheepshead_3.0_Plan_202612 section 12.2).
+        self.group_bias = (
+            nn.Parameter(torch.randn(n_layers, self.n_heads, 2)) if group_bias else None
+        )
+
+    def forward(
+        self,
+        tokens: torch.Tensor,
+        mask: torch.Tensor,
+        groups: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         """
         Args:
             tokens: (B, N, d_token) where N is total cards
             mask: (B, N) boolean, True = valid card
+            groups: (B, N) long, each token's group (-1 for none); required
+                exactly when the module was built with ``group_bias``
 
         Returns:
             tokens: (B, N, d_token) after cross-card reasoning
         """
+        if (groups is None) != (self.group_bias is None):
+            raise ValueError("groups are given exactly when group_bias is on")
+        if groups is not None:
+            return self._forward_grouped(tokens, mask, groups)
+
         # Convert mask to attention mask format (True = ignore)
         attn_mask = ~mask  # (B, N)
 
@@ -87,6 +121,37 @@ class TransformerCardReasoning(nn.Module):
             ffn_out = ffn(tokens)
             tokens = ln2(tokens + ffn_out)
 
+        return tokens
+
+    def _forward_grouped(
+        self, tokens: torch.Tensor, mask: torch.Tensor, groups: torch.Tensor
+    ) -> torch.Tensor:
+        """``forward`` with the group bias: one additive (B * heads, N, N)
+        attention mask per layer, holding the bias and -inf at padded keys."""
+        assert self.group_bias is not None
+        B, N = mask.shape
+        member = groups.ge(0)
+        both = member.unsqueeze(2) & member.unsqueeze(1)  # (B, N, N)
+        same = both & groups.unsqueeze(2).eq(groups.unsqueeze(1))
+        # (B, 1, N, N) indicators against (1, H, 1, 1) per-head numbers.
+        same_f = same.to(tokens.dtype).unsqueeze(1)
+        diff_f = (both & ~same).to(tokens.dtype).unsqueeze(1)
+        padded = torch.zeros((B, 1, 1, N), dtype=tokens.dtype, device=tokens.device)
+        padded = padded.masked_fill(~mask.view(B, 1, 1, N), float("-inf"))
+        for layer, (attn, ffn, ln1, ln2) in enumerate(
+            zip(self.attn_layers, self.ffn_layers, self.ln_attn, self.ln_ffn)
+        ):
+            bias = self.group_bias[layer].view(1, self.n_heads, 2, 1, 1)
+            scores = same_f * bias[:, :, 0] + diff_f * bias[:, :, 1] + padded
+            attn_out, _ = attn(
+                tokens,
+                tokens,
+                tokens,
+                attn_mask=scores.reshape(B * self.n_heads, N, N),
+                need_weights=False,
+            )
+            tokens = ln1(tokens + attn_out)
+            tokens = ln2(tokens + ffn(tokens))
         return tokens
 
 
