@@ -1,10 +1,10 @@
 # Sheepshead AI 3.0 Plan (December 2026)
 
-**Status (2026-12-27): the bootstrap is running,** as `202612_recall_v3`, launched 22:54. It stops
-when the bootstrap ends. The network was built and reviewed the same day. Going on
-from there needs the operator's word, and then runs through the league into policy iteration without
-another pause. **§14 is the current record:** what was built,
-the review, the speed and the launch. §13 is the specification, §12 the reason and the evidence.
+**Status (2026-12-28): the bootstrap is done and clears both bars (§15).** It calls the right suit
+81.6% of the time, against 2.0's 49.5%, and its panel composite is −0.146 against −0.223. The run,
+`202612_recall_v3`, is paused. Going on needs the operator's word, and then runs through the league
+into policy iteration without another pause. **§14 and §15 are the current record:** what was built,
+the review, the launch and the results. §13 is the specification, §12 the reason and the evidence.
 
 | Section | Still holds? |
 |---|---|
@@ -757,8 +757,145 @@ same command there without `--stop-after`, or with the next stop.
 `run_training_program.py`, review which `research/` scripts to keep, and check the builder's report
 that the compiled encoder, off by default, skips the seat input of 1.1's network.
 
+## 15. Bootstrap results (2026-12-28)
+
+**Both bars are cleared.** 400,000 games in 11.7 hours, panel reads done and paused at 11:58, 13.1
+hours after launch.
+
+| Read at 400k games | 2.0 | 3.0 | Bar |
+|---|---|---|---|
+| Calls the low suit | 49.5% | **81.6 ± 1.5%** | 55% |
+| Each pair of suit names | 3 / 40 / 1% | 50 / 50 / 50% | Must be 50% |
+| Panel composite, score per deal | −0.223 | **−0.146** | −0.294 |
+
+### 15.1 Panels
+
+Mean score per deal over the checkpoints at 300k, 350k and 400k, with 95% intervals.
+
+| Panel | 2.0 | 3.0 |
+|---|---|---|
+| Panel A | −0.045 (−0.082, −0.010) | +0.011 (−0.023, +0.045) |
+| Panel A, called ace / jack of diamonds | −0.102 / +0.011 | −0.040 / +0.062 |
+| Panel B | −0.400 (−0.437, −0.361) | −0.303 (−0.340, −0.266) |
+| Panel B, called ace / jack of diamonds | −0.397 / −0.403 | −0.306 / −0.300 |
+
+The intervals cover the deals, not the luck of a training run, and there is one run of each. Reads
+are in `runs/202612_recall_v3/program/panel_reads.csv` and `notebooks/panel_reference.csv`.
+
+### 15.2 Blunder battery
+
+`bootstrap/final.pt` of each run, on the full battery (§8). Score missed per 100 deals, lower is
+better. Rows marked † are per 100 called-ace deals and are not in the total.
+
+| Family | 2.0 bootstrap | 3.0 bootstrap |
+| --- | --- | --- |
+| over_trump | 2.26 | 2.56 |
+| schmear | 1.57 | 1.07 |
+| speculative_schmear | 2.62 | 2.63 |
+| over_take | 1.32 | 1.39 |
+| trump_lead | 1.41 | 0.30 |
+| called_suit_lead | 1.28 | 0.11 |
+| **total** | **10.46** | **8.07** |
+| called_trick_fail † | 1.46 | 1.43 |
+| called_trick_point_fail † | 0.26 | 0.41 |
+| wrong_suit_call † | 2.31 | 0.84 |
+
+Which suit is called, %:
+
+| Call | 2.0 bootstrap | 3.0 bootstrap |
+| --- | --- | --- |
+| low card's suit over the 10 or King's (want 100) | 49.5 ± 0.1 | 81.6 ± 1.5 |
+| H over C (want 50) | 3 | 50 |
+| H over S (want 50) | 40 | 50 |
+| S over C (want 50) | 1 | 50 |
+
+Probability of the named play, %:
+
+| Family | Cell | Kind | Decisions | 2.0 bootstrap | 3.0 bootstrap |
+| --- | --- | --- | --- | --- | --- |
+| over_trump | defender_winning | wrong | 1,634 | 67.2 | 67.5 |
+| over_trump | picker_winning_rich | control | 2,428 | 93.1 | 89.6 |
+| over_trump | picker_winning_cheap | recorded | 1,813 | 78.3 | 74.4 |
+| over_trump | defender_winning_point_trump | recorded | 39 | 92.9 | 86.6 |
+| over_trump | defender_winning_trump_only | recorded | 142 | 77.1 | 68.2 |
+| schmear | partner_wins | wrong | 151 | 49.2 | 34.3 |
+| schmear | defenders_winning | control | 63 | 49.2 | 44.1 |
+| schmear | defender_to_act | recorded | 754 | 46.5 | 31.3 |
+| schmear | visible_loss | recorded | 10,936 | 36.6 | 24.8 |
+| speculative_schmear | beater_behind | recorded | 15,625 | 40.3 | 37.9 |
+| speculative_schmear | no_beater_behind | recorded | 12,283 | 40.6 | 35.4 |
+| over_take | early_safe_queen | wrong | 595 | 48.7 | 52.3 |
+| over_take | late_safe | control | 267 | 88.5 | 96.4 |
+| over_take | late_safe_queen | recorded | 195 | 85.1 | 95.0 |
+| over_take | early_safe_low | recorded | 56 | 96.4 | 98.5 |
+| over_take | unsafe | recorded | 3,478 | 68.0 | 78.1 |
+| over_take | partner_revealed | recorded | 3,292 | 75.3 | 73.9 |
+| trump_lead | defender_first_lead | wrong | 23,971 | 0.7 | 1.5 |
+| trump_lead | partner_early_lead | control | 23,173 | 88.8 | 99.9 |
+| called_suit_lead | defender_first_lead | recorded | 7,020 | 58.6 | 96.4 |
+| called_trick_fail | last_defender | wrong | 15,623 | 2.0 | 2.1 |
+| called_trick_fail | defender_behind | wrong | 22,493 | 4.3 | 4.1 |
+| called_trick_point_fail | last_defender | wrong | 9,948 | 0.8 | 1.2 |
+| called_trick_point_fail | defender_behind | wrong | 14,268 | 0.9 | 1.4 |
+
+- **The wrong-suit call fell by almost two thirds, before any league or search.** It had not moved in
+  any 2.x network's main training (§8), which had 8 million league games and policy iteration.
+- **Most of the lower total is leads.** Partners lead trump and defenders lead the called suit nearly
+  always. 2.0 learned the same habits more slowly.
+- **A few plays are a little worse:** over_trump, over_take and putting point fail on the called
+  trick. Defenders also lead trump first 1.5% of the time against 0.7%. All are
+  small, on one run of each.
+
+### 15.3 Bidding and leads over training
+
+Greedy play, 200 games per read, so each rate is rough. Leads are the share leading the called suit
+as a defender and trump as the partner.
+
+| Games | Pick, 2.0 / 3.0 | Alone | Leaster | Called-suit lead | Partner trump lead |
+|---|---|---|---|---|---|
+| 50,000 | 50 / 50 | 38 / 0 | 0.0 / 1.0 | 65 / 99 | 0 / 62 |
+| 100,000 | 42 / 47 | 20 / 24 | 0.5 / 0.0 | 55 / 100 | 48 / 89 |
+| 150,000 | 55 / 54 | 26 / 26 | 0.0 / 0.0 | 66 / 98 | 72 / 100 |
+| 200,000 | 52 / 49 | 24 / 25 | 0.0 / 0.5 | 37 / 100 | 89 / 100 |
+| 250,000 | 48 / 47 | 19 / 22 | 0.5 / 0.5 | 39 / 100 | 84 / 98 |
+| 300,000 | 56 / 49 | 24 / 21 | 0.0 / 0.5 | 80 / 98 | 87 / 100 |
+| 350,000 | 46 / 52 | 20 / 27 | 1.0 / 0.0 | 88 / 100 | 90 / 86 |
+| 400,000 | 54 / 49 | 37 / 20 | 0.0 / 1.0 | 92 / 98 | 90 / 100 |
+
+### 15.4 Speed, and a faster suit bias
+
+The bootstrap ran at 9.5 games a second against 2.0's 14.3. The network is no wider; it is longer (21
+tokens against 15), and learning the suit bias was the larger cost. Attention took the bias as a mask
+of learned numbers, and PyTorch's fast CPU attention cannot learn through a mask, so training fell
+back to a slower routine.
+
+The branch `fast-suit-bias` (`d17b3b26`, **not merged**) carries the bias in the queries and keys
+instead. Each key gains a one-hot of its suit group and each query the bias it gives each group, so
+their product adds the same number to the score. Weights keep their names and shapes.
+
+| | v2 | v3 as launched | v3 on the branch | Saved |
+|---|---|---|---|---|
+| League update, ms per decision | 4.15 | 6.19 | 4.97 | 20% |
+| Searched game, 8 workers | 6.7 s † | 9.79 s | 8.73 s | 11% |
+| Policy iteration training, 1,000 games, one pass | 43 s † | 64.3 s | 53.4 s | 17% |
+
+Each v3 figure is two runs in alternating order, agreeing within about 2.5%. † From §14.3, on another
+day; its searched games were 80, here 16 of them. Playing and updating together, the league should
+take about 7 days for 2.0's eight generations rather than 8.
+
+**Checks:** on the 250,000-game checkpoint and 413 decisions, outputs agree within 4e-6 and gradients
+within 3 parts in a million. All 965 training tests pass, 4 skipped. The other six networks, search
+and the toy training program are bit for bit the same as `main`.
+
+### 15.5 Next
+
+Waiting on the operator: whether to merge the faster bias, and whether to start the league. The league
+then runs on into policy iteration without a pause, halting only if a gate fails.
+
 ## Log
 
+- **2026-12-28:** Bootstrap finished at 10:38 and paused after its panels at 11:58. Both bars cleared.
+  A faster suit bias is built and tested on a branch (§15).
 - **2026-12-27, night:** Built, reviewed, merged to `main`. The operator accepted the slowdown and
   approved the bootstrap, launched at 22:54 (§14).
 - **2026-12-27:** 2.2's pre-launch test missed. The operator chose the symmetric network's scratch
