@@ -249,6 +249,8 @@ class RunTable:
 V2_RUN = Path("runs/202611_recall_v2/program")
 V2_ARCHIVE = Path("runs/202611_recall_v2/pi_archive_2.0/program")
 V2_LINEAGE = "perceiver-recall-v2 (202611_recall_v2)"
+V3_RUN = Path("runs/202612_recall_v3/program")
+V3_LINEAGE = "perceiver-recall-v3 (202612_recall_v3)"
 
 
 def run_tables() -> list[RunTable]:
@@ -264,6 +266,7 @@ def run_tables() -> list[RunTable]:
         tables.append(RunTable(V2_ARCHIVE, "202611_recall_v2", V2_LINEAGE, ("iter",)))
     return [
         *tables,
+        RunTable(V3_RUN, "202612_recall_v3", V3_LINEAGE),
         RunTable(Path("runs/reference_panels"), "", "reference checkpoint"),
     ]
 
