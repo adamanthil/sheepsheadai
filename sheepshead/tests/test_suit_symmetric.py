@@ -1,12 +1,16 @@
 """The suit-symmetric encoder of perceiver-recall-v3
 (Sheepshead_3.0_Plan_202612 section 13): its tokens, their groups, the
-per-suit memory, and that no weight sees a suit's name. Whole games under
-every renaming are test_suit_renaming_games.py."""
+per-suit memory, the oracle, and that no weight sees a suit's name. Whole
+games under every renaming are test_suit_renaming_games.py."""
 
 import torch
 
 from sheepshead.agent.architectures.encoders import SuitSymmetricEncoder
-from sheepshead.agent.encoder import FAIL_SUITS, FailRankEmbedding
+from sheepshead.agent.encoder import FAIL_SUITS, FailRankEmbedding, fail_suit_of_card
+from sheepshead.agent.oracle import (
+    ORACLE_CONTEXT_SCALARS,
+    SuitSymmetricOracleValueNetwork,
+)
 from sheepshead.agent.ppo import PPOAgent
 from sheepshead.agent.token_layout import (
     CALL_TOKENS,
@@ -145,3 +149,35 @@ def test_new_weights_are_trained():
     grouped = {id(p) for g in agent.encoder.param_groups(1e-4) for p in g["params"]}
     assert {id(p) for p in agent.encoder.parameters()} == grouped
     assert {n for n, _ in agent.encoder.card.named_parameters()} == {"rows.weight"}
+
+
+def _oracle() -> SuitSymmetricOracleValueNetwork:
+    seed_all(0)
+    oracle = PPOAgent(len(ACTIONS), arch=V3, critic_mode="oracle").oracle_critic
+    assert isinstance(oracle, SuitSymmetricOracleValueNetwork)
+    return oracle
+
+
+def test_the_oracle_is_the_symmetric_history_layout():
+    oracle = _oracle()
+    assert not oracle.uses_event_frames
+    encoder = oracle.encoder
+    assert isinstance(encoder.card, FailRankEmbedding)
+    assert encoder.card_reasoner.group_bias is not None
+    # The context reads no card embedding: the header and the privileged
+    # scalars only.
+    assert encoder.context_mlp[0].in_features == ORACLE_CONTEXT_SCALARS
+    assert encoder._token_groups.tolist() == [-1] + fail_suit_of_card()[1:33].tolist()
+
+
+def test_the_oracle_marks_the_called_card_on_its_token():
+    _, picker = _picker_choosing(TRUMP5 + ["7C", "10S", "8H"])
+    oracle = _oracle()
+    before = oracle.forward_sequences([[picker.get_oracle_state_dict()]])
+    picker.act(ACTION_IDS["CALL AS"])
+    row = picker.get_oracle_state_dict()
+    called = oracle.forward_sequences([[row]])
+    with torch.no_grad():
+        oracle.encoder.called_emb.weight.add_(1.0)
+    assert not torch.equal(called, oracle.forward_sequences([[row]]))
+    assert not torch.equal(before, called)

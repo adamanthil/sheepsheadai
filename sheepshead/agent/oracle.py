@@ -51,7 +51,9 @@ from sheepshead.agent.encoder import (
     PAD_CARD_ID,
     CardEmbeddingConfig,
     CardReasoningEncoder,
+    FailRankEmbedding,
     TransformerCardReasoning,
+    fail_suit_of_card,
 )
 from sheepshead.agent.token_layout import (
     BLIND_TYPE_ID,
@@ -86,14 +88,16 @@ ORACLE_CONTEXT_SCALARS = len(ORACLE_HEADER_FIELDS) + 5 + 1
 
 def oracle_context_inputs(
     batch: List[Dict[str, Any]],
-    card: nn.Module,
+    card: nn.Module | None,
     device: torch.device | None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """The oracle context token's MLP input, (B, ORACLE_CONTEXT_SCALARS +
     2 * d_card), and the secret partner's relative seat, (B,) long: the
     header scalars, points taken per relative seat, the secret partner's
     seat, and the called and under card embeddings. Both oracle layouts
-    read the same context."""
+    read the same context. With no ``card`` the two embeddings are left
+    out, (B, ORACLE_CONTEXT_SCALARS): the suit-symmetric layout marks those
+    cards on their own tokens instead."""
 
     def to_device(x: torch.Tensor) -> torch.Tensor:
         return x.to(device) if device is not None else x
@@ -115,6 +119,10 @@ def oracle_context_inputs(
         torch.as_tensor([int(s["secret_partner_rel"]) for s in batch], dtype=torch.long)
     )
     secret_scalar = secret_rel_raw.float().view(B, 1) / 5.0
+    if card is None:
+        return torch.cat([header_scalar, points_rel, secret_scalar], dim=1), (
+            secret_rel_raw
+        )
 
     called_ids = to_device(
         torch.as_tensor([int(s["called_card_id"]) for s in batch], dtype=torch.long)
@@ -359,10 +367,22 @@ class HistoryOracleEncoder(nn.Module):
     recalled: there is no memory token and no recurrence. The context token
     is the recurrent oracle's (``oracle_context_inputs``), and so is the
     transformer.
+
+    ``suit_symmetric`` (Sheepshead_3.0_Plan_202612 section 13.5): the
+    oracle supplies PPO's baseline and scores search's positions, so a suit
+    preference here would be taught back to a symmetric policy. The fail
+    suits share their ranks' embedding rows (``FailRankEmbedding``), each
+    card token's group for the attention bias is its own fail suit (the
+    under's real card included), and the called card is marked by a flag
+    on its own token instead of by its embedding in the context, which
+    would have lost its suit; the under has its flag already.
     """
 
     N_CARDS = len(DECK_IDS)
     TOKEN_COUNT = 1 + N_CARDS
+    # Built only with suit_symmetric.
+    called_emb: nn.Embedding
+    _token_groups: torch.Tensor
 
     def __init__(
         self,
@@ -371,15 +391,21 @@ class HistoryOracleEncoder(nn.Module):
         card_config: CardEmbeddingConfig | None = None,
         n_reasoning_heads: int = 4,
         n_reasoning_layers: int = 4,
+        suit_symmetric: bool = False,
     ):
         super().__init__()
         if card_config is not None:
             d_card = card_config.d_card
         self.d_card_dim = int(d_card)
         self.d_token_dim = int(d_token)
+        self.suit_symmetric = bool(suit_symmetric)
 
-        self.card = nn.Embedding(34, d_card, padding_idx=PAD_CARD_ID)
-        if card_config and card_config.use_informed_init:
+        self.card: nn.Embedding | FailRankEmbedding
+        if self.suit_symmetric:
+            self.card = FailRankEmbedding(d_card, card_config)
+        else:
+            self.card = nn.Embedding(34, d_card, padding_idx=PAD_CARD_ID)
+        if card_config and card_config.use_informed_init and not self.suit_symmetric:
             with torch.no_grad():
                 self.card.weight.data.copy_(
                     CardReasoningEncoder._build_informed_card_init(
@@ -392,17 +418,27 @@ class HistoryOracleEncoder(nn.Module):
         self.trick_emb = nn.Embedding(7, 4)  # 0 = not played, 1-6 = trick
         self.order_emb = nn.Embedding(6, 4)  # 0 = not played, 1-5 = led..last
         self.under_emb = nn.Embedding(2, 4)
+        context_cards = 0 if self.suit_symmetric else 2 * d_card
         self.context_mlp = nn.Sequential(
-            nn.Linear(ORACLE_CONTEXT_SCALARS + 2 * d_card, d_token),
+            nn.Linear(ORACLE_CONTEXT_SCALARS + context_cards, d_token),
             nn.SiLU(),
         )
+        called_width = 4 if self.suit_symmetric else 0
         self.token_mlp_card = nn.Sequential(
-            nn.Linear(d_card + 8 + 4 + 4 + 4 + 4 + 4, d_token),
+            nn.Linear(d_card + 8 + 4 + 4 + 4 + 4 + 4 + called_width, d_token),
             nn.SiLU(),
         )
         self.card_reasoner = TransformerCardReasoning(
-            d_token=d_token, n_heads=n_reasoning_heads, n_layers=n_reasoning_layers
+            d_token=d_token,
+            n_heads=n_reasoning_heads,
+            n_layers=n_reasoning_layers,
+            group_bias=self.suit_symmetric,
         )
+        if self.suit_symmetric:
+            self.called_emb = nn.Embedding(2, 4)
+            # The context token, then the cards by id.
+            groups = torch.cat([torch.tensor([-1]), fail_suit_of_card()[1:33]])
+            self.register_buffer("_token_groups", groups, persistent=False)
 
     def encode_rows(
         self, rows: List[Dict[str, Any]], device: torch.device | None = None
@@ -418,7 +454,9 @@ class HistoryOracleEncoder(nn.Module):
         R = table.size(0)
         loc, seat, trick, order, under = table.unbind(-1)
 
-        context_in, secret_rel = oracle_context_inputs(rows, self.card, device)
+        context_in, secret_rel = oracle_context_inputs(
+            rows, None if self.suit_symmetric else self.card, device
+        )
         picker_rel = torch.as_tensor(
             [int(row["picker_rel"]) for row in rows], dtype=torch.long, device=dev
         )
@@ -431,26 +469,30 @@ class HistoryOracleEncoder(nn.Module):
             .view(1, self.N_CARDS)
             .expand(R, -1)
         )
-        card_tok = self.token_mlp_card(
-            torch.cat(
-                [
-                    self.card(card_ids),
-                    self.loc_emb(loc),
-                    self.seat(seat),
-                    self.role(role),
-                    self.trick_emb(trick),
-                    self.order_emb(order),
-                    self.under_emb(under),
-                ],
-                dim=-1,
+        parts = [
+            self.card(card_ids),
+            self.loc_emb(loc),
+            self.seat(seat),
+            self.role(role),
+            self.trick_emb(trick),
+            self.order_emb(order),
+            self.under_emb(under),
+        ]
+        if self.suit_symmetric:
+            called = torch.as_tensor(
+                [int(row["called_card_id"]) for row in rows], device=dev
             )
-        )
+            parts.append(self.called_emb(card_ids.eq(called.view(R, 1)).long()))
+        card_tok = self.token_mlp_card(torch.cat(parts, dim=-1))
         tokens = torch.cat([self.context_mlp(context_in).unsqueeze(1), card_tok], dim=1)
         mask = torch.cat(
             [torch.ones((R, 1), dtype=torch.bool, device=dev), loc.ne(LOC_NONE)],
             dim=1,
         )
-        return self.card_reasoner(tokens, mask), mask
+        if not self.suit_symmetric:
+            return self.card_reasoner(tokens, mask), mask
+        groups = self._token_groups.view(1, -1).expand(R, -1)
+        return self.card_reasoner(tokens, mask, groups), mask
 
 
 # Card id -> point value (id 0 = pad -> 0), for bury points in aux labels.
@@ -730,6 +772,7 @@ class HistoryOracleValueNetwork(OracleValueBase):
 
     uses_event_frames = False
     encoder: HistoryOracleEncoder
+    SUIT_SYMMETRIC: ClassVar[bool] = False
 
     def __init__(
         self,
@@ -738,7 +781,9 @@ class HistoryOracleValueNetwork(OracleValueBase):
         n_readout_heads: int = 4,
         use_aux_heads: bool = False,
     ):
-        encoder = HistoryOracleEncoder(card_config=CardEmbeddingConfig())
+        encoder = HistoryOracleEncoder(
+            card_config=CardEmbeddingConfig(), suit_symmetric=self.SUIT_SYMMETRIC
+        )
         super().__init__(
             encoder,
             encoder.d_token_dim,
@@ -778,6 +823,14 @@ class HistoryOracleValueNetwork(OracleValueBase):
         )
         trunk = trunk.to(row_trunk.device).index_put(where, row_trunk)
         return values, trunk
+
+
+class SuitSymmetricOracleValueNetwork(HistoryOracleValueNetwork):
+    """The history oracle that cannot tell the fail suits apart by name
+    (``HistoryOracleEncoder``'s ``suit_symmetric``), for perceiver-recall-v3.
+    It needs no suit tokens: it has no memory, and every card is a token."""
+
+    SUIT_SYMMETRIC = True
 
 
 # What ``ArchitectureSpec.build_oracle`` holds: an oracle network class,

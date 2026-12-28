@@ -19,6 +19,7 @@ from sheepshead.agent.oracle import (
     HistoryOracleValueNetwork,
     OracleClass,
     OracleValueNetwork,
+    SuitSymmetricOracleValueNetwork,
 )
 
 from .actors import MultiHeadRecurrentActorNetwork
@@ -341,7 +342,7 @@ register(
         build_actor=_call_pointer_actor,
         build_critic=_aux_critic,
         has_aux_heads=True,
-        build_oracle=HistoryOracleValueNetwork,
+        build_oracle=SuitSymmetricOracleValueNetwork,
     )
 )
 
