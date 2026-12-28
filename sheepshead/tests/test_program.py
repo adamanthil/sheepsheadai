@@ -13,6 +13,7 @@ import time
 import pytest
 
 import sheepshead.training.run_training_program as rtp
+from sheepshead.training import program_run
 from sheepshead.training import program_stages as stages
 from sheepshead.training.distill_corpus import file_sha16
 from sheepshead.training.program_config import FinalConfig, ProgramConfig
@@ -116,6 +117,15 @@ class FakeStages:
 
     def of(self, step):
         return [cmd for label, cmd in self.calls if label.endswith(f" {step}")]
+
+
+def test_a_stage_runs_the_code_of_the_program_that_launched_it(tmp_path, monkeypatch):
+    p = _program(tmp_path, monkeypatch)
+    os.makedirs(p.program_dir, exist_ok=True)
+    show = "import sheepshead.training.program_run as m; print(m.__file__)"
+    p._run("show", [sys.executable, "-c", show], "show.log")
+    with open(os.path.join(p.program_dir, "show.log")) as f:
+        assert f.read().strip() == program_run.__file__
 
 
 def test_config_round_trips(tmp_path):
