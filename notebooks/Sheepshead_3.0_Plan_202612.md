@@ -893,8 +893,149 @@ The operator approved both on 2026-12-28: merging the faster bias, and going on.
 the old code and everything after it runs on the new, from the same checkpoint. The league runs on
 into policy iteration without a pause, halting only if a gate fails.
 
+## 16. League results
+
+### 16.1 Generation 1 (2026-12-29)
+
+**Slightly ahead of 2.0 at the same point, and the call is now right 99% of the time.** The league
+carried on into generation 2 at 07:48. Training took 15.7 hours (2.0: 18.7, while also training a
+second critic), then 2 hours of head-to-head and panel reads.
+
+Mean score per deal over the checkpoints at 900k, 950k and 1M games, with 95% intervals. Differences
+are deal by deal on the same 3,996 deals.
+
+| | 2.0 gen 1 | 3.0 gen 1 | Difference | 2.0 gen 2 |
+|---|---|---|---|---|
+| Panel A | +0.171 | +0.185 | +0.014 ± 0.029 | +0.219 |
+| Panel A, called ace / jack of diamonds | +0.111 / +0.231 | +0.153 / +0.216 | | +0.169 / +0.269 |
+| Panel B | −0.125 | −0.091 | +0.034 ± 0.030 | −0.078 |
+| Panel B, called ace / jack of diamonds | −0.144 / −0.106 | −0.075 / −0.107 | | −0.089 / −0.067 |
+| **Composite** | **+0.023** | **+0.047** | **+0.024 ± 0.021** | **+0.071** |
+
+- The lead was 0.077 after the bootstrap. The intervals cover the deals, not training luck, and there
+  is one run of each.
+- 3.0 is 0.024 ± 0.021 behind 2.0's generation 2, so it is less than a generation ahead.
+- Against its own bootstrap 3.0 gained 0.122 ± 0.005 a deal; 2.0 gained 0.203 ± 0.015 from a weaker one.
+
+| Greedy play, % | 2.0 gen 1 | 3.0 gen 1 |
+|---|---|---|
+| Pick / alone / leaster | 37.4 / 23.9 / 4.7 | 38.9 / 23.0 / 3.5 |
+| Called-suit lead by defenders | 78.4 | 93.6 |
+| Trump lead by the partner | 87.2 | 97.1 |
+
+The trainer flagged a high alone rate 10 times, against 14 in 2.0's first generation, and defenders'
+first trump leads once (12.2% of 82 at 950k, back to 0% of 103 at 1M).
+
+### 16.2 Blunder battery, generation 1
+
+The 1M checkpoint of each run. Score missed per 100 deals, lower is better († per 100 called-ace deals,
+not in the total).
+
+| Family | 2.0 gen 1 | 3.0 gen 1 |
+| --- | --- | --- |
+| over_trump | 2.15 | 2.41 |
+| schmear | 0.99 | 1.25 |
+| speculative_schmear | 1.69 | 1.53 |
+| over_take | 1.14 | 1.47 |
+| trump_lead | 2.02 | 0.76 |
+| called_suit_lead | 1.26 | 0.59 |
+| **total** | **9.26** | **8.01** |
+| called_trick_fail † | 2.97 | 1.49 |
+| called_trick_point_fail † | 0.77 | 0.66 |
+| wrong_suit_call † | 2.29 | 0.04 |
+
+Which suit is called, %:
+
+| Call | 2.0 gen 1 | 3.0 gen 1 |
+| --- | --- | --- |
+| low card's suit over the 10 or King's (want 100) | 49.9 ± 0.1 | 99.2 ± 0.3 |
+| H over C (want 50) | 77 | 50 |
+| H over S (want 50) | 52 | 50 |
+| S over C (want 50) | 100 | 50 |
+
+Probability of the named play, %:
+
+| Family | Cell | Kind | Decisions | 2.0 gen 1 | 3.0 gen 1 |
+| --- | --- | --- | --- | --- | --- |
+| over_trump | defender_winning | wrong | 1,634 | 66.4 | 58.8 |
+| over_trump | picker_winning_rich | control | 2,428 | 94.1 | 90.3 |
+| over_trump | picker_winning_cheap | recorded | 1,813 | 80.0 | 70.5 |
+| over_trump | defender_winning_point_trump | recorded | 39 | 90.0 | 95.4 |
+| over_trump | defender_winning_trump_only | recorded | 142 | 75.9 | 59.0 |
+| schmear | partner_wins | wrong | 151 | 43.6 | 45.9 |
+| schmear | defenders_winning | control | 63 | 60.5 | 66.5 |
+| schmear | defender_to_act | recorded | 754 | 60.0 | 48.2 |
+| schmear | visible_loss | recorded | 10,936 | 22.5 | 29.0 |
+| speculative_schmear | beater_behind | recorded | 15,625 | 54.5 | 60.6 |
+| speculative_schmear | no_beater_behind | recorded | 12,283 | 45.4 | 54.9 |
+| over_take | early_safe_queen | wrong | 595 | 36.3 | 33.1 |
+| over_take | late_safe | control | 267 | 97.0 | 95.1 |
+| over_take | late_safe_queen | recorded | 195 | 82.2 | 86.3 |
+| over_take | early_safe_low | recorded | 56 | 99.1 | 96.2 |
+| over_take | unsafe | recorded | 3,478 | 58.2 | 49.0 |
+| over_take | partner_revealed | recorded | 3,292 | 72.2 | 47.1 |
+| trump_lead | defender_first_lead | wrong | 23,971 | 0.5 | 0.2 |
+| trump_lead | partner_early_lead | control | 23,173 | 83.2 | 93.7 |
+| called_suit_lead | defender_first_lead | recorded | 7,020 | 59.2 | 80.9 |
+| called_trick_fail | last_defender | wrong | 15,623 | 3.0 | 2.1 |
+| called_trick_fail | defender_behind | wrong | 22,493 | 10.0 | 4.4 |
+| called_trick_point_fail | last_defender | wrong | 9,948 | 0.9 | 1.7 |
+| called_trick_point_fail | defender_behind | wrong | 14,268 | 4.0 | 2.5 |
+
+- **League play finished the lesson the bootstrap started:** 81.6% to 99.2%, and the wrong-suit cost from
+  0.84 to 0.04. 2.0 stayed at 50%. There was no search and nothing specific to calls. So nothing here
+  asks for a heavier call weight in policy iteration.
+- **The total has barely moved since 3.0's bootstrap (8.07 to 8.01),** though it is below 2.0's 9.26.
+- **Better than 2.0 on leads and on the called trick;** worse on over_trump, schmear and over_take.
+- **Since the bootstrap, some leads slipped:** called_suit_lead cost 0.11 to 0.59 (96.4% to 80.9% led)
+  and trump_lead 0.30 to 0.76 (partner's early lead 99.9% to 93.7%). Worth watching.
+
+### 16.3 Memory and auxiliary heads, generation 1
+
+Means of the last five health reads of each generation, 200 games each. The bars are the handoff's.
+
+| | 2.0 gen 1 | 3.0 gen 1 | 2.0 gen 2 | 2.0 gen 8 | Bar |
+|---|---|---|---|---|---|
+| Seen-trump accuracy, % | 96.45 | 98.16 | 98.31 | 99.91 | 99.5 |
+| Trump from earlier tricks recalled, trick 1 / 2 / 3, % | 89.8 / 93.3 / 96.6 | 95.5 / 97.2 / 98.3 | 95.8 / 96.6 / 98.1 | 99.9 / 99.9 / 100.0 | 99 † |
+| Unseen trump taken for seen, % | 5.62 | 2.79 | 2.55 | 0.14 | 0.5 |
+| Known points, mean error | 0.89 | 0.83 | 0.89 | 0.65 | 1.0 |
+| Secret partner, % | 99.99 | 100.00 | 99.98 | 100.00 | 99.5 |
+| Higher trump unseen, % | 99.95 | 99.56 | 99.93 | 99.97 | 99 |
+
+Tricks count from 0. † The bar is on all trump out of sight, bury included. Trump memory is about a
+generation ahead of 2.0's; the two were level at the end of the bootstrap. The seen-trump bars are
+not met yet; 2.0 first met them at generation 5.
+
+**Fail suits.** No head tracks fail cards, so a linear probe was fitted to each network's memory: of the
+cards out of sight, which were played in earlier tricks? All networks saw the same 900 games, each
+playing a third, split by game (630 to fit, 90 to choose the penalty, 180 to test: 4,500 decisions).
+Accuracy, %, by trick:
+
+| Memory | All | 1 | 2 | 3 | 4 | Recall at trick 1 |
+|---|---|---|---|---|---|---|
+| 2.0 gen 1, fail | 73.9 | 82.7 | 73.1 | 66.2 | 67.1 | 17.8 |
+| 2.0 gen 8, fail | 73.9 | 82.0 | 73.0 | 66.0 | 67.4 | 12.2 |
+| **3.0 gen 1, fail** | **82.7** | 91.9 | 85.3 | 79.1 | 76.2 | **76.1** |
+| 3.0 gen 1, fail, general 256 only | 73.6 | 82.2 | 72.4 | 64.9 | 67.3 | 11.3 |
+| 3.0 gen 1, fail, three suit memories only | 82.2 | 91.6 | 84.8 | 78.4 | 75.3 | 78.6 |
+| 3.0 gen 1, fail, the card's own suit memory only | 77.7 | 88.9 | 79.6 | 71.2 | 70.2 | 56.3 |
+| 3.0 gen 1, fail, another suit's memory only | 72.8 | 82.4 | 72.2 | 63.6 | 65.2 | 10.4 |
+| 2.0 gen 1, trump | 90.6 | 92.0 | 85.9 | 87.1 | 90.4 | 79.3 |
+| 2.0 gen 8, trump | 94.3 | 95.5 | 92.1 | 92.0 | 93.6 | 88.3 |
+| 3.0 gen 1, trump | 94.1 | 95.5 | 90.9 | 91.8 | 94.1 | 88.4 |
+
+- **The suit memories hold fail history that 2.0's memory shows almost none of,** even after 8 million
+  games. Reading another suit's memory, about 73%, is what no memory of the cards themselves gives.
+- **It was learned with no loss of its own,** and trump did not pay for it.
+- **It fades,** from 92% at trick 1 to 76% at trick 4. To be read again in later generations.
+- **Limits:** a linear probe finds what is easy to read out. It does not show that play uses it, and 2.0
+  could hold fail cards in a form it misses. The script is `runs/202612_recall_v3/fail_memory_probe.py`.
+
 ## Log
 
+- **2026-12-29:** League generation 1 done: composite +0.047 against 2.0's +0.023, right-suit calls
+  99.2% (§16).
 - **2026-12-28:** Bootstrap finished at 10:38 and paused after its panels at 11:58. Both bars cleared.
   The operator approved merging a faster suit bias and going on to the league (§15).
 - **2026-12-27, night:** Built, reviewed, merged to `main`. The operator accepted the slowdown and
