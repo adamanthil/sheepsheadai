@@ -511,6 +511,62 @@ This is unoptimized scratch code, and search was not timed.
 Scripts: `sym.py`, `sym_nosuit.py`, `hard.py`, `speed.py` and their logs in
 `runs/scratch_202612/` of the `call-tokens` worktree (git-ignored).
 
+### 12.4 Prior art
+
+Added 2026-12-29, after the build. These are the closest published matches to each part, found
+afterwards. They are not a record of where the design came from. Each part has a precedent. No
+published network with this combination turned up, but the search was brief.
+
+The general name for the property is *equivariance*: rename the input and the output is renamed the
+same way.
+
+**A learned number added to attention scores (§13.3)**
+
+- C. Ying et al., "Do Transformers Really Perform Bad for Graph Representation?" (Graphormer), 2021,
+  [arXiv:2106.05234](https://arxiv.org/abs/2106.05234). **The closest match.** Each attention score
+  gets a learned scalar looked up by the distance between two graph nodes. Ours is looked up by
+  same suit, different suit or no suit. Theirs is shared across layers; ours is not.
+- C. Raffel et al., "Exploring the Limits of Transfer Learning with a Unified Text-to-Text
+  Transformer" (T5), 2019, [arXiv:1910.10683](https://arxiv.org/abs/1910.10683). The same for the
+  offset between two words, with separate scalars for each head, shared across layers.
+
+**Only two numbers, *same* and *different***
+
+- M. Zaheer et al., "Deep Sets," 2017, [arXiv:1703.06114](https://arxiv.org/abs/1703.06114). A
+  linear layer over interchangeable items treats them alike only if its weight matrix has one value
+  on the diagonal and one off it (Lemma 3). `same` and `diff` follow that pattern over suits.
+- J. Hartford et al., "Deep Models of Interactions Across Sets," 2018,
+  [arXiv:1803.02879](https://arxiv.org/abs/1803.02879). Extends this to tables whose rows and
+  columns can each be reordered.
+
+**A memory per suit, updated by shared weights (§13.4)**
+
+- F. Locatello et al., "Object-Centric Learning with Slot Attention," 2020,
+  [arXiv:2006.15055](https://arxiv.org/abs/2006.15055). Slots read the input by attention and are
+  updated by one shared GRU. Their slots compete for the input and have no fixed meaning; ours do
+  not compete, and each belongs to a suit.
+- M. Henaff et al., "Tracking the World State with Recurrent Entity Networks," 2016,
+  [arXiv:1612.03969](https://arxiv.org/abs/1612.03969). Memory slots that follow entities through a
+  story, with gates and updates that share weights across slots.
+
+**Scoring cards to choose an action (§3.1)**
+
+- O. Vinyals et al., "Pointer Networks," 2015,
+  [arXiv:1506.03134](https://arxiv.org/abs/1506.03134). Attention selects one of the inputs as the
+  output, so the choice moves with the inputs.
+
+**Interchangeable suits in card games**
+
+- D. Muglich et al., "Equivariant Networks for Zero-Shot Coordination," 2022,
+  [arXiv:2210.12124](https://arxiv.org/abs/2210.12124). **The closest card game.** Hanabi's five
+  colors are interchangeable, and the network is built to respect that.
+- A. Gilpin, T. Sandholm, "Lossless Abstraction of Imperfect Information Games," Journal of the ACM,
+  2007, [doi:10.1145/1284320.1284324](https://doi.org/10.1145/1284320.1284324). Poker solvers merge
+  hands that differ only by suit names. The symmetry is used before solving, not inside a network.
+
+Carrying the bias in extra query and key entries (§15.4) is algebra, not a different model: entries
+added to two vectors add to their dot product.
+
 ## 13. Build specification
 
 **One rule decides every question here: rename the fail suits throughout a game and the network must
