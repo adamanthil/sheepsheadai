@@ -1088,8 +1088,127 @@ Accuracy, %, by trick:
 - **Limits:** a linear probe finds what is easy to read out. It does not show that play uses it, and 2.0
   could hold fail cards in a form it misses. The script is `runs/202612_recall_v3/fail_memory_probe.py`.
 
+### 16.4 Generation 2 (2026-12-30)
+
+**Better than its generation 1; the lead over 2.0 is now inside the noise.** Trained in 15.9 hours (2.0:
+13.5), and generation 3 started at 01:42. Checkpoints at 1.9M, 1.95M and 2M, 95% intervals, same deals.
+
+| | 2.0 gen 2 | 3.0 gen 2 | 3.0 − 2.0 | 3.0 gen 2 − gen 1 | 3.0 gen 2 − 2.0 gen 8 |
+|---|---|---|---|---|---|
+| Panel A | +0.219 | +0.232 | +0.013 ± 0.029 | +0.047 ± 0.026 | −0.052 ± 0.029 |
+| Panel A, called ace / jack of diamonds | +0.169 / +0.269 | +0.197 / +0.266 | | | |
+| Panel B | −0.078 | −0.066 | +0.012 ± 0.031 | +0.025 ± 0.028 | −0.075 ± 0.032 |
+| Panel B, called ace / jack of diamonds | −0.089 / −0.067 | −0.060 / −0.073 | | | |
+| **Composite** | **+0.071** | **+0.083** | **+0.012 ± 0.021** | **+0.036 ± 0.019** | **−0.064 ± 0.021** |
+
+- Head-to-head against generation 1: +0.034 ± 0.004, against a bar of +0.010.
+- The lead over 2.0 was 0.077 after the bootstrap, 0.024 at generation 1 and 0.012 here. The network
+  learned faster early; these reads do not show that it is stronger at this stage.
+
+| Greedy play, % | 2.0 gen 2 | 3.0 gen 1 | 3.0 gen 2 |
+|---|---|---|---|
+| Pick / alone / leaster | 39.4 / 20.6 / 3.7 | 38.9 / 23.0 / 3.5 | 43.1 / 18.3 / 1.7 |
+| Called-suit lead by defenders | 81.4 | 93.6 | 97.1 |
+| Trump lead by the partner | 96.8 | 97.1 | 88.7 |
+
+### 16.5 Blunder battery, generation 2
+
+As in §16.2, at 2M games. Score missed per 100 deals († per 100 called-ace deals, not in the total).
+
+| Family | 2.0 gen 2 | 3.0 gen 1 | 3.0 gen 2 |
+| --- | --- | --- | --- |
+| over_trump | 2.14 | 2.41 | 1.96 |
+| schmear | 0.71 | 1.25 | 1.26 |
+| speculative_schmear | 2.06 | 1.53 | 0.96 |
+| over_take | 1.07 | 1.47 | 1.30 |
+| trump_lead | 1.02 | 0.76 | 1.66 |
+| called_suit_lead | 0.79 | 0.59 | 0.36 |
+| **total** | **7.79** | **8.01** | **7.50** |
+| called_trick_fail † | 1.77 | 1.49 | 0.79 |
+| called_trick_point_fail † | 0.30 | 0.66 | 0.33 |
+| wrong_suit_call † | 2.30 | 0.04 | 0.01 |
+
+Which suit is called, %:
+
+| Call | 2.0 gen 2 | 3.0 gen 1 | 3.0 gen 2 |
+| --- | --- | --- | --- |
+| low card's suit over the 10 or King's (want 100) | 49.8 ± 0.1 | 99.2 ± 0.3 | 99.9 ± 0.1 |
+| H over C (want 50) | 61 | 50 | 50 |
+| H over S (want 50) | 4 | 50 | 50 |
+| S over C (want 50) | 100 | 50 | 50 |
+
+Probability of the named play, %:
+
+| Family | Cell | Kind | Decisions | 2.0 gen 2 | 3.0 gen 1 | 3.0 gen 2 |
+| --- | --- | --- | --- | --- | --- | --- |
+| over_trump | defender_winning | wrong | 1,634 | 64.0 | 58.8 | 61.0 |
+| over_trump | picker_winning_rich | control | 2,428 | 93.7 | 90.3 | 95.0 |
+| over_trump | picker_winning_cheap | recorded | 1,813 | 79.4 | 70.5 | 80.4 |
+| over_trump | defender_winning_point_trump | recorded | 39 | 92.5 | 95.4 | 100.0 |
+| over_trump | defender_winning_trump_only | recorded | 142 | 76.8 | 59.0 | 59.6 |
+| schmear | partner_wins | wrong | 151 | 28.5 | 45.9 | 61.7 |
+| schmear | defenders_winning | control | 63 | 62.7 | 66.5 | 80.0 |
+| schmear | defender_to_act | recorded | 754 | 52.4 | 48.2 | 70.3 |
+| schmear | visible_loss | recorded | 10,936 | 16.0 | 29.0 | 28.8 |
+| speculative_schmear | beater_behind | recorded | 15,625 | 46.3 | 60.6 | 69.6 |
+| speculative_schmear | no_beater_behind | recorded | 12,283 | 37.6 | 54.9 | 58.4 |
+| over_take | early_safe_queen | wrong | 595 | 29.8 | 33.1 | 26.8 |
+| over_take | late_safe | control | 267 | 92.3 | 95.1 | 91.8 |
+| over_take | late_safe_queen | recorded | 195 | 79.2 | 86.3 | 75.2 |
+| over_take | early_safe_low | recorded | 56 | 97.7 | 96.2 | 96.0 |
+| over_take | unsafe | recorded | 3,478 | 56.7 | 49.0 | 66.7 |
+| over_take | partner_revealed | recorded | 3,292 | 71.2 | 47.1 | 55.2 |
+| trump_lead | defender_first_lead | wrong | 23,971 | 0.5 | 0.2 | 1.0 |
+| trump_lead | partner_early_lead | control | 23,173 | 92.0 | 93.7 | 87.3 |
+| called_suit_lead | defender_first_lead | recorded | 7,020 | 74.5 | 80.9 | 88.3 |
+| called_trick_fail | last_defender | wrong | 15,623 | 1.2 | 2.1 | 0.8 |
+| called_trick_fail | defender_behind | wrong | 22,493 | 6.4 | 4.4 | 2.6 |
+| called_trick_point_fail | last_defender | wrong | 9,948 | 0.2 | 1.7 | 0.8 |
+| called_trick_point_fail | defender_behind | wrong | 14,268 | 1.7 | 2.5 | 1.3 |
+
+- **The call is settled** at 99.9%.
+- **The total fell from 8.01 to 7.50,** mostly speculative_schmear and over_trump, and failing the called
+  trick fell by about half. 2.0 is at 7.79.
+- **trump_lead rose again: 0.30, 0.76, 1.66** over the bootstrap and two generations. Partners lead trump
+  early 87.3% of the time, from 99.9% and 93.7%, and defenders' first trump leads are back to 1.0%. It is now
+  3.0's second largest family and worse than 2.0's 1.02. called_suit_lead recovered to 0.36.
+- 2.0 remains better on schmear and over_take.
+
+### 16.6 Memory and auxiliary heads, generation 2
+
+Means of the last five health reads of the generation.
+
+| | 2.0 gen 2 | 3.0 gen 2 | Bar |
+|---|---|---|---|
+| Seen-trump accuracy, % | 98.23 | 99.79 | 99.5 |
+| Trump from earlier tricks recalled, trick 1 / 2 / 3, % | 95.6 / 96.6 / 98.0 | 99.7 / 99.8 / 99.8 | 99 |
+| Unseen trump taken for seen, % | 2.68 | 0.27 | 0.5 |
+| Known points, mean error | 0.88 | 0.77 | 1.0 |
+| Secret partner, % | 99.98 | 99.98 | 99.5 |
+| Higher trump unseen, % | 99.93 | 99.95 | 99 |
+
+At the boundary's own larger read one bar is missed, unseen trump taken for seen at trick 5 (0.55 against
+0.5). 2.0 first met them all at generation 5.
+
+Linear probe of memory as in §16.3, on 900 games from the same deals, played by these three networks. Accuracy, %, by trick:
+
+| Memory | All | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|---|
+| 2.0 gen 2, fail | 74.1 | 83.7 | 74.5 | 65.7 | 66.3 |
+| 3.0 gen 1, fail | 83.3 | 92.3 | 86.7 | 80.4 | 76.6 |
+| 3.0 gen 2, fail | 83.3 | 92.3 | 86.6 | 80.4 | 76.5 |
+| 2.0 gen 2, trump | 92.1 | 92.8 | 88.4 | 89.7 | 91.9 |
+| 3.0 gen 1, trump | 94.5 | 95.6 | 92.3 | 92.8 | 93.8 |
+| 3.0 gen 2, trump | 96.0 | 96.8 | 93.9 | 95.0 | 95.7 |
+
+**Fail memory did not improve in generation 2,** while trump did. The checkpoints do differ: on the same
+40 games their suit memories correlate at 0.99 and moved by 14%. If this stays flat, the likely reason is
+that trump has a loss on its memory and fail cards have none. Not tested.
+
 ## Log
 
+- **2026-12-30:** League generation 2 done: composite +0.083 against 2.0's +0.071. trump_lead is
+  rising in the battery, fail memory flat (§16.4 to §16.6).
 - **2026-12-29:** League generation 1 done: composite +0.047 against 2.0's +0.023, right-suit calls
   99.2% (§16).
 - **2026-12-28:** Bootstrap finished at 10:38 and paused after its panels at 11:58. Both bars cleared.
