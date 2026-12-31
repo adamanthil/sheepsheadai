@@ -6,7 +6,7 @@
 # SHEEPSHEAD_MODEL_PATH (e.g. -v ./models/sheepsheadai-1.0-202610.pt:/models/model.pt
 # and SHEEPSHEAD_MODEL_PATH=/models/model.pt).
 
-FROM python:3.14.10-slim
+FROM python:3.14.11-slim
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.7 /uv /uvx /usr/local/bin/
 
