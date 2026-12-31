@@ -126,7 +126,7 @@ services:
       - web
 
   db-backup:
-    image: prodrigestivill/postgres-backup-local:18-debian-d257e5d
+    image: prodrigestivill/postgres-backup-local:18-debian-8cdc61e
     restart: unless-stopped
     logging: *logging
     environment:
