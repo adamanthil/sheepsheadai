@@ -136,7 +136,7 @@ Markers in `program.log`: `▶` stage start (command beneath), `✔` completion,
 - Re-run the same command to resume. A stage whose output exists is skipped.
   The bootstrap and league trainers continue from their last checkpoint and
   a corpus from its last flushed shard. An interrupted distillation, bidding
-  phase (about 7–10 h) or exploit audit starts that stage again. Each step
+  phase (an estimated 4–5 h) or exploit audit starts that stage again. Each step
   of a policy-iteration update is checked against the inputs it recorded;
   see phase 3.
 - A relaunch builds its configuration afresh, so a default edited in the
@@ -161,10 +161,10 @@ Markers in `program.log`: `▶` stage start (command beneath), `✔` completion,
 
 | Phase | What it does | Time | Output | Decided by |
 |---|---|---|---|---|
-| 0 Bootstrap | shaped-reward self-play, 400k episodes | 6–8 h | `bootstrap/final.pt` | last greedy probe's leaster rate below 50% |
-| 1 Oracle | fits the history oracle; with a control architecture set, both layouts at two seeds | ~3 h (~4–6 h with the gate) | `oracle/oracle_init.pt`, `oracle/gate/` | offline oracle gate, if on |
-| 2 League | terminal-reward PPO against a snapshot population, 1M episodes per generation | ~16 h per generation (generation 1 ~21 h), 3–10 generations | `league/checkpoints/checkpoint_<g>000000.pt` | handoff rule, aux-head readiness, convention bounds, online oracle gate at 200k if on, tripwires |
-| 3 Policy iteration | updates (search a chunk, train on the window), then certification and a bidding fine-tune per iteration | about 18 h of search per update's 7,000 games at 8 workers, then its training, four updates per iteration after the first, up to 10 iterations | `pi/iter<k>/bidding/final.pt` | adoption cert per iteration, leaster-hand rule; stops when searched-only gain stalls |
+| 0 Bootstrap | shaped-reward self-play, 400k episodes | ~12 h, then ~1.3 h of panel reads | `bootstrap/final.pt` | last greedy probe's leaster rate below 50% |
+| 1 Oracle | fits the history oracle; with a control architecture set, both layouts at two seeds | ~30 min (2.0's gate took it to ~4–6 h) | `oracle/oracle_init.pt`, `oracle/gate/` | offline oracle gate, if on |
+| 2 League | terminal-reward PPO against a snapshot population, 1M episodes per generation | ~16 h per generation, then ~2 h of reads (~2.6 h when the head-to-head is confirmed), 3–8 generations | `league/checkpoints/checkpoint_<g>000000.pt` | handoff rule, aux-head readiness, convention bounds, online oracle gate at 200k if on, tripwires |
+| 3 Policy iteration | updates (search a chunk, train on the window), then certification and a bidding fine-tune per iteration | an estimated 23 h of search per update's 7,000 games at 8 workers, then its training, four updates per iteration after the first, up to 10 iterations | `pi/iter<k>/bidding/final.pt` | adoption cert per iteration, leaster-hand rule; stops when searched-only gain stalls |
 | 4 Final | head-to-head reads against references, release reads, convention battery, exploitability audit | | `final/release.pt` | recorded for operator review |
 
 Tripwires (`gates` in the config) halt for review when the run is a full
@@ -172,18 +172,17 @@ stage behind 1.0's curve: the PANEL-A and PANEL-B composite at the bootstrap
 end, at generation 2 and at the handoff; the searched-only gain of iteration 1;
 and any iteration whose leaster-hand edge is more than 2 SE negative.
 
-The commands below are the ones the orchestrator issues, for a run named
-`202611_recall_v2` (2.0) with its oracle gates on, showing the arguments
-the program sets. 3.0's name `perceiver-recall-v3` and run no gate. The
-orchestrator builds each from the stage's own argument declaration
+The commands below are the ones the orchestrator issues for the 3.0 run,
+`202612_recall_v3`, leaving out arguments that match the stage's own defaults.
+The orchestrator builds each from the stage's own argument declaration
 (`sheepshead/training/program_stages.py`) and spells out every value,
 defaults included; `program.log` has the full lines.
 
 ### Phase 0: bootstrap
 
 ```bash
-uv run train-ppo --phase bootstrap --arch perceiver-recall-v2 \
-    --run-name 202611_recall_v2/bootstrap --until 400000 \
+uv run train-ppo --phase bootstrap --arch perceiver-recall-v3 \
+    --run-name 202612_recall_v3/bootstrap --until 400000 \
     --save-interval 50000 --greedy-eval-interval 50000 --greedy-eval-games 200 \
     --num-workers 8 --seed 42
 ```
@@ -198,73 +197,85 @@ The orchestrator then reads the last three checkpoints on both panels
 (`program/panel_boot400000.npz`, `panelB_boot400000.npz`) for the
 bootstrap-end tripwire.
 
-### Phase 1: oracle pretraining and the offline gate
+### Phase 1: oracle pretraining
 
 ```bash
 uv run python -m sheepshead.training.pretrain_oracle generate \
-    --ckpt runs/202611_recall_v2/bootstrap/final.pt --episodes 40000 --workers 8 \
-    --gamma 1.0 --seed 42 --out runs/202611_recall_v2/oracle/dataset.pt
+    --ckpt runs/202612_recall_v3/bootstrap/final.pt --episodes 40000 --workers 8 \
+    --gamma 1.0 --seed 42 --out runs/202612_recall_v3/oracle/dataset.pt
+uv run python -m sheepshead.training.pretrain_oracle pretrain \
+    --dataset runs/202612_recall_v3/oracle/dataset.pt --arch perceiver-recall-v3 \
+    --max-epochs 25 --patience 3 --seed 42 \
+    --out runs/202612_recall_v3/oracle/oracle_init.pt
+```
+
+`oracle.log` has the per-epoch validation MSE.
+
+**The oracle gates** are off in 3.0 (`oracle.control_arch: null`). Naming a
+control architecture there turns both on. The offline gate then replaces the
+`pretrain` step:
+
+```bash
 uv run python -m sheepshead.training.oracle_gate offline \
-    --dataset runs/202611_recall_v2/oracle/dataset.pt \
-    --out-dir runs/202611_recall_v2/oracle/gate \
-    --arch perceiver-recall-v2 --control-arch perceiver-recall-v2-gru-oracle \
+    --dataset runs/<run>/oracle/dataset.pt --out-dir runs/<run>/oracle/gate \
+    --arch <arch> --control-arch <control arch> \
     --seeds 42,43 --dev-max 0.005 --max-epochs 25 --patience 3
 ```
 
-The gate fits the run architecture's oracle (`candidate_s<seed>.pt`) and the
+It fits the run architecture's oracle (`candidate_s<seed>.pt`) and the
 control's (`control_s<seed>.pt`) at each seed and compares them row by row
-on the test split; `oracle.log` has the per-epoch validation MSE and the
-table of ΔEV by stratum, `oracle/gate/gate.json` the verdict. Finished fits
-are reused if the gate is interrupted. On a pass `oracle_init.pt` is the
-seed-42 candidate.
-
-On a fail the run halts and the operator chooses the oracle:
+on the test split; `oracle.log` has the table of ΔEV by stratum,
+`oracle/gate/gate.json` the verdict. Finished fits are reused if the gate is
+interrupted. On a pass `oracle_init.pt` is the seed-42 candidate. On a fail
+the run halts and the operator chooses the oracle:
 
 ```bash
-# continue on the control (recurrent) oracle
+# continue on the control oracle
 uv run python -m sheepshead.training.oracle_gate adopt-control \
-    --ckpt runs/202611_recall_v2/bootstrap/final.pt \
-    --control-arch perceiver-recall-v2-gru-oracle
-cp runs/202611_recall_v2/oracle/gate/control_s42.pt runs/202611_recall_v2/oracle/oracle_init.pt
+    --ckpt runs/<run>/bootstrap/final.pt --control-arch <control arch>
+cp runs/<run>/oracle/gate/control_s42.pt runs/<run>/oracle/oracle_init.pt
 # or keep the run's own oracle
-cp runs/202611_recall_v2/oracle/gate/candidate_s42.pt runs/202611_recall_v2/oracle/oracle_init.pt
+cp runs/<run>/oracle/gate/candidate_s42.pt runs/<run>/oracle/oracle_init.pt
 ```
-
-With `oracle.control_arch: null` there are no gates: one `pretrain_oracle
-pretrain --arch <arch>` fit, as in 1.0.
 
 ### Phase 2: league
 
 Generation `g` trains to the absolute episode `g × 1,000,000`.
 
 ```bash
-uv run train-ppo --phase league --resume <previous boundary checkpoint> \
-    --run-name 202611_recall_v2/league --league-dir runs/202611_recall_v2/league/league \
+# generation 1
+uv run train-ppo --phase league --arch perceiver-recall-v3 \
+    --resume runs/202612_recall_v3/bootstrap/final.pt \
+    --run-name 202612_recall_v3/league --league-dir runs/202612_recall_v3/league/league \
     --until 1000000 --save-interval 50000 --snapshot-interval 50000 \
     --greedy-eval-interval 50000 --greedy-eval-games 200 \
     --entropy-play-floor 0.28 --num-workers 8 --seed 42 \
-    --seed-checkpoints 'runs/202611_recall_v2/seeds/*.pt' \
-    --oracle-init runs/202611_recall_v2/oracle/oracle_init.pt --no-entropy-controller \
-    --shadow-arch perceiver-recall-v2-gru-oracle \
-    --shadow-init runs/202611_recall_v2/oracle/gate/control_s42.pt \
-    --shadow-until 200000 --shadow-window 100000 \
-    --shadow-ev-margin 0.01 --shadow-sigma-margin 0.02
+    --seed-checkpoints 'runs/202612_recall_v3/seeds/*.pt' \
+    --oracle-init runs/202612_recall_v3/oracle/oracle_init.pt --no-entropy-controller
+# generation 2; later ones move --until and --resume on by a generation
+uv run train-ppo --phase league --arch perceiver-recall-v3 \
+    --resume runs/202612_recall_v3/league/checkpoints/checkpoint_1000000.pt \
+    --run-name 202612_recall_v3/league --league-dir runs/202612_recall_v3/league/league \
+    --until 2000000 --save-interval 50000 --snapshot-interval 50000 \
+    --greedy-eval-interval 50000 --greedy-eval-games 200 \
+    --entropy-play-floor 0.28 --num-workers 8 --seed 42
 ```
 
 - Generation 1 seeds the population with four copies of the bootstrap final
   (`seeds/`), loads the pretrained oracle and uses fixed entropy
   coefficients. From generation 2 the entropy controller takes over
   (`checkpoints/entropy_controller.json`).
-- Generation 1 also trains the control oracle as a shadow critic, on the
-  same minibatches and never read by the policy. Each update appends to
-  `checkpoints/shadow_gate.csv`; at episode 200,000 the trainer writes the
-  online gate's verdict to `checkpoints/shadow_gate.json` and drops the
-  shadow. On a fail it exits 3 and the run halts: re-run to keep the run's
-  own oracle, or first convert `checkpoint_200000.pt` with `oracle_gate
-  adopt-control` to continue on the control's.
+- With the oracle gates on, generation 1 also trains the control oracle as a
+  shadow critic (`--shadow-*`), on the same minibatches and never read by
+  the policy. Each update appends to `checkpoints/shadow_gate.csv`; at
+  episode 200,000 the trainer writes the online gate's verdict to
+  `checkpoints/shadow_gate.json` and drops the shadow. On a fail it exits 3
+  and the run halts: re-run to keep the run's own oracle, or first convert
+  `checkpoint_200000.pt` with `oracle_gate adopt-control` to continue on the
+  control's.
 - Workers run inference on CPU in every phase. `league.worker_device` and
   `league.worker_compile` can move the league's to MPS with a compiled
-  encoder; on this architecture that measured less than half as fast.
+  encoder; on 2.0's network that measured less than half as fast.
 - Each generation ends at a boundary checkpoint, which also joins the
   population as a hall-of-fame anchor.
 
@@ -302,32 +313,33 @@ update):
 ```bash
 # 1. corpus: 7,000 policy-sampled games at one replicate (seed: base + the run-wide update number)
 uv run python -m sheepshead.training.distill_corpus --resume --ckpt <player> \
-    --out-dir runs/202611_recall_v2/pi/iter2/update2/corpus --games 7000 --workers 8 \
+    --out-dir runs/202612_recall_v3/pi/iter2/update2/corpus --games 7000 --workers 8 \
     --seed 20260905 --iters 256 --iters-schedule t0-lead:1024,t1-lead:512 --replicates 1 \
+    --p-base 1.0 --p-max 1.0 --boost-lead 1.0 \
     --search-leasters --search-calls --play-weight-exponent 0.25 --pool-ess-fraction 0.25 --policy-discards \
-    --node-telemetry runs/202611_recall_v2/pi/iter2/update2/corpus/nodes.jsonl
+    --node-telemetry runs/202612_recall_v3/pi/iter2/update2/corpus/nodes.jsonl
 # 2. targets: the player's policy tilted by each searched row's Q
 uv run python -m sheepshead.training.policy_iteration target \
-    --corpus-dir runs/202611_recall_v2/pi/iter2/update2/corpus --ckpt <player> \
-    --out-dir runs/202611_recall_v2/pi/iter2/update2 --eta 0.014
+    --corpus-dir runs/202612_recall_v3/pi/iter2/update2/corpus --ckpt <player> \
+    --out-dir runs/202612_recall_v3/pi/iter2/update2 --eta 0.014
 # 3. check: the chunk read by its player and the policy before it (gates nothing)
 uv run python -m sheepshead.training.update_reads check \
-    --targeted runs/202611_recall_v2/pi/iter2/update2/targeted --policy <player> \
-    --previous <the previous update's player> --out runs/202611_recall_v2/pi/iter2/update2/check.json
+    --targeted runs/202612_recall_v3/pi/iter2/update2/targeted --policy <player> \
+    --previous <the previous update's player> --out runs/202612_recall_v3/pi/iter2/update2/check.json
 # 4. distill: the whole network on the window, one cosine from 1e-4 to zero
 uv run python -m sheepshead.training.policy_iteration distill \
-    --corpus-dir runs/202611_recall_v2/pi/iter2/update2/corpus --ckpt <player> \
-    --out-dir runs/202611_recall_v2/pi/iter2/update2 --trunk-epochs 20 --head-epochs 0 \
+    --corpus-dir runs/202612_recall_v3/pi/iter2/update2/corpus --ckpt <player> \
+    --out-dir runs/202612_recall_v3/pi/iter2/update2 --trunk-epochs 20 --head-epochs 0 \
     --lr 1e-4 --lr-schedule cosine --q-weight 1.0 --lambda-ret 10.0 --holdout-frac 0.0 --seed 45 \
-    --replay-dirs runs/202611_recall_v2/pi/iter1/update1/targeted:runs/202611_recall_v2/pi/iter2/update1/targeted \
-    --exclude-games runs/202611_recall_v2/pi/iter1/update1/holdout_games.json
+    --replay-dirs runs/202612_recall_v3/pi/iter1/update1/targeted:runs/202612_recall_v3/pi/iter2/update1/targeted \
+    --exclude-games runs/202612_recall_v3/pi/iter1/update1/holdout_games.json
 # 5. sharpness: how far the update moved, and on fixed positions (gates nothing)
 uv run python -m sheepshead.training.update_reads sharpness \
-    --targeted runs/202611_recall_v2/pi/iter2/update2/targeted \
-    --policy-in <player> --policy-out runs/202611_recall_v2/pi/iter2/update2/distill_epoch7.pt \
-    --theta0 <theta_0> --fixed runs/202611_recall_v2/pi/iter1/update1/targeted \
-    --fixed-games runs/202611_recall_v2/pi/iter1/update1/holdout_games.json \
-    --out runs/202611_recall_v2/pi/iter2/update2/sharpness.json
+    --targeted runs/202612_recall_v3/pi/iter2/update2/targeted \
+    --policy-in <player> --policy-out runs/202612_recall_v3/pi/iter2/update2/distill_epoch7.pt \
+    --theta0 <theta_0> --fixed runs/202612_recall_v3/pi/iter1/update1/targeted \
+    --fixed-games runs/202612_recall_v3/pi/iter1/update1/holdout_games.json \
+    --out runs/202612_recall_v3/pi/iter2/update2/sharpness.json
 ```
 
 After the iteration's last update come the cert and the bidding phase, from
@@ -336,14 +348,14 @@ teaches the plays and the partner choice:
 
 ```bash
 uv run python -m sheepshead.training.policy_iteration cert --ckpt <theta_k> \
-    --out-dir runs/202611_recall_v2/pi/iter2 --candidate <last update's policy> \
+    --out-dir runs/202612_recall_v3/pi/iter2 --candidate <last update's policy> \
     --cert-games 1000 --cert-seeds 4 --h2h-deals 8000
-uv run train-ppo --phase bidding --resume <candidate> \
-    --run-name 202611_recall_v2/pi/iter2/bidding --league-dir runs/202611_recall_v2/league/league \
+uv run train-ppo --phase bidding --arch perceiver-recall-v3 --resume <candidate> \
+    --run-name 202612_recall_v3/pi/iter2/bidding --league-dir runs/202612_recall_v3/league/league \
     --until 200000 --save-interval 200000 --snapshot-interval 0 \
     --greedy-eval-interval 50000 --greedy-eval-games 200 --num-workers 8 --seed 44
 uv run python -m sheepshead.training.policy_iteration cert --ckpt <candidate> \
-    --out-dir runs/202611_recall_v2/pi/iter2/bidding_cert --candidate runs/202611_recall_v2/pi/iter2/bidding/final.pt \
+    --out-dir runs/202612_recall_v3/pi/iter2/bidding_cert --candidate runs/202612_recall_v3/pi/iter2/bidding/final.pt \
     --cert-games 1000 --cert-seeds 4 --h2h-deals 8000 --no-routed-reads
 ```
 
