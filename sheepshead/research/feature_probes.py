@@ -110,7 +110,9 @@ def main(argv: list[str] | None = None) -> int:
     print(f"called-ace follow rows: {len(idx)}; held-out {te.sum()} (by game)")
 
     def probe(name: str, y: np.ndarray, sub: np.ndarray, sub_name: str) -> None:
-        clf = LogisticRegression(max_iter=2000, C=1.0).fit(xs[sub & ~te], y[sub & ~te])
+        clf = LogisticRegression(max_iter=2000, alpha=1.0).fit(
+            xs[sub & ~te], y[sub & ~te]
+        )
         p = clf.predict_proba(xs[sub & te])[:, 1]
         print(
             f"  {name:11s} {sub_name:36s} base rate {y[sub].mean():.3f}  held-out AUC {roc_auc_score(y[sub & te], p):.3f}"
