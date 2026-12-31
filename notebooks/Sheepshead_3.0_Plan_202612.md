@@ -1409,6 +1409,22 @@ Probability of the named play, %:
   after its own entropy step.
 - The battery reads one checkpoint and the panels average three.
 
+**It built up over the generation; it is not one bad checkpoint.** The battery on two checkpoints within it:
+
+| | 3.0M | 3.5M | 3.9M | 4.0M |
+|---|---|---|---|---|
+| **Total** | **6.29** | **7.65** | **8.48** | **9.75** |
+| trump_lead | 1.35 | 1.40 | 2.45 | 3.13 |
+| called_suit_lead | 0.39 | 0.79 | 1.08 | 1.41 |
+| called_trick_fail † | 1.02 | 2.56 | 2.41 | 3.31 |
+| called_trick_point_fail † | 0.62 | 1.40 | 0.96 | 1.91 |
+| Defenders lead the called suit, % | 87.4 | 74.3 | 65.1 | 54.5 |
+| Partners lead trump early, % | 88.5 | 94.4 | 87.1 | 74.4 |
+| Defenders lead trump first, % | 0.2 | 4.0 | 5.1 | 1.0 |
+
+Called-suit leads fell at every read, before the entropy step. Partners' trump leads fell only in the last
+part of the generation. The other four families together rose less, 4.55 to 5.22.
+
 ### 16.12 Memory and auxiliary heads, generation 4
 
 The boundary's read missed two bars, unseen trump taken for seen at tricks 4 (0.52) and 5 (1.04), against
