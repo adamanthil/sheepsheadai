@@ -8,7 +8,7 @@
 
 FROM python:3.14.11-slim
 
-COPY --from=ghcr.io/astral-sh/uv:0.13.7 /uv /uvx /usr/local/bin/
+COPY --from=ghcr.io/astral-sh/uv:0.13.17 /uv /uvx /usr/local/bin/
 
 WORKDIR /app
 ENV UV_COMPILE_BYTECODE=1 \
