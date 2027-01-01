@@ -129,23 +129,18 @@
   height: 28px;
   margin: -4px 0;
 }
-/* The quick reference's "?" in its circle. */
-.help {
-  width: 20px;
-  height: 20px;
-  display: grid;
-  place-items: center;
-  border: 1px solid var(--rule-strong);
-  border-radius: 50%;
-  box-sizing: border-box;
+/* The quick reference's "i", cut out of a solid disc in the secondary grey
+   so it is easy to find without outweighing the outlined icons beside it.
+   The "i" is painted in the page colour, which both headers sit on. */
+.iconBtn .info {
+  stroke: var(--bg-page);
 }
-.help svg {
-  width: 14px;
-  height: 14px;
-  stroke-width: 1.4;
+.infoDisc {
+  fill: var(--muted);
+  stroke: none;
 }
-.help circle {
-  fill: currentColor;
+.infoDot {
+  fill: var(--bg-page);
   stroke: none;
 }
 /* Unread chat, or something armed for the end of the hand. */

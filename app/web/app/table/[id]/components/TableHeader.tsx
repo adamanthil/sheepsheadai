@@ -55,18 +55,19 @@ interface TableHeaderProps {
   onShowMenu: () => void;
 }
 
-/** Drawn, not typed: a text "?" sits off-centre by however the font sets
- * its glyph. */
-function HelpGlyph() {
+/** A serif "i" cut out of a grey disc. Drawn, not typed: a text "i" sits
+ * off-centre by however the font sets its glyph. */
+function InfoGlyph() {
   return (
-    <svg viewBox="0 0 16 16" aria-hidden="true">
-      <path d="M5.9 5.9a2.1 2.1 0 1 1 3.1 1.85c-.6.33-1 .8-1 1.45v.5" />
-      <circle cx="8" cy="11.5" r="0.8" />
+    <svg viewBox="0 0 20 20" className={styles.info} aria-hidden="true">
+      <circle className={styles.infoDisc} cx="10" cy="10" r="8.25" />
+      <circle className={styles.infoDot} cx="10" cy="6.2" r="1.1" />
+      <path d="M8.6 9h1.4v5M8.3 14h3.4" />
     </svg>
   );
 }
 
-function HelpButton({ onClick }: { onClick: () => void }) {
+function InfoButton({ onClick }: { onClick: () => void }) {
   return (
     <button
       type="button"
@@ -75,9 +76,7 @@ function HelpButton({ onClick }: { onClick: () => void }) {
       aria-label="Quick reference: card power and points"
       title="Quick reference"
     >
-      <span className={styles.help}>
-        <HelpGlyph />
-      </span>
+      <InfoGlyph />
     </button>
   );
 }
@@ -139,7 +138,7 @@ function MobileHeader({
         <div className={styles.mobMeta}>H{handNumber}</div>
       </div>
       <div className={styles.mobRight}>
-        <HelpButton onClick={onShowQuickReference} />
+        <InfoButton onClick={onShowQuickReference} />
         <button
           type="button"
           className={`${styles.iconBtn} ${chatUnread ? styles.unread : ""}`}
@@ -200,7 +199,7 @@ function DesktopHeader({
         </div>
         <div className={styles.links}>
           <ChimeButton chime={chime} />
-          <HelpButton onClick={onShowQuickReference} />
+          <InfoButton onClick={onShowQuickReference} />
           <button type="button" className={styles.link} onClick={onShowScores}>
             Scores
           </button>
