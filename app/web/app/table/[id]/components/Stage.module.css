@@ -528,7 +528,8 @@
 
 /* Last trick: a 44px tap target drawn as a small glyph in the table's
    colour, so it reads as part of the table rather than a control. It
-   darkens on a disc while the last trick is showing. */
+   darkens on a disc, its arrow turned to point forward, while the last
+   trick is showing. */
 .lastTrick {
   position: absolute;
   left: 4px;
@@ -559,6 +560,9 @@
 }
 .lastTrickOn {
   color: var(--ink-soft);
+}
+.lastTrickOn svg {
+  transform: scaleX(-1);
 }
 .lastTrickOn::before {
   content: "";

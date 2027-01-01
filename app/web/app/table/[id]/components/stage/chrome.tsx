@@ -143,7 +143,9 @@ export function showLastTrick(
 // A faint arrow at the bottom left of the play area, for the players who
 // want it: in the table's corner on desktop, with the label it has room for,
 // and at the left end of the context line on mobile, where the bottom-left
-// seat's name-plate can't reach it.
+// seat's name-plate can't reach it. While the last trick is open the arrow
+// turns to point forward and the label names where a click goes, the
+// current trick.
 export function LastTrickButton({
   open,
   onToggle,
@@ -153,19 +155,19 @@ export function LastTrickButton({
   onToggle: () => void;
   withLabel?: boolean;
 }) {
+  const label = open ? "Current trick" : "Last trick";
   return (
     <button
       type="button"
       className={`${styles.lastTrick} ${withLabel ? styles.lastTrickWide : ""} ${open ? styles.lastTrickOn : ""}`}
       onClick={onToggle}
-      aria-pressed={open}
-      aria-label={withLabel ? undefined : "Last trick"}
+      aria-label={withLabel ? undefined : label}
     >
       <svg viewBox="0 0 16 16" aria-hidden="true">
         <path d="M6 3.5L2.5 7 6 10.5" />
         <path d="M2.5 7h7a3.5 3.5 0 0 1 0 7H8" />
       </svg>
-      {withLabel && <span>Last trick</span>}
+      {withLabel && <span>{label}</span>}
     </button>
   );
 }
