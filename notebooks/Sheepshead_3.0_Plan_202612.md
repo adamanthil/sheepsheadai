@@ -1450,8 +1450,128 @@ Linear probe of memory as in §16.3, 600 games played by these two networks. Acc
 
 Fail memory is still flat.
 
+### 16.13 Generation 5 (2027-01-01)
+
+**The first generation after the entropy step beat generation 4 head-to-head and recovered most of the lost
+leads. The panels did not move.** Trained in 15.5 hours; generation 6 started at 08:03. Checkpoints at 4.9M,
+4.95M and 5M, 95% intervals, same deals.
+
+| | 2.0 gen 5 | 3.0 gen 5 | 3.0 − 2.0 | 3.0 gen 5 − gen 4 | 3.0 gen 5 − 2.0 gen 8 |
+|---|---|---|---|---|---|
+| Panel A | +0.227 | +0.261 | +0.035 ± 0.028 | +0.003 ± 0.025 | −0.023 ± 0.028 |
+| Panel A, called ace / jack of diamonds | +0.212 / +0.241 | +0.227 / +0.295 | | | |
+| Panel B | −0.060 | −0.022 | +0.038 ± 0.031 | −0.004 ± 0.027 | −0.030 ± 0.031 |
+| Panel B, called ace / jack of diamonds | −0.044 / −0.075 | −0.015 / −0.029 | | | |
+| **Composite** | **+0.083** | **+0.120** | **+0.036 ± 0.021** | **−0.000 ± 0.018** | **−0.027 ± 0.021** |
+
+- **Head-to-head against generation 4:** +0.021 ± 0.004, over the bar of +0.010, so the league continues.
+- **The composite is +0.010 ± 0.019 over generation 3,** so the panels have been about flat for two
+  generations.
+- **Entropy followed its new target.** Normalized play entropy ran at about 0.54 to 0.61, from 0.67 to 0.68.
+- **If generation 6 misses the bar** and passes the memory bars, its checkpoint goes to policy iteration.
+
+| Greedy play | 2.0 gen 5 | 3.0 gen 4 | 3.0 gen 5 |
+|---|---|---|---|
+| Pick / alone / leaster, % | 41.3 / 15.7 / 4.6 | 43.4 / 12.8 / 1.9 | 43.8 / 16.1 / 1.5 |
+| Called-suit lead by defenders, % | 59.9 | 73.3 | 91.7 |
+| Trump lead by the partner, % | 96.4 | 88.5 | 95.2 |
+| Trump lead by defenders on trick 0, % | 6.9 | 0.1 | 0.4 |
+| Median play logit spread | 1.7 | 1.6 | 2.6 |
+
+### 16.14 Blunder battery, generation 5
+
+As in §16.2, at 5M games. Score missed per 100 deals († per 100 called-ace deals, not in the total).
+
+| Family | 2.0 gen 5 | 3.0 gen 3 | 3.0 gen 4 | 3.0 gen 5 |
+| --- | --- | --- | --- | --- |
+| over_trump | 1.86 | 1.28 | 1.32 | 1.84 |
+| schmear | 1.02 | 0.61 | 0.62 | 0.57 |
+| speculative_schmear | 1.12 | 1.48 | 1.72 | 1.67 |
+| over_take | 1.24 | 1.17 | 1.56 | 1.26 |
+| trump_lead | 2.97 | 1.35 | 3.13 | 1.23 |
+| called_suit_lead | 1.18 | 0.39 | 1.41 | 0.62 |
+| **total** | **9.39** | **6.29** | **9.75** | **7.21** |
+| called_trick_fail † | 1.38 | 1.02 | 3.31 | 2.27 |
+| called_trick_point_fail † | 0.68 | 0.62 | 1.91 | 0.63 |
+| wrong_suit_call † | 2.29 | 0.00 | 0.00 | 0.43 |
+
+Which suit is called, %:
+
+| Call | 2.0 gen 5 | 3.0 gen 3 | 3.0 gen 4 | 3.0 gen 5 |
+| --- | --- | --- | --- | --- |
+| low card's suit over the 10 or King's (want 100) | 50.0 ± 0.0 | 100.0 ± 0.0 | 100.0 ± 0.0 | 90.6 ± 1.2 |
+| H over C (want 50) | 0 | 50 | 50 | 50 |
+| H over S (want 50) | 1 | 50 | 50 | 50 |
+| S over C (want 50) | 3 | 50 | 50 | 50 |
+
+Probability of the named play, %:
+
+| Family | Cell | Kind | Decisions | 2.0 gen 5 | 3.0 gen 3 | 3.0 gen 4 | 3.0 gen 5 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| over_trump | defender_winning | wrong | 1,634 | 48.5 | 38.4 | 37.4 | 42.0 |
+| over_trump | picker_winning_rich | control | 2,428 | 93.8 | 97.1 | 97.2 | 92.9 |
+| over_trump | picker_winning_cheap | recorded | 1,813 | 76.5 | 84.8 | 82.1 | 73.6 |
+| over_trump | defender_winning_point_trump | recorded | 39 | 94.9 | 88.5 | 82.9 | 96.4 |
+| over_trump | defender_winning_trump_only | recorded | 142 | 60.0 | 51.5 | 60.9 | 56.9 |
+| schmear | partner_wins | wrong | 151 | 48.6 | 24.4 | 44.5 | 17.5 |
+| schmear | defenders_winning | control | 63 | 77.6 | 75.1 | 76.0 | 71.0 |
+| schmear | defender_to_act | recorded | 754 | 70.3 | 53.4 | 59.5 | 30.1 |
+| schmear | visible_loss | recorded | 10,936 | 23.1 | 13.7 | 13.5 | 13.1 |
+| speculative_schmear | beater_behind | recorded | 15,625 | 65.2 | 57.2 | 52.3 | 49.0 |
+| speculative_schmear | no_beater_behind | recorded | 12,283 | 52.9 | 45.4 | 41.3 | 32.0 |
+| over_take | early_safe_queen | wrong | 595 | 45.8 | 26.6 | 36.2 | 30.6 |
+| over_take | late_safe | control | 267 | 98.4 | 96.5 | 93.1 | 96.8 |
+| over_take | late_safe_queen | recorded | 195 | 95.9 | 83.2 | 76.7 | 78.3 |
+| over_take | early_safe_low | recorded | 56 | 100.0 | 99.7 | 97.3 | 98.2 |
+| over_take | unsafe | recorded | 3,478 | 62.5 | 55.2 | 56.4 | 74.2 |
+| over_take | partner_revealed | recorded | 3,292 | 75.1 | 61.0 | 45.8 | 61.4 |
+| trump_lead | defender_first_lead | wrong | 23,971 | 7.0 | 0.2 | 1.0 | 2.6 |
+| trump_lead | partner_early_lead | control | 23,173 | 85.8 | 88.5 | 74.4 | 93.6 |
+| called_suit_lead | defender_first_lead | recorded | 7,020 | 61.8 | 87.4 | 54.5 | 79.8 |
+| called_trick_fail | last_defender | wrong | 15,623 | 3.1 | 1.6 | 5.7 | 3.1 |
+| called_trick_fail | defender_behind | wrong | 22,493 | 3.0 | 2.9 | 8.8 | 6.8 |
+| called_trick_point_fail | last_defender | wrong | 9,948 | 2.3 | 1.6 | 5.5 | 1.8 |
+| called_trick_point_fail | defender_behind | wrong | 14,268 | 2.1 | 2.3 | 6.7 | 2.2 |
+
+- **The total fell from 9.75 to 7.21,** below 2.0's 9.39 but still above generation 3's 6.29.
+- **Leads account for all of the fall.** trump_lead went from 3.13 to 1.23, its lowest since generation 1, and
+  called_suit_lead from 1.41 to 0.62. The other four families together went from 5.22 to 5.34.
+- **over_trump rose from 1.32 to 1.84.** Overtrumping a winning defender went from 37.4% to 42.0%.
+- **Point fail on the called trick is back to 0.63,** but all fail there still costs 2.27 against
+  generation 3's 1.02. Most of it is with a defender still to play: 6.8% against 2.9%.
+- **The right-suit call slipped for the first time in the league,** 100.0% to 90.6%, a cost of 0.43
+  per 100 called-ace deals (2.0: 50.0% and 2.29). One checkpoint; watch it at generation 6.
+- The battery reads one checkpoint and the panels average three.
+
+### 16.15 Memory and auxiliary heads, generation 5
+
+Every bar passed at the boundary, including the two missed at generation 4 (unseen trump taken for seen:
+trick 4 0.52 to 0.19, trick 5 1.04 to 0.20). Means of the last five health reads:
+
+| | 2.0 gen 5 | 3.0 gen 4 | 3.0 gen 5 | Bar |
+|---|---|---|---|---|
+| Seen-trump accuracy, % | 99.86 | 99.91 | 99.92 | 99.5 |
+| Trump from earlier tricks recalled, trick 1 / 2 / 3, % | 99.8 / 99.8 / 99.8 | 100.0 / 99.9 / 100.0 | 100.0 / 100.0 / 100.0 | 99 |
+| Unseen trump taken for seen, % | 0.19 | 0.11 | 0.09 | 0.5 |
+| Known points, mean error | 0.78 | 0.68 | 0.63 | 1.0 |
+| Secret partner, % | 99.99 | 100.00 | 99.97 | 99.5 |
+| Higher trump unseen, % | 99.96 | 99.96 | 99.96 | 99 |
+
+Linear probe of memory as in §16.3, 600 games played by these two networks. Accuracy, %, by trick:
+
+| Memory | All | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|---|
+| 3.0 gen 1, fail | 81.3 | 91.7 | 83.5 | 77.0 | 74.5 |
+| 3.0 gen 5, fail | 81.0 | 91.7 | 83.5 | 76.8 | 74.0 |
+| 3.0 gen 1, trump | 93.7 | 94.7 | 90.9 | 91.5 | 93.9 |
+| 3.0 gen 5, trump | 95.9 | 96.3 | 94.3 | 94.4 | 95.9 |
+
+Fail memory is still flat, and trump memory is level with generation 4's.
+
 ## Log
 
+- **2027-01-01:** League generation 5 done: head-to-head +0.021 after the entropy step, composite level at
+  +0.120 against 2.0's +0.083. Battery total 9.75 to 7.21 as leads recovered (§16.13 to §16.15).
 - **2026-12-31:** League generation 4 done: composite +0.120 against 2.0's +0.071, but head-to-head
   missed the bar, so the entropy step fired. Battery total 6.29 to 9.75, mostly leads (§16.10 to
   §16.12).
