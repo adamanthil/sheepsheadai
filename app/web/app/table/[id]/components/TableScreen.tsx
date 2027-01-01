@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useCountdown } from "../../../../lib/hooks/useCountdown";
 import { useTurnChime } from "../../../../lib/hooks/useTurnChime";
@@ -222,6 +222,11 @@ export default function TableScreen({
     stakeBadge: stakeBadgeText(table.scoreMultiplier),
   };
   const hasLastTrick = computeHasLastTrick(view);
+  // A new deal has no last trick: close one left open at the end of the
+  // hand before, so the new hand doesn't open on "Last trick".
+  useEffect(() => {
+    if (!hasLastTrick) setLastTrickOpen(false);
+  }, [hasLastTrick, setLastTrickOpen]);
   // On mobile the last-trick button rides on the line under the table: the
   // status line in play, the hand-over bar between hands.
   const mobLastTrick = isMobile &&
