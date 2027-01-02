@@ -101,6 +101,16 @@ _REPO_ROOT = os.path.dirname(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 )
 
+# An update's steps, in the order they run, each with the file under the
+# update's directory whose presence marks it done.
+UPDATE_STEPS = {
+    "corpus": os.path.join("corpus", "manifest.json"),
+    "targets": os.path.join(TARGETED_SUBDIR, "manifest.json"),
+    "check": "check.json",
+    "distill": "distill_best.json",
+    "sharpness": "sharpness.json",
+}
+
 
 class Program(ProgramRun):
     def preflight(self) -> None:
@@ -702,20 +712,13 @@ class Program(ProgramRun):
         # An update that finished every step keeps the settings it ran with;
         # one still in progress must match the config throughout.
         finished = all(
-            os.path.exists(os.path.join(up_dir, done))
-            for done in (
-                os.path.join("corpus", "manifest.json"),
-                os.path.join(TARGETED_SUBDIR, "manifest.json"),
-                "check.json",
-                "distill_best.json",
-                "sharpness.json",
-            )
+            os.path.exists(os.path.join(up_dir, done)) for done in UPDATE_STEPS.values()
         )
 
         # Each step records what it is built from before it runs: the data
         # (hashes) must always match; its settings must match unless the
         # update finished, when a change is logged and the update kept.
-        manifest = os.path.join(corpus_dir, "manifest.json")
+        manifest = os.path.join(up_dir, UPDATE_STEPS["corpus"])
         search = self._search_settings()
         done, search_ran = self._step_done(
             name,
@@ -742,7 +745,7 @@ class Program(ProgramRun):
             self._check_corpus_manifest(name, manifest, policy_sha, search)
         self._check_stop(k, f"update{j}.corpus")
 
-        targeted = os.path.join(up_dir, TARGETED_SUBDIR, "manifest.json")
+        targeted = os.path.join(up_dir, UPDATE_STEPS["targets"])
         target_data = {"policy": policy_sha, "corpus": file_sha16(manifest)}
         if self._step_done(
             name, up_dir, "targets", target_data, {"eta": pi.eta}, targeted, finished
@@ -756,7 +759,7 @@ class Program(ProgramRun):
             )
         self._check_stop(k, f"update{j}.targets")
 
-        check_path = os.path.join(up_dir, "check.json")
+        check_path = os.path.join(up_dir, UPDATE_STEPS["check"])
         targeted_dir = os.path.join(up_dir, TARGETED_SUBDIR)
         previous = self._previous_player(k, j)
         check_inputs = {
@@ -777,7 +780,7 @@ class Program(ProgramRun):
         with open(check_path) as f:
             urec["check"] = _check_summary(json.load(f))
 
-        best_path = os.path.join(up_dir, "distill_best.json")
+        best_path = os.path.join(up_dir, UPDATE_STEPS["distill"])
         window = self._window(k, j)
         now = window.replay
         # The data hashes are of the window the distill recorded (its files
@@ -829,7 +832,7 @@ class Program(ProgramRun):
         self._save_state()
         self._check_stop(k, f"update{j}.distill")
 
-        sharp_path = os.path.join(up_dir, "sharpness.json")
+        sharp_path = os.path.join(up_dir, UPDATE_STEPS["sharpness"])
         # theta_0 is the first update's player.
         theta0 = policy if (k, j) == (1, 1) else self._player(1, 1)
         first = self.paths.update_dir(1, 1)
