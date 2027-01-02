@@ -22,7 +22,7 @@ from sheepshead.game import (
     Game,
     turns,
 )
-from sheepshead.tests.ppo_test_helpers import seed_all
+from sheepshead.tests.seeding import seed_all
 
 V3 = "perceiver-recall-v3"
 TRUMP5 = ["QC", "QS", "JD", "9D", "8D"]

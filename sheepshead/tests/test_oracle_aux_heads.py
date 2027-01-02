@@ -17,7 +17,8 @@ from sheepshead.eval.health_probe import (
 )
 from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, TRUMP, Game, turns
 from sheepshead.rewards import compute_seen_trump_mask
-from sheepshead.tests.ppo_test_helpers import play_episodes, seed_all
+from sheepshead.tests.ppo_test_helpers import play_episodes
+from sheepshead.tests.seeding import seed_all
 
 SEED = 20260725
 ARCH = "perceiver-shared-v2"

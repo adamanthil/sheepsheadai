@@ -41,7 +41,8 @@ optimizer updates, or spawn worker pools.
 
 | Module | Provides |
 | --- | --- |
-| `ppo_test_helpers.py` | `seed_all`, seeded self-play `play_episodes`, `prepare_minibatch_inputs` (the `update()` preprocessing mirror) |
+| `seeding.py` | `seed_all` (Python, numpy and torch at once; imports nothing from the package) |
+| `ppo_test_helpers.py` | seeded self-play `play_episodes`, `prepare_minibatch_inputs` (the `update()` preprocessing mirror) |
 | `game_test_utils.py` | `make_game` from fixed hands, `act` / `run_script` by action name, `sole_actor` |
 | `distill_test_helpers.py` | `fresh_agent` (recall arch), `ScriptedCommittee` (deterministic ISMCTS stand-in), `worker_state` / `generate_game` for the corpus generator |
 | `ismcts_test_helpers.py` | default `fresh_agent`, `drive_to_second_bury` deal driver |

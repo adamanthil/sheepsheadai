@@ -16,7 +16,7 @@ import torch
 from sheepshead.agent.oracle import HistoryOracleValueNetwork, OracleValueNetwork
 from sheepshead.agent.ppo import PPOAgent, load_agent
 from sheepshead.game import ACTIONS
-from sheepshead.tests.ppo_test_helpers import seed_all
+from sheepshead.tests.seeding import seed_all
 from sheepshead.training import oracle_gate, pretrain_oracle, train_ppo
 from sheepshead.training.league import League
 from sheepshead.training.oracle_gate import (

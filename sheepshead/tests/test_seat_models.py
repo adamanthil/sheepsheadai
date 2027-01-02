@@ -7,7 +7,7 @@ from sheepshead.agent.observation import observation_for
 from sheepshead.agent.ppo import PPOAgent
 from sheepshead.game import ACTIONS, Game
 from sheepshead.search.seat_models import SeatModels
-from sheepshead.tests.ppo_test_helpers import seed_all
+from sheepshead.tests.seeding import seed_all
 
 
 def _agent():

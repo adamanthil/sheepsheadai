@@ -39,7 +39,8 @@ from sheepshead.game import (
     turns,
 )
 from sheepshead.tests.game_test_utils import make_game
-from sheepshead.tests.ppo_test_helpers import play_episodes, seed_all
+from sheepshead.tests.ppo_test_helpers import play_episodes
+from sheepshead.tests.seeding import seed_all
 from sheepshead.tests.suit_renaming_helpers import (
     FAIL_SUIT_RENAMINGS,
     Renaming,

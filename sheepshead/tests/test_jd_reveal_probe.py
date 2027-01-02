@@ -6,7 +6,7 @@ import pytest
 from sheepshead.agent.ppo import PPOAgent
 from sheepshead.eval.health_probe import greedy_health_probe, pooled_jd_reveal
 from sheepshead.game import ACTIONS
-from sheepshead.tests.ppo_test_helpers import seed_all
+from sheepshead.tests.seeding import seed_all
 
 
 def test_the_probe_counts_jd_reveals_consistently():

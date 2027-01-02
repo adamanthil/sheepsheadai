@@ -16,7 +16,7 @@ from sheepshead.agent.ppo import PPOAgent
 from sheepshead.game import ACTION_LOOKUP, ACTIONS, PARTNER_BY_CALLED_ACE, Game, turns
 from sheepshead.search.decisions import is_private_action
 from sheepshead.search.ismcts import ISMCTSConfig, ISMCTSTeacher
-from sheepshead.tests.ppo_test_helpers import seed_all
+from sheepshead.tests.seeding import seed_all
 
 SEED = 20260810
 ARCH = "perceiver-shared-v2"

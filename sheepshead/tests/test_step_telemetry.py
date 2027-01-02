@@ -9,7 +9,8 @@ import torch
 from sheepshead.agent.ppo import PPOAgent
 from sheepshead.game import ACTIONS
 from sheepshead.rl.training_utils import ensure_csv_columns
-from sheepshead.tests.ppo_test_helpers import play_episodes, seed_all
+from sheepshead.tests.ppo_test_helpers import play_episodes
+from sheepshead.tests.seeding import seed_all
 
 SEED = 20260724
 ARCH = "perceiver-shared-v2"

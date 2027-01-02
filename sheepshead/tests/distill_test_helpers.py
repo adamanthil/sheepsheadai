@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 from sheepshead.agent.ppo import PPOAgent
 from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE
-from sheepshead.tests.ppo_test_helpers import seed_all
+from sheepshead.tests.seeding import seed_all
 from sheepshead.training.distill_corpus import play_corpus_game, set_worker_state
 
 ARCH = "perceiver-recall"

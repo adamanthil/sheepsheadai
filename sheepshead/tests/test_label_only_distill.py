@@ -12,7 +12,7 @@ from sheepshead.agent.oracle import HistoryOracleValueNetwork
 from sheepshead.agent.ppo import PPOAgent
 from sheepshead.game import ACTIONS
 from sheepshead.tests.distill_test_helpers import always_pass, generate_game
-from sheepshead.tests.ppo_test_helpers import seed_all
+from sheepshead.tests.seeding import seed_all
 from sheepshead.training import policy_iteration as tpi
 from sheepshead.training.distill_corpus import ROW_SCHEMA_VERSION
 

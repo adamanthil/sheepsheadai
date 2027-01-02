@@ -26,8 +26,8 @@ from sheepshead.game import ACTIONS, TRUMP
 from sheepshead.tests.ppo_test_helpers import (
     play_episodes,
     prepare_minibatch_inputs,
-    seed_all,
 )
+from sheepshead.tests.seeding import seed_all
 
 SEED = 20260718
 N_EPISODES = 4

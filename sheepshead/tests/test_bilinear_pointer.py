@@ -11,7 +11,7 @@ from sheepshead.research.migrate_arch_checkpoint import (
     max_prob_divergence,
     migrate,
 )
-from sheepshead.tests.ppo_test_helpers import seed_all
+from sheepshead.tests.seeding import seed_all
 
 
 def _agent(arch: str, critic_mode: str = "limited") -> PPOAgent:

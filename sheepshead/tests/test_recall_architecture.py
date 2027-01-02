@@ -41,7 +41,7 @@ from sheepshead.agent.token_layout import (
 )
 from sheepshead.game import ACTION_IDS, ACTIONS, Game, turns
 from sheepshead.scripted_agent import ScriptedAgent
-from sheepshead.tests.ppo_test_helpers import seed_all
+from sheepshead.tests.seeding import seed_all
 from sheepshead.training.stage_args import parse
 from sheepshead.training.train_ppo import TrainArgs, build_arg_parser
 

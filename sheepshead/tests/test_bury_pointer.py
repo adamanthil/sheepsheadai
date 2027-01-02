@@ -15,7 +15,7 @@ from sheepshead.game import (
     UNDER_ACTIONS,
     Game,
 )
-from sheepshead.tests.ppo_test_helpers import seed_all
+from sheepshead.tests.seeding import seed_all
 
 V2 = "perceiver-recall-v2"
 BURY_PREFIX = "bury_pointer."
