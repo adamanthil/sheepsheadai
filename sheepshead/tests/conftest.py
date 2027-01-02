@@ -5,8 +5,9 @@ training runtime, ISMCTS search, and instruments. Product/server tests
 live in app/server/tests and run against the FastAPI app.
 
 Conventions:
-  * Long-running files carry a module-level ``pytestmark = pytest.mark.slow``
-    (registered in pyproject.toml); ``-m "not slow"`` gives a fast local run.
+  * A test over about 2 s is marked ``slow`` (registered in pyproject.toml),
+    or its whole file when a shared module fixture is the cost;
+    ``-m "not slow"`` gives a fast local run.
   * ``core_agent`` is not written by hand: the hook below marks every
     test whose file reaches only core and agent, the layers the app may
     import, directly or through the test helpers it imports.
