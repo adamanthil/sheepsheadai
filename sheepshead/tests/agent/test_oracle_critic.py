@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Privileged (oracle) critic invariants: observation schema, event
 collection, update mechanics, gradient isolation, checkpoint compatibility.
 
@@ -391,11 +390,3 @@ class TestOracleCheckpoints:
         assert "oracle_optimizer" not in ckpt
         # The original keeps its oracle.
         assert agent.oracle_critic is not None
-
-
-if __name__ == "__main__":
-    import sys
-
-    import pytest
-
-    sys.exit(pytest.main([__file__, "-v"]))

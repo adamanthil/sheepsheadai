@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Reference-implementation equivalence for PPOAgent's minibatch builders.
 
 ``_build_minibatch_tensors`` and ``_flatten_action_steps`` are pure data

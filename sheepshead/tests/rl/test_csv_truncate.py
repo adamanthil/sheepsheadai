@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Crash-resume telemetry dedupe: truncate_csv_rows_past_episode."""
 
 import csv
@@ -62,11 +61,3 @@ class TestTruncate:
         p = str(tmp_path / "t.csv")
         write_csv(p, ["generation", "edge"], [["1", "0.1"], ["2", "0.2"]])
         assert truncate_csv_rows_past_episode(p, 1) == 0
-
-
-if __name__ == "__main__":
-    import sys
-
-    import pytest
-
-    sys.exit(pytest.main([__file__, "-v"]))

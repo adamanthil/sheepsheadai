@@ -10,7 +10,6 @@ table, and byte-identical replay determinism from the recorded action log.
 """
 
 import random
-import sys
 
 from sheepshead.game import (
     ACTION_LOOKUP,
@@ -311,9 +310,3 @@ def test_picking_hand_game_completes():
                 valid = p.get_valid_action_ids()
     assert sum(game.points_taken) + get_trick_points(game.bury) == 120
     assert sum(p.get_score() for p in game.players) == 0
-
-
-if __name__ == "__main__":
-    import pytest
-
-    sys.exit(pytest.main([__file__, "-v"]))

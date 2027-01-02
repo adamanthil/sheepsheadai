@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """End-to-end smoke of train_ppo.run_phase in all three phases.
 
 Runs the actual training loop (collection -> per-seat storage -> update)

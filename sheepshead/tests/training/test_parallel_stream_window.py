@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Refactor guards for the two episode-stream generators in
 league_streams.py (sequential_stream / parallel_stream):
 
@@ -276,9 +275,3 @@ class TestSequentialParallelGroupingEquivalence:
             assert [pos for pos, _ in sgroup] == [j.training_position for j in pgroup]
             assert len({seed for _, seed in sgroup}) == 1
             assert len({j.game_seed for j in pgroup}) == 1
-
-
-if __name__ == "__main__":
-    import sys
-
-    sys.exit(pytest.main([__file__, "-v"]))

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Structural golden and consistency guards for the architecture registry.
 
 The committed fixture (sheepshead/tests/fixtures/arch_structure.json, written
@@ -138,11 +137,3 @@ class TestCheckpointPickleSafety:
             model_file("pfsp-swish-30m"), map_location="cpu", weights_only=True
         )
         assert "encoder_state_dict" in ckpt
-
-
-if __name__ == "__main__":
-    import sys
-
-    import pytest
-
-    sys.exit(pytest.main([__file__, "-v"]))

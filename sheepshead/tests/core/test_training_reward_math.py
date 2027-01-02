@@ -13,8 +13,6 @@ deals from test_game_scenarios.py so trick winners/points are already
 independently checked there.
 """
 
-import sys
-
 from sheepshead.game import ACTION_IDS, DECK, TRUMP, Game, get_trick_points
 from sheepshead.rewards import (
     LEASTER_FINAL_REWARD_BONUS,
@@ -719,9 +717,3 @@ class TestProcessTerminalRewards:
             )
         )
         assert out[0]["reward"] == final_scores[1] / RETURN_SCALE
-
-
-if __name__ == "__main__":
-    import pytest
-
-    sys.exit(pytest.main([__file__, "-v"]))

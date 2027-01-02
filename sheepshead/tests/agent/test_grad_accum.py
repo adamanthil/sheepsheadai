@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Gradient-accumulation update path (Learning_System_Redesign batch-λ arm).
 
 ``update(grad_accum=True)`` must (a) equal the historical path bit-for-bit

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Portable unit tests for the PPO loss and GAE math.
 
 Each test feeds tiny hand-written tensors through the real loss/GAE code

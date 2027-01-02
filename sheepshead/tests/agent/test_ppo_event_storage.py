@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Unit tests for PPOAgent.store_episode_events' raw-event -> record mapping.
 
 This is the seam between rollout collection and the minibatch builders:

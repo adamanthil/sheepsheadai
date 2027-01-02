@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """LeasterWatchdog invariants: min-sample gating, engage/release hysteresis,
 re-engagement, the tick() kick application, and the trainer's default-on
 wiring."""
@@ -79,11 +78,3 @@ class TestLeasterWatchdog:
         assert parse(build_arg_parser(), TrainArgs, base).leaster_watchdog is True
         off = parse(build_arg_parser(), TrainArgs, base + ["--no-leaster-watchdog"])
         assert off.leaster_watchdog is False
-
-
-if __name__ == "__main__":
-    import sys
-
-    import pytest
-
-    sys.exit(pytest.main([__file__, "-v"]))

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Called-suit-lead adherence probe invariants (sheepshead/research/called_suit_probe.py)."""
 
 from sheepshead.eval.conventions import called_suit_fail
@@ -44,11 +43,3 @@ class TestCalledSuitProbe:
         assert r["adherent"] == 0
         assert r["adherent_under"] == 0
         assert PROBE_SEED == 20260702  # frozen: results are comparable forever
-
-
-if __name__ == "__main__":
-    import sys
-
-    import pytest
-
-    sys.exit(pytest.main([__file__, "-v"]))

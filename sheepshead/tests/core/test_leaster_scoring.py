@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Leaster scoring invariants.
 
 Regression for a tie-break bug found during the July 2026 run review
@@ -87,11 +86,3 @@ class TestLeasterTieScoring:
             scores = [p.get_score() for p in game.players]
             assert sum(scores) == 0, f"seed {seed}: {scores}"
             assert sorted(scores) == [-1, -1, -1, -1, 4]
-
-
-if __name__ == "__main__":
-    import sys
-
-    import pytest
-
-    sys.exit(pytest.main([__file__, "-v"]))

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """League roster / sampling / rating tests."""
 
 import random

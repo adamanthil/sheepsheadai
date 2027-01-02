@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Lockstep committee search (``ISMCTSTeacher.search_committee``) equivalence
 and contract tests.
 
@@ -20,7 +19,6 @@ Model-free (untrained agent) and tiny budgets, per the ismcts test convention.
 from __future__ import annotations
 
 import random
-import sys
 
 import numpy as np
 import pytest
@@ -165,16 +163,3 @@ def test_committee_deterministic():
     for a, b in zip(first, second):
         assert a["root_n"] == b["root_n"]
         assert a["root_q"] == b["root_q"]
-
-
-if __name__ == "__main__":
-    failures = 0
-    for name, fn in sorted(globals().items()):
-        if name.startswith("test_") and callable(fn):
-            try:
-                fn()
-                print(f"PASS {name}")
-            except AssertionError as exc:
-                failures += 1
-                print(f"FAIL {name}: {exc}")
-    sys.exit(1 if failures else 0)

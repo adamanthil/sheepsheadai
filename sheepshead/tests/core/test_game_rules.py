@@ -15,7 +15,6 @@ These are the regression guards for refactors of ``sheepshead.py``:
 """
 
 import random
-import sys
 
 import numpy as np
 
@@ -685,9 +684,3 @@ class TestStateDictContract:
         oracle = game.players[4].get_oracle_state_dict()
         # Seat 2 holds AC: from seat 5, rel = 3.
         assert oracle["secret_partner_rel"] == 3
-
-
-if __name__ == "__main__":
-    import pytest
-
-    sys.exit(pytest.main([__file__, "-v"]))

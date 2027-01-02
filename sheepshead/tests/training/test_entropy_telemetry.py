@@ -142,11 +142,3 @@ def test_probe_bounds_determinism_and_no_side_effects():
     # A freshly initialized policy is near-uniform over legal actions: the
     # play head (many legal moves) must read high normalized entropy.
     assert hnorm["play"] > 0.5
-
-
-if __name__ == "__main__":
-    import sys
-
-    import pytest
-
-    sys.exit(pytest.main([__file__, "-v"]))

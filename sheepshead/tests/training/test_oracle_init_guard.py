@@ -7,8 +7,6 @@ guard is a tracking attribute set by PPOAgent.load plus a loud banner at
 both launch-time overwrite sites.
 """
 
-import sys
-
 from sheepshead.agent.ppo import PPOAgent
 from sheepshead.game import ACTIONS
 from sheepshead.training.train_ppo import warn_if_oracle_overwrite
@@ -44,7 +42,3 @@ def test_warn_fires_only_when_checkpoint_carried_oracle(capsys):
     out = capsys.readouterr().out
     assert "OVERWRITING" in out
     assert "init.pt" in out and "resume.pt" in out
-
-
-if __name__ == "__main__":
-    sys.exit(0)

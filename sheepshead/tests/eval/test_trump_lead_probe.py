@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Trump-lead incidence probe invariants (sheepshead/eval/trump_lead_probe.py)."""
 
 from sheepshead.eval.trump_lead_probe import (
@@ -44,11 +43,3 @@ class TestTrumpLeadProbe:
         assert r["trump_leads"] == r["opportunities"]
         assert r["implied_ev_per_1000_hands"] < 0.0
         assert PROBE_SEED == 20260702  # frozen: results are comparable forever
-
-
-if __name__ == "__main__":
-    import sys
-
-    import pytest
-
-    sys.exit(pytest.main([__file__, "-v"]))

@@ -23,8 +23,6 @@ Scenarios:
   JD JD-mode reveal on play, and buried-JD -> picker is own partner
 """
 
-import sys
-
 from sheepshead.game import ACTION_IDS, PARTNER_BY_JD, UNDER_TOKEN, get_trick_points
 from sheepshead.tests.game_test_utils import (
     act,
@@ -495,9 +493,3 @@ class TestJDMode:
         assert picker_score == -4 * others[0]
         assert sum([picker_score] + others) == 0
         assert len({*others}) == 1  # all four defenders score alike
-
-
-if __name__ == "__main__":
-    import pytest
-
-    sys.exit(pytest.main([__file__, "-v"]))

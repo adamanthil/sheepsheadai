@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """ScriptedAgent invariants: legality, determinism, zero-sum self-play."""
 
 import numpy as np
@@ -142,11 +141,3 @@ class TestTeamInference:
         assert not ag._same_team(state_defender, 0, leading=True)
         assert ag._lead(state_partner, ["JD", "7C", "8S"]) == "JD"
         assert ag._lead(state_defender, ["JD", "7C", "8S"]) != "JD"
-
-
-if __name__ == "__main__":
-    import sys
-
-    import pytest
-
-    sys.exit(pytest.main([__file__, "-v"]))

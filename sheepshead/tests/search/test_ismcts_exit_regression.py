@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Regression tests for the ISMCTS ExIt path (Game logic, determinizer,
 search-output contract, terminal reward, distillation/PG-mask).
 
@@ -6,16 +5,11 @@ Committed and model-free: uses a freshly-initialized (untrained) PPOAgent and ti
 search budgets, so it is fast and deterministic and asserts STRUCTURE / INVARIANTS
 / MATH rather than learned behavior. The determinizer must stay legal, and search must keep
 returning a valid distribution on the legal set.
-
-Run directly (`python tests/test_ismcts_exit_regression.py`) — prints PASS/FAIL per test
-and exits non-zero on any failure. pytest-compatible (test_* functions) if added.
 """
 
 from __future__ import annotations
 
 import random
-import sys
-import time
 from types import SimpleNamespace
 
 import numpy as np
@@ -512,40 +506,3 @@ def test_make_game_summary_roles():
             assert s["picker"] is not None
             assert s["seat_roles"][game.picker] == "picker"
         assert s["picker"] == game.picker and s["is_leaster"] == bool(game.is_leaster)
-
-
-# ---------------------------------------------------------------------------
-# Runner
-# ---------------------------------------------------------------------------
-TESTS = [
-    test_card_lookup_equivalence,
-    test_point_conservation,
-    test_determinizer_legality_and_replay,
-    test_search_output_contract,
-    test_ismcts_backup_discount_uses_agent_gamma,
-    test_terminal_reward_contract,
-    test_seat_policies_population_grounding,
-    test_greedy_health_probe_side_effect_free,
-    test_make_game_summary_roles,
-]
-
-
-def main():
-    failures = 0
-    for t in TESTS:
-        _seed()
-        name = t.__name__
-        t0 = time.perf_counter()
-        try:
-            t()
-            print(f"PASS  {name}  ({time.perf_counter() - t0:.1f}s)")
-        # Script runner: report every failing test, not just the first.
-        except Exception as e:  # noqa: BLE001
-            failures += 1
-            print(f"FAIL  {name}: {type(e).__name__}: {e}")
-    print(f"\n{len(TESTS) - failures}/{len(TESTS)} passed")
-    sys.exit(1 if failures else 0)
-
-
-if __name__ == "__main__":
-    main()

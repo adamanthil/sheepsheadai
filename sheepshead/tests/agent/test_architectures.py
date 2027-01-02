@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Tests for the architecture registry (the architectures package).
 
 Covers: every registered arch builds/plays/updates; the default "full" arch
@@ -575,11 +574,3 @@ class TestSizeVariants:
         assert agent.state_size == 128
         mem = agent.get_recurrent_memory(None)
         assert tuple(mem.shape) == (128,)
-
-
-if __name__ == "__main__":
-    import sys
-
-    import pytest
-
-    sys.exit(pytest.main([__file__, "-v"]))

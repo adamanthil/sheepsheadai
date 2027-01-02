@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """The import layering of the sheepshead package and the app, checked on
 the source; the layers themselves are described in
 ``sheepshead.tests.layering``."""

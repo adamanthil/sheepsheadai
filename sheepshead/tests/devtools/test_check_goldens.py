@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Planning logic of the commit-against-commit golden check: which paths
 trigger it, how the Changes-Network-Outputs trailer is read, and which
 (before, after) pairs each unit is compared over. The capture/compare half
