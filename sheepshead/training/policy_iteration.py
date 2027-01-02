@@ -170,12 +170,16 @@ def load_games(corpus_dir: str) -> list[tuple[int, list]]:
 def held_out_games(paths: str) -> dict[str, set[int]]:
     """The games each earlier distillation held out, by the real path of
     the targeted corpus they came from (``holdout_games.json`` files,
-    separated like PATH)."""
+    separated like PATH). Each file names its corpus relative to its own
+    real directory, so a run keeps its holdout when it moves; an absolute
+    name, as runs before 2027-01 recorded, reads as itself."""
     held: dict[str, set[int]] = {}
     for path in filter(None, paths.split(os.pathsep)):
         with open(path) as f:
             rec = json.load(f)
-        held.setdefault(os.path.realpath(rec["targeted"]), set()).update(rec["games"])
+        base = os.path.dirname(os.path.realpath(path))
+        corpus = os.path.realpath(os.path.join(base, rec["targeted"]))
+        held.setdefault(corpus, set()).update(rec["games"])
     return held
 
 
@@ -979,7 +983,9 @@ def stage_distill(args: PolicyIterationArgs) -> list[str]:
         write_json_atomically(
             os.path.join(args.out_dir, "holdout_games.json"),
             {
-                "targeted": os.path.realpath(targeted_dir),
+                "targeted": os.path.relpath(
+                    os.path.realpath(targeted_dir), os.path.realpath(args.out_dir)
+                ),
                 "games": sorted(n for n, eps in games if id(eps[0]) in held),
             },
         )

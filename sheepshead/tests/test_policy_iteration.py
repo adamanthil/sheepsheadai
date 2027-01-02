@@ -5,6 +5,7 @@ scripted-committee corpora from a real agent.
 
 import json
 import os
+import shutil
 
 import numpy as np
 import pytest
@@ -514,7 +515,9 @@ def test_the_first_updates_held_out_games_never_reach_a_later_buffer(
     tmp_path, monkeypatch
 ):
     """Update 1 holds games out and names them; update 2 replays update 1's
-    chunk and leaves them out of every training buffer."""
+    chunk and leaves them out of every training buffer, after update 1's
+    directory has moved as well: the holdout names its corpus relative to
+    itself."""
     agent = fresh_agent()
     ckpt = tmp_path / "theta.pt"
     agent.save(str(ckpt))
@@ -526,7 +529,7 @@ def test_the_first_updates_held_out_games_never_reach_a_later_buffer(
     assert tpi.main(_distill_argv(tmp_path, ckpt, first, "--holdout-frac", "0.34")) == 0
     held = json.loads((first / "holdout_games.json").read_text())
     assert len(held["games"]) == 2
-    assert held["targeted"] == os.path.realpath(first / TARGETED_SUBDIR)
+    assert held["targeted"] == TARGETED_SUBDIR
     shard = torch.load(first / TARGETED_SUBDIR / "corpus_0000.pt", weights_only=False)
     numbers = tpi.game_indices_of(shard)
     held_prints = {
@@ -535,6 +538,10 @@ def test_the_first_updates_held_out_games_never_reach_a_later_buffer(
         if n in held["games"]
     }
     assert len(held_prints) == 10
+    moved = tmp_path / "moved" / "update1"
+    moved.parent.mkdir()
+    shutil.move(first, moved)
+    first = moved
 
     stored = []
     store = tpi.store_episodes
@@ -566,6 +573,29 @@ def test_the_first_updates_held_out_games_never_reach_a_later_buffer(
     assert len(stored) == 30
     log_text = (second / "policy_iteration.log").read_text()
     assert "(2 held-out games left out)" in log_text
+
+
+def test_held_out_games_resolve_their_corpus_from_the_files_real_directory(
+    tmp_path,
+):
+    """A relative name is read against the file's real directory, through
+    a symlinked one; an absolute name, as older runs recorded, as itself."""
+    real = tmp_path / "archive" / "update1"
+    (real / TARGETED_SUBDIR).mkdir(parents=True)
+    (real / "holdout_games.json").write_text(
+        json.dumps({"targeted": TARGETED_SUBDIR, "games": [3, 4]})
+    )
+    link = tmp_path / "update1"
+    link.symlink_to(real)
+    old = tmp_path / "old.json"
+    old.write_text(json.dumps({"targeted": "/elsewhere/targeted", "games": [1]}))
+    held = tpi.held_out_games(
+        os.pathsep.join([str(link / "holdout_games.json"), str(old)])
+    )
+    assert held == {
+        os.path.realpath(real / TARGETED_SUBDIR): {3, 4},
+        "/elsewhere/targeted": {1},
+    }
 
 
 def test_a_replayed_chunk_trains_its_bidding_rows_on_the_starting_network(
