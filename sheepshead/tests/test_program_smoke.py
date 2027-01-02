@@ -1,22 +1,35 @@
-"""The smoke program end to end (a few minutes each): every phase runs,
-policy iteration as updates over a two-update window, and a run stopped
-inside each of an update's five steps resumes to the same artifacts."""
+"""The smoke program end to end: every phase runs, policy iteration as
+updates over a two-update window, and a run stopped inside each of an
+update's steps resumes to the same artifacts. Both tests continue one run
+of the default program, paused after iteration 1, so the phases before
+iteration 2 run once for the module."""
 
 import glob
 import hashlib
 import os
+import shutil
 
 import numpy as np
 import pytest
 
-from sheepshead.rl.corpus_rows import load_shard
+from sheepshead.rl.corpus_rows import TARGETED_SUBDIR, load_shard
 from sheepshead.training.program_config import ProgramConfig
 from sheepshead.training.program_run import NeedsReview
-from sheepshead.training.run_training_program import Program
+from sheepshead.training.run_training_program import UPDATE_STEPS, Program
 
 pytestmark = pytest.mark.slow
 
-STEPS = ("corpus", "targets", "check", "distill", "sharpness")
+RUN = "smoke"
+
+# The files each update step leaves that a resume must rebuild the same,
+# as globs under the update's directory.
+OUTPUTS = {
+    "corpus": os.path.join("corpus", "corpus_*.pt"),
+    "targets": os.path.join(TARGETED_SUBDIR, "corpus_*.pt"),
+    "check": "check.json",
+    "distill": "distill_epoch*.pt",
+    "sharpness": "sharpness.json",
+}
 
 
 def _sha(paths: list[str]) -> str:
@@ -54,39 +67,49 @@ def _corpus_sha(paths: list[str]) -> str:
 
 
 def _digest(up_dir: str, step: str) -> str:
-    paths = _outputs(up_dir, step)
+    paths = glob.glob(os.path.join(up_dir, OUTPUTS[step]))
+    assert paths, f"{step} left no {OUTPUTS[step]}"
     return _corpus_sha(paths) if step in ("corpus", "targets") else _sha(paths)
 
 
-def _outputs(up_dir: str, step: str) -> list[str]:
-    """The files a step leaves that a resume must rebuild the same."""
-    return {
-        "corpus": glob.glob(os.path.join(up_dir, "corpus", "corpus_*.pt")),
-        "targets": glob.glob(os.path.join(up_dir, "targeted", "corpus_*.pt")),
-        "check": [os.path.join(up_dir, "check.json")],
-        "distill": glob.glob(os.path.join(up_dir, "distill_epoch*.pt")),
-        "sharpness": [os.path.join(up_dir, "sharpness.json")],
-    }[step]
-
-
 def _cut_short(up_dir: str, step: str) -> None:
-    """What an interruption inside ``step`` leaves: its done-marker gone."""
+    """What an interruption inside ``step`` leaves: its done-marker gone,
+    and for the corpus, whose finished shards a resume keeps, no shards."""
     if step == "corpus":
-        for path in glob.glob(os.path.join(up_dir, "corpus", "corpus_*.pt")):
+        for path in glob.glob(os.path.join(up_dir, OUTPUTS["corpus"])):
             os.remove(path)
-        os.remove(os.path.join(up_dir, "corpus", "manifest.json"))
-    elif step == "targets":
-        os.remove(os.path.join(up_dir, "targeted", "manifest.json"))
-    elif step == "distill":
-        os.remove(os.path.join(up_dir, "distill_best.json"))
-    else:
-        os.remove(os.path.join(up_dir, f"{step}.json"))
+    os.remove(os.path.join(up_dir, UPDATE_STEPS[step]))
 
 
-def _smoke(tmp_path, monkeypatch) -> ProgramConfig:
-    monkeypatch.chdir(tmp_path)
-    os.makedirs("models", exist_ok=True)
-    return ProgramConfig.smoke_config("smoke")
+@pytest.fixture(scope="module")
+def paused_run(tmp_path_factory) -> str:
+    """The default smoke run, paused after iteration 1's bidding phase
+    (bootstrap, oracle, league and all of iteration 1), kept aside for
+    each test to restore."""
+    root = tmp_path_factory.mktemp("smoke")
+    work = root / "work"
+    work.mkdir()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.chdir(work)
+        os.makedirs("models")
+        cfg = ProgramConfig.smoke_config(RUN)
+        cfg.stop_after = "iter1.bidding"
+        assert Program(cfg).run() == 0
+        assert Program(cfg).state["status"] == "paused"
+    shutil.copytree(work, root / "paused", symlinks=True)
+    return str(root)
+
+
+def _continue(paused_run: str, monkeypatch) -> ProgramConfig:
+    """The paused run, restored to the directory it ran in, as the working
+    directory. Not a copy elsewhere: the run records real paths (an
+    update's held-out games name their corpus by one), so a relocated run
+    would not leave those games out."""
+    work = os.path.join(paused_run, "work")
+    shutil.rmtree(work)
+    shutil.copytree(os.path.join(paused_run, "paused"), work, symlinks=True)
+    monkeypatch.chdir(work)
+    return ProgramConfig.smoke_config(RUN)
 
 
 def _distill_log(cfg: ProgramConfig, k: int, j: int) -> str:
@@ -95,8 +118,8 @@ def _distill_log(cfg: ProgramConfig, k: int, j: int) -> str:
         return f.read()
 
 
-def test_the_smoke_program_trains_each_update_on_its_window(tmp_path, monkeypatch):
-    cfg = _smoke(tmp_path, monkeypatch)
+def test_the_smoke_program_trains_each_update_on_its_window(paused_run, monkeypatch):
+    cfg = _continue(paused_run, monkeypatch)
     assert Program(cfg).run() == 0
     # iter2/update1 replays iter1/update1, without its held-out games, its
     # retention anchors refreshed from the update's starting network.
@@ -117,19 +140,19 @@ def test_the_smoke_program_trains_each_update_on_its_window(tmp_path, monkeypatc
 
 
 def test_a_smoke_run_stopped_inside_every_step_resumes_to_the_same_artifacts(
-    tmp_path, monkeypatch
+    paused_run, monkeypatch
 ):
-    """Each of the five steps is cut short once, in iteration 2's first
-    update (where the window and the check's previous policy both exist):
-    it runs, its done-marker is removed as an interruption would leave it,
+    """Each update step is cut short once, in iteration 2's first update
+    (where the window and the check's previous policy both exist): it
+    runs, its done-marker is removed as an interruption would leave it,
     and the run halts. Each relaunch rebuilds that step's outputs the same:
-    byte for byte, or for a corpus game for game. The run is 2.0's network
-    with its oracle gates on, which the default program leaves off."""
-    cfg = _smoke(tmp_path, monkeypatch)
-    cfg.arch = "perceiver-recall-v2"
-    cfg.oracle.control_arch = "perceiver-recall-v2-gru-oracle"
+    byte for byte, or for a corpus game for game."""
+    assert list(OUTPUTS) == list(UPDATE_STEPS), "name each update step's outputs"
+    cfg = _continue(paused_run, monkeypatch)
+    prefix = "iter 2 update 1 "
     up_dir = os.path.join("runs", cfg.run_name, "pi", "iter2", "update1")
-    pending = list(STEPS)
+    pending = list(UPDATE_STEPS)
+    seen: set[str] = set()
     built: dict[str, str] = {}
 
     def interrupting(program):
@@ -137,8 +160,11 @@ def test_a_smoke_run_stopped_inside_every_step_resumes_to_the_same_artifacts(
 
         def run(label, cmd, log_name):
             real(label, cmd, log_name)
-            step = label.rsplit(" ", 1)[-1]
-            if label.startswith("iter 2 update 1 ") and pending and step == pending[0]:
+            if not label.startswith(prefix):
+                return
+            step = label.removeprefix(prefix)
+            seen.add(step)
+            if pending and step == pending[0]:
                 pending.pop(0)
                 built[step] = _digest(up_dir, step)
                 _cut_short(up_dir, step)
@@ -150,11 +176,14 @@ def test_a_smoke_run_stopped_inside_every_step_resumes_to_the_same_artifacts(
     launches = 0
     while True:
         launches += 1
-        assert launches <= len(STEPS) + 1
+        assert launches <= len(UPDATE_STEPS) + 1
         rc = interrupting(Program(cfg)).run()
         if rc == 0:
             break
         assert rc == 2
-    assert pending == [] and launches == len(STEPS) + 1
+    # Every step the update ran was cut short once: a step missing from
+    # UPDATE_STEPS would show here as seen but never interrupted.
+    assert seen == set(UPDATE_STEPS)
+    assert pending == [] and launches == len(UPDATE_STEPS) + 1
     for step, sha in built.items():
         assert _digest(up_dir, step) == sha, step
