@@ -7,13 +7,11 @@ import time
 import httpx2
 import pytest
 
-import server.runtime.dealing as dealing
-from server.runtime.manager import tables
 from server.runtime.models import ClientConn, OwnerState, Table
 from server.runtime.places import forget, step_away, time_out
 from server.runtime.seats import GAME_SEATS
 from server.tests.clients import as_player
-from server.tests.table_setup import ai_table, sit, wait_for_place
+from server.tests.table_setup import hosted_table, sit, wait_for_place
 
 
 class _Socket:
@@ -21,23 +19,6 @@ class _Socket:
 
     async def send_text(self, text: str) -> None:
         pass
-
-
-def _join(table: Table, cid: str, seat: int) -> ClientConn:
-    return sit(table, seat, cid)
-
-
-def _table(status: str) -> Table:
-    """Host in seat 5, a guest in seat 2, the AI in the rest."""
-    table = ai_table("t", "next")
-    table.host_client_id = _join(table, "host", seat=5).client_id
-    _join(table, "guest", seat=2)
-    if status != "open":
-        table.game = dealing.new_game_for_table(table)
-        table.ever_dealt = True
-    table.status = status
-    tables.tables[table.id] = table
-    return table
 
 
 @pytest.fixture
@@ -56,7 +37,7 @@ async def _next_hand(client, table: Table) -> httpx2.Response:
 
 
 async def test_next_hand_passes_the_deal_and_deals(client):
-    table = _table("finished")
+    table = hosted_table("next", status="finished")
     finished = table.game
     table.doublings = 2
 
@@ -80,7 +61,7 @@ async def test_next_hand_passes_the_deal_and_deals(client):
 
 
 async def test_a_refused_next_hand_leaves_the_finished_hand_alone(client):
-    table = _table("finished")
+    table = hosted_table("next", status="finished")
     finished = table.game
     seats = dict(table.seats)
     # The table is closing and its last hand is being settled.
@@ -96,7 +77,7 @@ async def test_a_refused_next_hand_leaves_the_finished_hand_alone(client):
 async def test_host_cannot_deal_over_a_hand_in_play(client):
     # Mid-hand this would discard the deal unrecorded, erasing a hand the
     # host was losing. It is also what a double-submitted Next hand meets.
-    table = _table("playing")
+    table = hosted_table("next", status="playing")
     game = table.game
 
     r = await _next_hand(client, table)
@@ -107,7 +88,7 @@ async def test_host_cannot_deal_over_a_hand_in_play(client):
 
 
 async def test_next_hand_needs_a_hand_to_follow(client):
-    table = _table("open")
+    table = hosted_table("next", status="open")
 
     r = await _next_hand(client, table)
 
@@ -116,7 +97,7 @@ async def test_next_hand_needs_a_hand_to_follow(client):
 
 
 async def test_a_host_moved_out_by_the_turn_clock_is_sat_back_down(client):
-    table = _table("finished")
+    table = hosted_table("next", status="finished")
     host = table.clients["host"]
     host.sockets.add(_Socket())  # type: ignore[arg-type]  # connected
     time_out(table, "host")
@@ -135,7 +116,7 @@ async def test_a_host_moved_out_by_the_turn_clock_is_sat_back_down(client):
 async def test_a_host_whose_phone_slept_is_sat_back_down(client):
     # Their socket dropped on the hand summary and the AI took the seat;
     # Next hand arrives before the reconnect that would reclaim it.
-    table = _table("finished")
+    table = hosted_table("next", status="finished")
     step_away(table, "host", OwnerState.DROPPED)
 
     r = await _next_hand(client, table)
@@ -148,13 +129,13 @@ async def test_a_host_whose_phone_slept_is_sat_back_down(client):
 
 
 async def test_a_host_without_a_free_seat_deals_and_watches(client):
-    table = _table("finished")
+    table = hosted_table("next", status="finished")
     host = table.clients["host"]
     host.sockets.add(_Socket())  # type: ignore[arg-type]
     forget(table, "host")
     # Other players have since taken every AI seat.
     for seat in (1, 3, 4, 5):
-        _join(table, f"p{seat}", seat=seat)
+        sit(table, seat, f"p{seat}")
 
     r = await _next_hand(client, table)
 
@@ -170,7 +151,7 @@ def _wait(table: Table, cid: str) -> ClientConn:
 
 
 async def test_a_waiting_newcomer_is_dealt_in(client):
-    table = _table("finished")
+    table = hosted_table("next", status="finished")
     _wait(table, "late")
 
     r = await _next_hand(client, table)
@@ -182,7 +163,7 @@ async def test_a_waiting_newcomer_is_dealt_in(client):
 
 
 async def test_an_offline_newcomer_waits_for_a_later_deal(client):
-    table = _table("finished")
+    table = hosted_table("next", status="finished")
     late = _wait(table, "late")
     late.sockets.clear()
     late.disconnected_at = time.time()
@@ -194,7 +175,7 @@ async def test_an_offline_newcomer_waits_for_a_later_deal(client):
 
 
 async def test_a_host_who_only_watches_is_not_sat_down_by_dealing(client):
-    table = _table("finished")
+    table = hosted_table("next", status="finished")
     table.clients["host"].sockets.add(_Socket())  # type: ignore[arg-type]
     forget(table, "host")
 

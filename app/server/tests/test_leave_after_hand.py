@@ -6,7 +6,6 @@ from __future__ import annotations
 import asyncio
 import json
 
-from server.runtime.dealing import new_game_for_table
 from server.runtime.departures import LEFT_WS_CODE
 from server.runtime.lifecycle import finish_hand
 from server.runtime.manager import tables
@@ -14,7 +13,7 @@ from server.runtime.models import ClientConn, Table
 from server.runtime.places import forget
 from server.runtime.table_view import public_table
 from server.tests.clients import as_player
-from server.tests.table_setup import ai_table, by_seat, sit
+from server.tests.table_setup import by_seat, hosted_table, sit
 
 
 class _RecordingSocket:
@@ -36,12 +35,10 @@ def _join(table: Table, cid: str, seat: int | None) -> ClientConn:
 
 
 def _table_in_play() -> Table:
-    table = ai_table("t", "after hand")
-    table.host_client_id = _join(table, "host", seat=5).client_id
-    _join(table, "guest", seat=2)
-    table.game = new_game_for_table(table)
-    table.status = "playing"
-    tables.tables[table.id] = table
+    """The host and guest in play, each with a recording socket."""
+    table = hosted_table("after hand")
+    for conn in table.clients.values():
+        conn.sockets.add(_RecordingSocket())  # type: ignore[arg-type]
     return table
 
 

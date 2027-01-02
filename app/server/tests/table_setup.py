@@ -9,6 +9,8 @@ from __future__ import annotations
 import uuid
 from typing import Any, Optional
 
+from server.runtime.dealing import new_game_for_table
+from server.runtime.manager import tables
 from server.runtime.models import ClientConn, Place, Table
 from server.runtime.next_deal import arrange_waiting_room
 from server.runtime.occupants import Occupant
@@ -63,3 +65,18 @@ def wait_for_place(table: Table, client_id: str) -> ClientConn:
     conn.waiting = True
     arrange_waiting_room(table)
     return conn
+
+
+def hosted_table(name: str, guest: str = "guest", status: str = "playing") -> Table:
+    """Table ``t``, registered with the manager: the host in seat 5,
+    ``guest`` in seat 2 and the AI in the rest. Any status but ``open``
+    has its first hand dealt."""
+    table = ai_table("t", name)
+    table.host_client_id = sit(table, 5, "host").client_id
+    sit(table, 2, guest)
+    if status != "open":
+        table.game = new_game_for_table(table)
+        table.ever_dealt = True
+    table.status = status
+    tables.tables[table.id] = table
+    return table
