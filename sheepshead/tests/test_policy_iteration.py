@@ -598,6 +598,26 @@ def test_held_out_games_resolve_their_corpus_from_the_files_real_directory(
     }
 
 
+def test_held_out_games_of_a_corpus_not_replayed_are_refused(tmp_path):
+    """Held-out games that match no replayed corpus would leave nothing
+    out, silently: the distill refuses them instead."""
+    agent = fresh_agent()
+    ckpt = tmp_path / "theta.pt"
+    agent.save(str(ckpt))
+    current = tmp_path / "update2"
+    (current / TARGETED_SUBDIR).mkdir(parents=True)
+    torch.save(_corpus(agent, [9, 10]), current / TARGETED_SUBDIR / "corpus_0000.pt")
+    _played_by(current / TARGETED_SUBDIR, ckpt)
+    holdout = tmp_path / "update1" / "holdout_games.json"
+    holdout.parent.mkdir()
+    holdout.write_text(json.dumps({"targeted": TARGETED_SUBDIR, "games": [3]}))
+    argv = _distill_argv(
+        tmp_path, ckpt, current, "--holdout-frac", "0", "--exclude-games", str(holdout)
+    )
+    with pytest.raises(SystemExit, match="does not replay"):
+        tpi.main(argv)
+
+
 def test_a_replayed_chunk_trains_its_bidding_rows_on_the_starting_network(
     tmp_path, monkeypatch
 ):

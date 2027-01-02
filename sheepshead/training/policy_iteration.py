@@ -992,6 +992,14 @@ def stage_distill(args: PolicyIterationArgs) -> list[str]:
     n_new = len(train_eps)
     skip = held_out_games(args.exclude_games)
     replay_dirs = list(filter(None, args.replay_dirs.split(os.pathsep)))
+    # Held-out games that match no replayed corpus would leave nothing out
+    # and say nothing: a run moved since an absolute name was recorded.
+    stray = sorted(set(skip) - {os.path.realpath(d) for d in replay_dirs})
+    if stray:
+        raise SystemExit(
+            f"--exclude-games holds out games of {', '.join(stray)}, which "
+            "--replay-dirs does not replay (moved since it was recorded?)"
+        )
     replayed_all = []
     for replay_dir in replay_dirs:
         # Earlier corpora train every row, the holdout's games left out:
