@@ -83,32 +83,25 @@ def _cut_short(up_dir: str, step: str) -> None:
 
 @pytest.fixture(scope="module")
 def paused_run(tmp_path_factory) -> str:
-    """The default smoke run, paused after iteration 1's bidding phase
-    (bootstrap, oracle, league and all of iteration 1), kept aside for
-    each test to restore."""
-    root = tmp_path_factory.mktemp("smoke")
-    work = root / "work"
-    work.mkdir()
+    """A directory holding the default smoke run, paused after iteration
+    1's bidding phase: bootstrap, oracle, league and all of iteration 1."""
+    root = tmp_path_factory.mktemp("paused")
     with pytest.MonkeyPatch.context() as mp:
-        mp.chdir(work)
+        mp.chdir(root)
         os.makedirs("models")
         cfg = ProgramConfig.smoke_config(RUN)
         cfg.stop_after = "iter1.bidding"
         assert Program(cfg).run() == 0
         assert Program(cfg).state["status"] == "paused"
-    shutil.copytree(work, root / "paused", symlinks=True)
     return str(root)
 
 
-def _continue(paused_run: str, monkeypatch) -> ProgramConfig:
-    """The paused run, restored to the directory it ran in, as the working
-    directory. Not a copy elsewhere: the run records real paths (an
-    update's held-out games name their corpus by one), so a relocated run
-    would not leave those games out."""
-    work = os.path.join(paused_run, "work")
-    shutil.rmtree(work)
-    shutil.copytree(os.path.join(paused_run, "paused"), work, symlinks=True)
-    monkeypatch.chdir(work)
+def _continue(paused_run: str, tmp_path, monkeypatch) -> ProgramConfig:
+    """This test's own copy of the paused run, as the working directory.
+    The copy is a run that has moved, which must carry on as if it had
+    not: iteration 1's held-out games stay out of iteration 2."""
+    shutil.copytree(paused_run, tmp_path, symlinks=True, dirs_exist_ok=True)
+    monkeypatch.chdir(tmp_path)
     return ProgramConfig.smoke_config(RUN)
 
 
@@ -118,8 +111,10 @@ def _distill_log(cfg: ProgramConfig, k: int, j: int) -> str:
         return f.read()
 
 
-def test_the_smoke_program_trains_each_update_on_its_window(paused_run, monkeypatch):
-    cfg = _continue(paused_run, monkeypatch)
+def test_the_smoke_program_trains_each_update_on_its_window(
+    paused_run, tmp_path, monkeypatch
+):
+    cfg = _continue(paused_run, tmp_path, monkeypatch)
     assert Program(cfg).run() == 0
     # iter2/update1 replays iter1/update1, without its held-out games, its
     # retention anchors refreshed from the update's starting network.
@@ -140,7 +135,7 @@ def test_the_smoke_program_trains_each_update_on_its_window(paused_run, monkeypa
 
 
 def test_a_smoke_run_stopped_inside_every_step_resumes_to_the_same_artifacts(
-    paused_run, monkeypatch
+    paused_run, tmp_path, monkeypatch
 ):
     """Each update step is cut short once, in iteration 2's first update
     (where the window and the check's previous policy both exist): it
@@ -148,7 +143,7 @@ def test_a_smoke_run_stopped_inside_every_step_resumes_to_the_same_artifacts(
     and the run halts. Each relaunch rebuilds that step's outputs the same:
     byte for byte, or for a corpus game for game."""
     assert list(OUTPUTS) == list(UPDATE_STEPS), "name each update step's outputs"
-    cfg = _continue(paused_run, monkeypatch)
+    cfg = _continue(paused_run, tmp_path, monkeypatch)
     prefix = "iter 2 update 1 "
     up_dir = os.path.join("runs", cfg.run_name, "pi", "iter2", "update1")
     pending = list(UPDATE_STEPS)
