@@ -458,7 +458,10 @@ def stage_target(args: PolicyIterationArgs) -> dict:
         os.path.join(out_dir, "manifest.json"),
         {
             **manifest,
-            "targeted_from": os.path.abspath(corpus_dir),
+            # Relative to this manifest's directory, so the run can move.
+            "targeted_from": os.path.relpath(
+                os.path.realpath(corpus_dir), os.path.realpath(out_dir)
+            ),
             "policy_iteration_target": report,
         },
     )
