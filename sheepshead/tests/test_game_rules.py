@@ -78,7 +78,7 @@ class TestFrozenContracts:
 
     def test_action_space_frozen(self):
         # 4 fixed + 9 calls + 32 UNDER + 32 BURY + 33 PLAY (incl. PLAY UNDER)
-        # + 3 King calls, added last (test_action_table_pin)
+        # + 3 King calls, added last
         assert len(ACTIONS) == 113
         assert ACTIONS[:4] == ["PICK", "PASS", "ALONE", "JD PARTNER"]
         assert ACTIONS[4:10] == [f"CALL {c}" for c in CALLED_PARTNER_CARDS]
