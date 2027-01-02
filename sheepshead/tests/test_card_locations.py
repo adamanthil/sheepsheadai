@@ -5,6 +5,7 @@ rebuild from the hero's own event stream."""
 import random
 
 import numpy as np
+import pytest
 
 from sheepshead.game import (
     COL_LOCATION,
@@ -57,6 +58,7 @@ def play_random_game(seed: int, mode: int, on_decision=None):
     return game, streams
 
 
+@pytest.mark.slow
 def test_every_card_is_located_once_and_where_the_game_holds_it():
     seen = {"alone": 0, "leaster": 0, "under_held": 0, "under_played": 0, "bury": 0}
 
@@ -123,6 +125,7 @@ def test_every_card_is_located_once_and_where_the_game_holds_it():
     assert all(seen.values()), seen
 
 
+@pytest.mark.slow
 def test_table_equals_the_rebuild_from_the_event_stream():
     """The probe that motivated the layout rebuilt the table from each
     hero's oracle event stream; the game-side table must be bit-equal to it

@@ -34,8 +34,8 @@ The frontend's own settings are in `app/web/.env.example`.
 
 ```bash
 uv run pytest                                   # both Python suites
-uv run pytest sheepshead/tests                  # training suite (~2 min)
-uv run pytest sheepshead/tests -m "not slow"    # fast subset (~15 s)
+uv run pytest sheepshead/tests                  # training suite (~12 min)
+uv run pytest sheepshead/tests -m "not slow"    # fast subset (~1 min)
 uv run pytest sheepshead/tests -m core_agent    # the layers the app imports (~10 s)
 uv run pytest app/server/tests                  # server suite, no database needed
 ```

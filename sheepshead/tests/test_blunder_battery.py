@@ -1,5 +1,6 @@
 """The blunder battery's frozen node set and a checkpoint's read on it, on
-small random networks (sheepshead/eval/blunder_battery)."""
+small random networks (sheepshead/eval/blunder_battery). Slow throughout:
+every test reads the node set, which plays real games to build."""
 
 import pytest
 import torch
@@ -16,6 +17,8 @@ from sheepshead.eval.blunder_battery.value_read import (
     value_read,
 )
 from sheepshead.game import ACTION_LOOKUP, ACTIONS, PARTNER_BY_CALLED_ACE, PARTNER_BY_JD
+
+pytestmark = pytest.mark.slow
 
 SCANS = [Scan(PARTNER_BY_CALLED_ACE, 0, 30), Scan(PARTNER_BY_JD, 0, 30)]
 
@@ -107,7 +110,6 @@ def test_the_drivers_own_arm_scores_its_own_game(node_set, checkpoints, tmp_path
     assert all(c.lower <= c.value <= c.upper for c in cells if c.nodes > 1)
 
 
-@pytest.mark.slow
 def test_worker_processes_give_the_serial_result(node_set, checkpoints):
     assert build(checkpoints[0], SCANS, workers=2) == node_set
     assert read(checkpoints[1], node_set, workers=2) == read(

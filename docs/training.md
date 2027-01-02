@@ -12,7 +12,7 @@ run lives under `runs/<run-name>/` (gitignored).
 
 ```bash
 uv sync --extra dev                                   # torch, the package, test tools
-uv run pytest sheepshead/tests -m "not slow"          # ~15 s sanity check
+uv run pytest sheepshead/tests -m "not slow"          # ~1 min sanity check
 uv run python -m sheepshead.devtools.check_goldens    # bit-exact vs upstream
 uv run python -m sheepshead.eval.fetch_models         # reference checkpoints -> models/
 uv run training-program --smoke --run-name _smoke     # every phase on a toy config, ~5 min

@@ -69,6 +69,7 @@ def test_a_network_is_read_on_every_hand(checkpoint):
     assert 0.0 <= read.low_suit <= 1.0
 
 
+@pytest.mark.slow
 def test_run_reports_every_part_and_keeps_its_reads(
     checkpoint, tmp_path, capsys, monkeypatch
 ):

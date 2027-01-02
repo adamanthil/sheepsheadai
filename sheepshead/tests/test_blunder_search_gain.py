@@ -44,6 +44,7 @@ def checkpoint(tmp_path_factory) -> str:
     return str(path)
 
 
+@pytest.mark.slow
 def test_read_covers_the_bidding_decisions_and_repeats(checkpoint, monkeypatch):
     monkeypatch.setattr(search_gain, "ITERS", 32)
     assert set(read_search_gain(checkpoint, 6, workers=1)) == set(DECISIONS)

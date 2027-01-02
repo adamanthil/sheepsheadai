@@ -405,6 +405,7 @@ ENUMERATED_NODES = {
 }
 
 
+@pytest.mark.slow
 def test_weighted_deals_match_every_consistent_deal_alike():
     """On small late-hand nodes, every deal of the unseen cards that the
     record replays in, listed in full: each deal drawn is one of them, its

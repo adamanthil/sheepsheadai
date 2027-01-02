@@ -27,6 +27,7 @@ def _fresh_agent_with_buffer():
     return agent
 
 
+@pytest.mark.slow
 def test_single_minibatch_accum_is_bit_identical():
     agent_a = _fresh_agent_with_buffer()
     agent_b = _fresh_agent_with_buffer()
@@ -47,6 +48,7 @@ def test_single_minibatch_accum_is_bit_identical():
         assert torch.equal(params_a[name], p_b), name
 
 
+@pytest.mark.slow
 def test_multi_minibatch_accum_steps_once_per_epoch():
     agent = _fresh_agent_with_buffer()
     n_segments = len(agent._segments_from_events([e["kind"] for e in agent.events]))

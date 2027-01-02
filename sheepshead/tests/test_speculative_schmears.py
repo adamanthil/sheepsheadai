@@ -58,6 +58,7 @@ def hands(agent) -> list[dict]:
     return out
 
 
+@pytest.mark.slow
 def test_the_side_the_model_chose_plays_out_to_the_real_result(agent, hands):
     """The hands were played by argmax, so the seat's own choice followed by
     the model must land on the score the hand really had. That holds only if

@@ -297,6 +297,7 @@ def test_target_fails_loudly_on_a_corpus_without_searched_rows(tmp_path):
         )
 
 
+@pytest.mark.slow
 def test_cert_stage_records_battery_and_enforces_bars(tmp_path):
     """The cert stage on a fresh agent: the battery runs (probes of the
     candidate and of theta_k, the duplicate h2h with its leaster-hand read)

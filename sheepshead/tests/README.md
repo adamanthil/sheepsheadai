@@ -4,8 +4,10 @@ Run everything with `uv run pytest sheepshead/tests` (from the main
 checkout; inside a worktree run
 `PYTHONPATH=. <main>/.venv/bin/python -m pytest sheepshead/tests` so the
 shared editable install is not re-pointed). The fast loop is
-`-m "not slow"`; slow-marked suites play real episodes, run real
-optimizer updates, or spawn worker pools.
+`-m "not slow"` (about a minute). Mark `slow` any test that takes more
+than about 2 s (it plays real episodes, runs real optimizer updates or
+spawns worker pools): the test itself, or its whole file when a shared
+module fixture is what costs the time.
 
 `conftest.py` marks `core_agent` every test whose file reaches only core
 and agent, the layers the app may import, directly or through the

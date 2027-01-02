@@ -322,6 +322,7 @@ def test_renaming_the_suits_renames_everything_after_training(scenario, renaming
     assert worst <= TOLERANCE
 
 
+@pytest.mark.slow
 def test_training_moved_the_network():
     """The trained check reads a network that training has moved, its new
     weights included."""

@@ -9,6 +9,7 @@ from sheepshead.game import ACTIONS
 from sheepshead.tests.seeding import seed_all
 
 
+@pytest.mark.slow
 def test_the_probe_counts_jd_reveals_consistently():
     seed_all(0)
     agent = PPOAgent(len(ACTIONS), arch="perceiver-recall-v2")

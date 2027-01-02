@@ -4,6 +4,7 @@ extra epochs, and the append-only CSV schema migration."""
 
 import csv
 
+import pytest
 import torch
 
 from sheepshead.agent.ppo import PPOAgent
@@ -55,6 +56,7 @@ def test_optimizer_step_counter_counts_and_persists(tmp_path):
     assert older.optimizer_steps_total == 0
 
 
+@pytest.mark.slow
 def test_grad_accum_steps_once_per_epoch_in_counter():
     agent = _agent()
     play_episodes(agent, 8, collect_oracle=False, seed0=SEED + 50)
@@ -62,6 +64,7 @@ def test_grad_accum_steps_once_per_epoch_in_counter():
     assert agent.optimizer_steps_total == 3
 
 
+@pytest.mark.slow
 def test_oracle_extra_epochs_touch_only_the_oracle():
     agent = _agent(critic_mode="oracle")
     play_episodes(agent, 6, collect_oracle=True, seed0=SEED + 200)

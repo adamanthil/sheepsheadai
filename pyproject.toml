@@ -88,7 +88,7 @@ asyncio_default_fixture_loop_scope = "function"
 faulthandler_timeout = 480
 testpaths = ["sheepshead/tests", "app/server/tests"]
 markers = [
-    "slow: long-running training/architecture tests; deselect with -m 'not slow'",
+    "slow: a test over about 2 s; deselect with -m 'not slow' for the fast loop",
     "core_agent: derived in sheepshead/tests/conftest.py, not written by hand: the test's imports stay within core and agent, the layers the app may import",
 ]
 
