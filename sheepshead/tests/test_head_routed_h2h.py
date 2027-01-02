@@ -3,8 +3,6 @@ diagnosis)."""
 
 from __future__ import annotations
 
-import os
-
 import numpy as np
 import pytest
 
@@ -14,6 +12,7 @@ from sheepshead.eval.head_routed_h2h import (
     routed_h2h,
 )
 from sheepshead.game import ACTION_IDS, ACTIONS
+from sheepshead.tests.model_files import model_file
 
 PICK = ACTION_IDS["PICK"]
 PASS = ACTION_IDS["PASS"]
@@ -122,18 +121,13 @@ class TestLeadFollowRouting:
         assert mixed.hides_pre_play_leader is False
 
 
-CAND = "runs/policy_iteration_202609/iter11/distill_epoch7.pt"
-ANCHOR = "runs/league_retention_pg/checkpoints/pfsp_perceiver-shared-v2_checkpoint_8000000.pt"
-
-
 @pytest.mark.slow
 def test_routed_h2h_runs_on_legacy_checkpoints():
     """The routed cert read on real (legacy-observation) checkpoints; the
     iteration-3 cert crashed here when the chimera was fed the clean
-    observation. Skipped when the checkpoints are absent (CI)."""
-    if not (os.path.exists(CAND) and os.path.exists(ANCHOR)):
-        pytest.skip("real checkpoints not available")
+    observation."""
+    cand, anchor = model_file("v2-iter11-p1"), model_file("v2-league-8m")
     res = routed_h2h(
-        ANCHOR, CAND, ANCHOR, n_deals_per_mode=4, n_boot=20, lead_ckpt=CAND, workers=2
+        anchor, cand, anchor, n_deals_per_mode=4, n_boot=20, lead_ckpt=cand, workers=2
     )
     assert np.isfinite(res["edge"]) and np.isfinite(res["se"])

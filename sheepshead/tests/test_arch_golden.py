@@ -27,6 +27,7 @@ from sheepshead.devtools.capture_arch_goldens import (
     structure_record,
 )
 from sheepshead.game import ACTIONS, Game
+from sheepshead.tests.model_files import model_file
 
 _STRUCTURE = load_structure()
 _REWRITE = "uv run python -m sheepshead.devtools.capture_arch_goldens --write-structure"
@@ -132,25 +133,9 @@ class TestCheckpointPickleSafety:
             ckpt = torch.load(path, map_location="cpu", weights_only=True)
             assert ckpt["arch"] == "perceiver-shared-v2"
 
-    @pytest.mark.skipif(
-        not os.path.exists(
-            os.path.join(
-                os.path.dirname(
-                    os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-                ),
-                "models/pfsp-swish-30m.pt",
-            )
-        ),
-        reason="legacy checkpoint not present",
-    )
     def test_legacy_30m_checkpoint_loads_weights_only(self):
-        root = os.path.dirname(
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        )
         ckpt = torch.load(
-            os.path.join(root, "models/pfsp-swish-30m.pt"),
-            map_location="cpu",
-            weights_only=True,
+            model_file("pfsp-swish-30m"), map_location="cpu", weights_only=True
         )
         assert "encoder_state_dict" in ckpt
 

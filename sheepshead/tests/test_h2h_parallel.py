@@ -1,26 +1,21 @@
 """h2h_duplicate's sharded evaluation must be bit-identical to the serial
 loop (CE_Teacher_Design §20.13: 8000-deal certs are the standard read).
-Needs two real checkpoints; skipped when they are absent (CI)."""
+The first test plays two real checkpoints from the model manifest."""
 
 from __future__ import annotations
-
-import os
 
 import numpy as np
 import pytest
 
 from sheepshead.eval.league_progress_eval import h2h_duplicate
-
-CAND = "runs/policy_iteration_202609/iter11/distill_epoch7.pt"
-ANCHOR = "runs/league_retention_pg/checkpoints/pfsp_perceiver-shared-v2_checkpoint_8000000.pt"
+from sheepshead.tests.model_files import model_file
 
 
 @pytest.mark.slow
 def test_parallel_h2h_matches_serial_bitwise():
-    if not (os.path.exists(CAND) and os.path.exists(ANCHOR)):
-        pytest.skip("real checkpoints not available")
-    serial = h2h_duplicate(CAND, ANCHOR, n_deals_per_mode=12, n_boot=50, workers=1)
-    par = h2h_duplicate(CAND, ANCHOR, n_deals_per_mode=12, n_boot=50, workers=4)
+    cand, anchor = model_file("v2-iter11-p1"), model_file("v2-league-8m")
+    serial = h2h_duplicate(cand, anchor, n_deals_per_mode=12, n_boot=50, workers=1)
+    par = h2h_duplicate(cand, anchor, n_deals_per_mode=12, n_boot=50, workers=4)
     for m in range(2):
         assert np.array_equal(
             np.array(serial["per_deal"][m]), np.array(par["per_deal"][m])

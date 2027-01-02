@@ -111,6 +111,11 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --extra dev
+      # The checkpoints its tests load (sheepshead/tests/model_files.py);
+      # one missing here fails its test rather than skipping it.
+      - run: >-
+          uv run python -m sheepshead.eval.fetch_models
+          --key pfsp-swish-30m --key v2-iter11-p1 --key v2-league-8m
       - run: uv run pytest sheepshead/tests -q -m "not core_agent"
 
   # Weight-init, forward-output and ISMCTS bit identity of this push (or PR)
