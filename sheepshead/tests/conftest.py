@@ -7,11 +7,12 @@ live in app/server/tests and run against the FastAPI app.
 Conventions:
   * Long-running files carry a module-level ``pytestmark = pytest.mark.slow``
     (registered in pyproject.toml); ``-m "not slow"`` gives a fast local run.
-  * ``shipped`` is not written by hand: the hook below marks every test
-    whose file reaches only the layers the app ships (core and agent),
-    directly or through the test helpers it imports. ``-m shipped`` is the
-    suite deploys wait on; ``-m "not shipped"`` covers the training
-    pipeline, which never reaches the image.
+  * ``core_agent`` is not written by hand: the hook below marks every
+    test whose file reaches only core and agent, the layers the app may
+    import, directly or through the test helpers it imports.
+    ``-m core_agent`` is the part of this suite deploys wait on;
+    ``-m "not core_agent"`` covers the model-building pipeline, which
+    never reaches the image.
   * Shared game-driving helpers live in ``sheepshead.tests.game_test_utils``.
   * The structural architecture fixture is ``fixtures/arch_structure.json``
     (``sheepshead.devtools.capture_arch_goldens --write-structure``); bit
@@ -23,15 +24,15 @@ from pathlib import Path
 
 import pytest
 
-from sheepshead.tests.layering import ships
+from sheepshead.tests.layering import within_core_and_agent
 
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    """Mark ``shipped`` before ``-m`` selects on it."""
+    """Mark ``core_agent`` before ``-m`` selects on it."""
     verdicts: dict[Path, bool] = {}
     for item in items:
         if item.path not in verdicts:
-            verdicts[item.path] = ships(item.path)
+            verdicts[item.path] = within_core_and_agent(item.path)
         if verdicts[item.path]:
-            item.add_marker(pytest.mark.shipped)
+            item.add_marker(pytest.mark.core_agent)

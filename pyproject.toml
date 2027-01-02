@@ -89,7 +89,7 @@ faulthandler_timeout = 480
 testpaths = ["sheepshead/tests", "app/server/tests"]
 markers = [
     "slow: long-running training/architecture tests; deselect with -m 'not slow'",
-    "shipped: derived in sheepshead/tests/conftest.py, not written by hand: the test's imports stay within the layers the app ships (core, agent)",
+    "core_agent: derived in sheepshead/tests/conftest.py, not written by hand: the test's imports stay within core and agent, the layers the app may import",
 ]
 
 # Linux (CI, Docker) gets CPU-only torch wheels: the CUDA distribution is

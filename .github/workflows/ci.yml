@@ -83,11 +83,12 @@ jobs:
       - run: uv run python app/scripts/export_openapi.py
       - run: git diff --exit-code app/web/openapi.json
 
-  # sheepshead/tests splits at the layers the app ships: `shipped` tests
-  # reach only core and agent (sheepshead/tests/conftest.py derives the
-  # marker from each test's imports) and gate the deploy; `training` covers
-  # the model-building pipeline, which never reaches the image, and does not.
-  shipped:
+  # sheepshead/tests splits at the layers the app may import: `core_agent`
+  # tests reach only core and agent (sheepshead/tests/conftest.py derives
+  # the marker from each test's imports) and gate the deploy; `training`
+  # covers the model-building pipeline, which never reaches the image, and
+  # does not.
+  training-core-agent:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -100,7 +101,7 @@ jobs:
       # The model manifest's shape (hashes, the one deploy entry and its
       # sampling, panel membership); no download.
       - run: uv run python -m sheepshead.eval.fetch_models --lint
-      - run: uv run pytest sheepshead/tests -q -m shipped
+      - run: uv run pytest sheepshead/tests -q -m core_agent
 
   training:
     runs-on: ubuntu-latest
@@ -110,7 +111,7 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --extra dev
-      - run: uv run pytest sheepshead/tests -q -m "not shipped"
+      - run: uv run pytest sheepshead/tests -q -m "not core_agent"
 
   # Weight-init, forward-output and ISMCTS bit identity of this push (or PR)
   # against the commit before it, both captured on this runner in this
@@ -214,7 +215,7 @@ jobs:
   # and the deploy leaves that service running. Built here, never on the box.
   # See notebooks/CD_Deployment_Plan_202608.md section 6.2.
   images:
-    needs: [lint, server, shipped, goldens, web, e2e]
+    needs: [lint, server, training-core-agent, goldens, web, e2e]
     if: >-
       (github.event_name == 'push'
          && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))

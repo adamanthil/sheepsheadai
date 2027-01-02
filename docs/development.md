@@ -36,7 +36,7 @@ The frontend's own settings are in `app/web/.env.example`.
 uv run pytest                                   # both Python suites
 uv run pytest sheepshead/tests                  # training suite (~2 min)
 uv run pytest sheepshead/tests -m "not slow"    # fast subset (~15 s)
-uv run pytest sheepshead/tests -m shipped       # what the app ships: core, agent (~10 s)
+uv run pytest sheepshead/tests -m core_agent    # the layers the app imports (~10 s)
 uv run pytest app/server/tests                  # server suite, no database needed
 ```
 
@@ -133,7 +133,7 @@ hooks skip when `node_modules` is missing.
 |---|---|
 | `lint` | the prek hooks over the whole tree |
 | `server` | server tests against Postgres, schema drift |
-| `shipped` | the model manifest's shape; the training suite's `shipped` tests (core and agent) |
+| `training-core-agent` | the model manifest's shape; the training suite's `core_agent` tests |
 | `training` | the rest of the training suite: the model-building pipeline |
 | `goldens` | bit-exact network and search outputs against the previous commit |
 | `web` | generated-type drift, typecheck, eslint, prettier, Vitest, build |

@@ -7,13 +7,14 @@ shared editable install is not re-pointed). The fast loop is
 `-m "not slow"`; slow-marked suites play real episodes, run real
 optimizer updates, or spawn worker pools.
 
-`conftest.py` marks `shipped` every test whose file reaches only the
-layers the app ships (core and agent), directly or through the helpers
-below; nobody writes the marker by hand. CI's `shipped` job runs
-`-m shipped` and gates the deploy; its `training` job runs
-`-m "not shipped"`, the model-building pipeline, which does not. A test
-of shipped code that imports a training helper leaves the deploy gate, so
-keep helpers a shipped test needs free of the higher layers.
+`conftest.py` marks `core_agent` every test whose file reaches only core
+and agent, the layers the app may import, directly or through the
+helpers below; nobody writes the marker by hand. CI's
+`training-core-agent` job runs `-m core_agent` and gates the deploy; its
+`training` job runs `-m "not core_agent"`, the model-building pipeline,
+which does not. A test of core or agent code that imports a higher-layer
+helper leaves the deploy gate, so keep the helpers such tests need free
+of the higher layers.
 
 ## Two tiers
 
@@ -51,7 +52,7 @@ keep helpers a shipped test needs free of the higher layers.
 | --- | --- |
 | `seeding.py` | `seed_all` (Python, numpy and torch at once; imports nothing from the package) |
 | `ppo_test_helpers.py` | seeded self-play `play_episodes`, `prepare_minibatch_inputs` (the `update()` preprocessing mirror) |
-| `layering.py` | the package's import layers, read from the source: shared by `test_import_layering.py` and the `shipped` marker |
+| `layering.py` | the package's import layers, read from the source: shared by `test_import_layering.py` and the `core_agent` marker |
 | `game_test_utils.py` | `make_game` from fixed hands, `act` / `run_script` by action name, `sole_actor` |
 | `distill_test_helpers.py` | `fresh_agent` (recall arch), `ScriptedCommittee` (deterministic ISMCTS stand-in), `worker_state` / `generate_game` for the corpus generator |
 | `ismcts_test_helpers.py` | default `fresh_agent`, `drive_to_second_bury` deal driver |
@@ -68,7 +69,7 @@ share lives here, under a public name.
 | `test_architectures.py` / `test_bilinear_pointer.py` | Registry architectures: shapes, forward smoke, param groups; the bilinear play pointer |
 | `test_recall_architecture.py` | `perceiver-recall` and the observation contract: recall keys, `observation_for` merge rule, loud failures |
 | `test_arch_golden.py` | Registry consistency + structural goldens + legacy checkpoint shim |
-| `test_import_layering.py` | Package import layering: each package imports only its own rank or below (core < agent < search < rl < eval < training), research/devtools are leaves, the app imports only core and agent; the `shipped` marker follows test helpers |
+| `test_import_layering.py` | Package import layering: each package imports only its own rank or below (core < agent < search < rl < eval < training), research/devtools are leaves, the app imports only core and agent; the `core_agent` marker follows test helpers |
 | `test_check_goldens.py` | Planning logic of the bit-exact gate: watched paths, trailer parsing, comparison segments |
 | `test_search_encode_path.py` | Encoder split and the opt-in compiled encoder |
 | `test_oracle_critic.py` / `test_oracle_aux_heads.py` / `test_oracle_init_guard.py` | Privileged-critic mode: oracle encoding, dual GAE, aux heads, deal-seeded games, `--oracle-init` guard |

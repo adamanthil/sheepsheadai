@@ -13,7 +13,7 @@ from sheepshead.tests.layering import (
     RANKS,
     imports,
     layer,
-    ships,
+    within_core_and_agent,
 )
 
 APP = PACKAGE.parent / "app"
@@ -78,8 +78,8 @@ def test_package_never_imports_the_app():
     assert found == []
 
 
-def test_shipped_follows_the_test_helpers_a_test_imports(tmp_path):
-    """conftest marks a test ``shipped`` from every layer it reaches,
+def test_core_agent_follows_the_test_helpers_a_test_imports(tmp_path):
+    """conftest marks a test ``core_agent`` from every layer it reaches,
     through the test helpers it imports as well as directly."""
     cases = {
         "from sheepshead.agent.ppo import PPOAgent\n": True,
@@ -88,7 +88,7 @@ def test_shipped_follows_the_test_helpers_a_test_imports(tmp_path):
         "def f():\n    from sheepshead.training import league\n": False,
         "import sheepshead.research\n": False,
     }
-    for i, (source, shipped) in enumerate(cases.items()):
+    for i, (source, within) in enumerate(cases.items()):
         path = tmp_path / f"test_case{i}.py"
         path.write_text(source)
-        assert ships(path) is shipped, source
+        assert within_core_and_agent(path) is within, source

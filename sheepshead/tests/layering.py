@@ -1,6 +1,7 @@
 """The sheepshead package's import layers, read from the source. Shared by
 test_import_layering, which checks the layering, and conftest, which marks
-``shipped`` the tests whose imports stay within the layers the app ships.
+``core_agent`` the tests whose imports stay within core and agent, the
+layers the app may import.
 
 Each package is one layer and imports only from its own layer or below:
 
@@ -94,8 +95,9 @@ def reached_layers(path: Path) -> set[str]:
     return layers
 
 
-def ships(path: Path) -> bool:
-    """Whether a test file reaches only the layers the app ships."""
+def within_core_and_agent(path: Path) -> bool:
+    """Whether a test file reaches only core and agent, the layers the app
+    may import."""
     return all(
         RANKS.get(name, len(RANKS)) <= APP_MAX_RANK for name in reached_layers(path)
     )
