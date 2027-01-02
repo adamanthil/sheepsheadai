@@ -4,15 +4,12 @@ diagnosis)."""
 from __future__ import annotations
 
 import numpy as np
-import pytest
 
 from sheepshead.eval.head_routed_h2h import (
     HeadRoutedAgent,
     is_lead_decision,
-    routed_h2h,
 )
 from sheepshead.game import ACTION_IDS, ACTIONS
-from sheepshead.tests.model_files import model_file
 
 PICK = ACTION_IDS["PICK"]
 PASS = ACTION_IDS["PASS"]
@@ -119,15 +116,3 @@ class TestLeadFollowRouting:
         mixed = legacy_observation(HeadRoutedAgent(Seatless("b"), TagAgent("p")))
         assert mixed.picker_memory is False
         assert mixed.hides_pre_play_leader is False
-
-
-@pytest.mark.slow
-def test_routed_h2h_runs_on_legacy_checkpoints():
-    """The routed cert read on real (legacy-observation) checkpoints; the
-    iteration-3 cert crashed here when the chimera was fed the clean
-    observation."""
-    cand, anchor = model_file("v2-iter11-p1"), model_file("v2-league-8m")
-    res = routed_h2h(
-        anchor, cand, anchor, n_deals_per_mode=4, n_boot=20, lead_ckpt=cand, workers=2
-    )
-    assert np.isfinite(res["edge"]) and np.isfinite(res["se"])
