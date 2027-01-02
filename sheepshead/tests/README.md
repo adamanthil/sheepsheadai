@@ -55,6 +55,7 @@ of the higher layers.
 | `seeding.py` | `seed_all` (Python, numpy and torch at once; imports nothing from the package) |
 | `ppo_test_helpers.py` | seeded self-play `play_episodes`, `prepare_minibatch_inputs` (the `update()` preprocessing mirror) |
 | `model_files.py` | `model_file(key)`: a manifest checkpoint's path; skips when it is not fetched, fails in CI |
+| `program_test_helpers.py` | the orchestrator's doubles: `make_program` / `make_gated_program` in a scratch directory, `FakeStages` for an update's steps, `earlier_updates`, `touch` |
 | `layering.py` | the package's import layers, read from the source: shared by `test_import_layering.py` and the `core_agent` marker |
 | `game_test_utils.py` | `make_game` from fixed hands, `act` / `run_script` by action name, `sole_actor`, `decision_row`, a seeded `play_random_game` |
 | `scenario_deals.py` | the hand-verified scenarios' fixed deals and trick scripts, `play_trick`, `scenario_a_after_the_bury` |
