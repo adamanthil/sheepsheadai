@@ -9,7 +9,6 @@ and is checked commit-against-commit by ``sheepshead.devtools.check_goldens``
 """
 
 import os
-import tempfile
 
 import pytest
 import torch
@@ -81,56 +80,53 @@ class TestLegacyValueTrunkShim:
     PPOAgent.load (critic strict=False + value_trunk -> critic_adapter
     aliasing) so refactors of the load path cannot silently change it."""
 
-    def test_legacy_checkpoint_aliases_value_trunk(self):
+    def test_legacy_checkpoint_aliases_value_trunk(self, tmp_path):
         agent = PPOAgent(len(ACTIONS))
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "legacy.pt")
-            agent.save(path)
-            ckpt = torch.load(path, map_location="cpu")
-            ckpt["critic_state_dict"] = {
-                k: v
-                for k, v in ckpt["critic_state_dict"].items()
-                if not k.startswith("value_trunk")
-            }
-            torch.save(ckpt, path)
+        path = os.path.join(tmp_path, "legacy.pt")
+        agent.save(path)
+        ckpt = torch.load(path, map_location="cpu")
+        ckpt["critic_state_dict"] = {
+            k: v
+            for k, v in ckpt["critic_state_dict"].items()
+            if not k.startswith("value_trunk")
+        }
+        torch.save(ckpt, path)
 
-            loaded = PPOAgent(len(ACTIONS))
-            loaded.load(path)
-            assert loaded.critic.value_trunk is loaded.critic.critic_adapter
+        loaded = PPOAgent(len(ACTIONS))
+        loaded.load(path)
+        assert loaded.critic.value_trunk is loaded.critic.critic_adapter
 
-            # The value path must route through the trained adapter exactly.
-            game = Game(seed=126)
-            enc_out = loaded.encoder.encode_batch(
-                [observation_for(game.players[0], loaded)]
+        # The value path must route through the trained adapter exactly.
+        game = Game(seed=126)
+        enc_out = loaded.encoder.encode_batch(
+            [observation_for(game.players[0], loaded)]
+        )
+        with torch.no_grad():
+            value = loaded.critic(enc_out)
+            expected = loaded.critic.value_head(
+                loaded.critic.critic_adapter(enc_out["features"])
             )
-            with torch.no_grad():
-                value = loaded.critic(enc_out)
-                expected = loaded.critic.value_head(
-                    loaded.critic.critic_adapter(enc_out["features"])
-                )
-            assert torch.equal(value, expected)
+        assert torch.equal(value, expected)
 
-    def test_modern_checkpoint_keeps_trunk_distinct(self):
+    def test_modern_checkpoint_keeps_trunk_distinct(self, tmp_path):
         agent = PPOAgent(len(ACTIONS))
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "modern.pt")
-            agent.save(path)
-            loaded = PPOAgent(len(ACTIONS))
-            loaded.load(path)
-            assert loaded.critic.value_trunk is not loaded.critic.critic_adapter
+        path = os.path.join(tmp_path, "modern.pt")
+        agent.save(path)
+        loaded = PPOAgent(len(ACTIONS))
+        loaded.load(path)
+        assert loaded.critic.value_trunk is not loaded.critic.critic_adapter
 
 
 class TestCheckpointPickleSafety:
     """Checkpoints must contain only state_dicts and plain metadata — no
     pickled class paths — so classes can move between modules freely."""
 
-    def test_fresh_save_loads_weights_only(self):
+    def test_fresh_save_loads_weights_only(self, tmp_path):
         agent = PPOAgent(len(ACTIONS), arch="perceiver-shared-v2")
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "ckpt.pt")
-            agent.save(path)
-            ckpt = torch.load(path, map_location="cpu", weights_only=True)
-            assert ckpt["arch"] == "perceiver-shared-v2"
+        path = os.path.join(tmp_path, "ckpt.pt")
+        agent.save(path)
+        ckpt = torch.load(path, map_location="cpu", weights_only=True)
+        assert ckpt["arch"] == "perceiver-shared-v2"
 
     def test_legacy_30m_checkpoint_loads_weights_only(self):
         ckpt = torch.load(

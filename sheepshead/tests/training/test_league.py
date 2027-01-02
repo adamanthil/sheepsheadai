@@ -1,8 +1,7 @@
 """League roster / sampling / rating tests."""
 
+import os
 import random
-import shutil
-import tempfile
 
 import pytest
 import torch
@@ -32,11 +31,9 @@ def _member(league: League, member_id: str) -> LeagueMember:
 
 
 class TestLeagueRoster:
-    def setup_method(self, method):
-        self.dir = tempfile.mkdtemp(prefix="league_test_")
-
-    def teardown_method(self, method):
-        shutil.rmtree(self.dir, ignore_errors=True)
+    @pytest.fixture(autouse=True)
+    def _dir(self, tmp_path):
+        self.dir = str(tmp_path)
 
     def test_roundtrip_persistence(self):
         league = League(self.dir)
@@ -150,15 +147,13 @@ class TestLeagueRoster:
 
 
 class TestSampling:
-    def setup_method(self, method):
-        self.dir = tempfile.mkdtemp(prefix="league_test_")
+    @pytest.fixture(autouse=True)
+    def _league(self, tmp_path):
+        self.dir = str(tmp_path)
         self.league = League(self.dir, LeagueConfig(self_play_share=0.15))
         for i in range(6):
             self.league.add_member(_agent(i), ROLE_PAST_MAIN, training_episodes=i)
         self.league.add_member(_agent(50), ROLE_HOF_ANCHOR, training_episodes=0)
-
-    def teardown_method(self, method):
-        shutil.rmtree(self.dir, ignore_errors=True)
 
     def test_mixture_shares(self):
         rng = random.Random(1)
@@ -185,7 +180,7 @@ class TestSampling:
         assert hof_frac > 0.05 * 0.85
 
     def test_empty_league_is_pure_self_play(self):
-        empty = League(tempfile.mkdtemp(prefix="league_empty_"))
+        empty = League(os.path.join(self.dir, "empty"))
         rng = random.Random(4)
         for _ in range(50):
             assert empty.sample_table(PARTNER_BY_JD, rng) == [SELF_PLAY] * 4
@@ -200,8 +195,9 @@ class TestSampling:
 
 
 class TestRatings:
-    def setup_method(self, method):
-        self.dir = tempfile.mkdtemp(prefix="league_test_")
+    @pytest.fixture(autouse=True)
+    def _league(self, tmp_path):
+        self.dir = str(tmp_path)
         self.league = League(self.dir)
         self.ids = [
             self.league.add_member(_agent(i), ROLE_PAST_MAIN, training_episodes=i)
@@ -210,9 +206,6 @@ class TestRatings:
         self.opps = {
             pos: _member(self.league, mid) for pos, mid in zip([2, 3, 4, 5], self.ids)
         }
-
-    def teardown_method(self, method):
-        shutil.rmtree(self.dir, ignore_errors=True)
 
     def test_team_update_and_ema_direction(self):
         tr = self.league.rating_model.rating()

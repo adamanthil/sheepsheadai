@@ -9,9 +9,9 @@ league_worker_init would.
 """
 
 import os
-import tempfile
 from types import SimpleNamespace
 
+import pytest
 import torch
 
 from sheepshead.agent.ppo import PPOAgent
@@ -40,13 +40,9 @@ def _make_ctx(run_dir: str, agent: PPOAgent) -> SimpleNamespace:
 
 
 class TestPublishWeights:
-    def setup_method(self, method):
-        self.dir = tempfile.mkdtemp(prefix="publish_weights_")
-
-    def teardown_method(self, method):
-        import shutil
-
-        shutil.rmtree(self.dir, ignore_errors=True)
+    @pytest.fixture(autouse=True)
+    def _dir(self, tmp_path):
+        self.dir = str(tmp_path)
 
     def test_writes_versioned_file_atomically_and_loadable(self):
         agent = PPOAgent(len(ACTIONS), arch=ARCH)
@@ -108,14 +104,11 @@ class TestPublishWeights:
 
 
 class TestWorkerReload:
-    def setup_method(self, method):
-        self.dir = tempfile.mkdtemp(prefix="publish_weights_worker_")
+    @pytest.fixture(autouse=True)
+    def _dir(self, tmp_path):
+        self.dir = str(tmp_path)
         WORKER_STATE.clear()
-
-    def teardown_method(self, method):
-        import shutil
-
-        shutil.rmtree(self.dir, ignore_errors=True)
+        yield
         WORKER_STATE.clear()
 
     def _seed_worker(self, agent: PPOAgent, version: int, base: str) -> None:

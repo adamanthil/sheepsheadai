@@ -11,8 +11,6 @@ import dataclasses
 import glob
 import os
 import random
-import shutil
-import tempfile
 
 import pytest
 import torch
@@ -48,13 +46,11 @@ def _args(phase: str, run_name: str, **overrides) -> TrainArgs:
 
 
 class TestRunPhase:
-    def setup_method(self, method):
-        self.dir = tempfile.mkdtemp(prefix="phase_smoke_")
+    @pytest.fixture(autouse=True)
+    def _dirs(self, tmp_path):
+        self.dir = str(tmp_path)
         self.ckpt_dir = os.path.join(self.dir, "checkpoints")
         os.makedirs(self.ckpt_dir)
-
-    def teardown_method(self, method):
-        shutil.rmtree(self.dir, ignore_errors=True)
 
     def _agent(self, phase: str, arch: str = "perceiver-recall") -> PPOAgent:
         random.seed(3)
@@ -139,13 +135,11 @@ class TestRunPhase:
 class TestPhaseWiring:
     """Behaviors the program smoke caught during the build, pinned."""
 
-    def setup_method(self, method):
-        self.dir = tempfile.mkdtemp(prefix="phase_wiring_")
+    @pytest.fixture(autouse=True)
+    def _dirs(self, tmp_path):
+        self.dir = str(tmp_path)
         self.ckpt_dir = os.path.join(self.dir, "checkpoints")
         os.makedirs(self.ckpt_dir)
-
-    def teardown_method(self, method):
-        shutil.rmtree(self.dir, ignore_errors=True)
 
     def test_controller_sidecar_exists_from_attach(self):
         """The orchestrator edits the controller sidecar at generation

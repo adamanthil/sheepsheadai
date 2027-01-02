@@ -332,10 +332,9 @@ class TestGradientIsolation:
 
 
 class TestOracleCheckpoints:
-    def setup_method(self, method):
-        import tempfile
-
-        self.dir = tempfile.mkdtemp(prefix="oracle_ckpt_test_")
+    @pytest.fixture(autouse=True)
+    def _dir(self, tmp_path):
+        self.dir = str(tmp_path)
 
     def test_roundtrips(self):
         import torch

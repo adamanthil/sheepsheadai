@@ -11,7 +11,6 @@ encoder; and the perceiver-family encoders.
 import dataclasses
 import os
 import random
-import tempfile
 from types import SimpleNamespace
 from typing import cast
 
@@ -173,65 +172,60 @@ class TestFullArchUnchanged:
 
 
 class TestCheckpointArchMetadata:
-    def _roundtrip(self, arch: str):
+    def _roundtrip(self, arch: str, tmp_path):
         _seed_all(5)
         agent = PPOAgent(len(ACTIONS), arch=arch)
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "ckpt.pt")
-            agent.save(path)
-            ckpt = torch.load(path, map_location="cpu")
-            assert ckpt["arch"] == arch
-            loaded = ppo.load_agent(path)
-            assert loaded.arch_name == arch
-            for k, v in agent.encoder.state_dict().items():
-                assert torch.equal(v, loaded.encoder.state_dict()[k])
+        path = os.path.join(tmp_path, "ckpt.pt")
+        agent.save(path)
+        ckpt = torch.load(path, map_location="cpu")
+        assert ckpt["arch"] == arch
+        loaded = ppo.load_agent(path)
+        assert loaded.arch_name == arch
+        for k, v in agent.encoder.state_dict().items():
+            assert torch.equal(v, loaded.encoder.state_dict()[k])
 
     @pytest.mark.parametrize("arch", available_architectures())
-    def test_roundtrip_every_arch(self, arch):
-        self._roundtrip(arch)
+    def test_roundtrip_every_arch(self, arch, tmp_path):
+        self._roundtrip(arch, tmp_path)
 
-    def test_arch_mismatch_fails_loudly(self):
+    def test_arch_mismatch_fails_loudly(self, tmp_path):
         agent = PPOAgent(len(ACTIONS), arch="perceiver-shared-v2")
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "ckpt.pt")
-            agent.save(path)
-            full_agent = PPOAgent(len(ACTIONS))
-            with pytest.raises(ValueError) as ctx:
-                full_agent.load(path)
-            assert "perceiver-shared-v2" in str(ctx.value)
+        path = os.path.join(tmp_path, "ckpt.pt")
+        agent.save(path)
+        full_agent = PPOAgent(len(ACTIONS))
+        with pytest.raises(ValueError) as ctx:
+            full_agent.load(path)
+        assert "perceiver-shared-v2" in str(ctx.value)
 
-    def test_legacy_checkpoint_defaults_to_full(self):
+    def test_legacy_checkpoint_defaults_to_full(self, tmp_path):
         agent = PPOAgent(len(ACTIONS))
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "ckpt.pt")
-            agent.save(path)
-            ckpt = torch.load(path, map_location="cpu")
-            del ckpt["arch"]  # simulate a pre-registry checkpoint
-            torch.save(ckpt, path)
-            # Loads fine into a full agent (and via load_agent)...
-            PPOAgent(len(ACTIONS)).load(path)
-            assert ppo.load_agent(path).arch_name == "full"
+        path = os.path.join(tmp_path, "ckpt.pt")
+        agent.save(path)
+        ckpt = torch.load(path, map_location="cpu")
+        del ckpt["arch"]  # simulate a pre-registry checkpoint
+        torch.save(ckpt, path)
+        # Loads fine into a full agent (and via load_agent)...
+        PPOAgent(len(ACTIONS)).load(path)
+        assert ppo.load_agent(path).arch_name == "full"
 
-    def test_gamma_roundtrips_through_checkpoint(self):
+    def test_gamma_roundtrips_through_checkpoint(self, tmp_path):
         agent = PPOAgent(len(ACTIONS))
         agent.gamma = 1.0  # trainer-style runtime override
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "ckpt.pt")
-            agent.save(path)
-            assert ppo.load_agent(path).gamma == 1.0
+        path = os.path.join(tmp_path, "ckpt.pt")
+        agent.save(path)
+        assert ppo.load_agent(path).gamma == 1.0
 
-    def test_pre_gamma_checkpoint_keeps_historical_default(self):
+    def test_pre_gamma_checkpoint_keeps_historical_default(self, tmp_path):
         agent = PPOAgent(len(ACTIONS))
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "ckpt.pt")
-            agent.save(path)
-            ckpt = torch.load(path, map_location="cpu")
-            del ckpt["gamma"]  # simulate a pre-persistence checkpoint
-            torch.save(ckpt, path)
-            assert ppo.load_agent(path).gamma == 0.99
-            # ...but not into a different arch.
-            with pytest.raises(ValueError):
-                PPOAgent(len(ACTIONS), arch="perceiver-shared-v2").load(path)
+        path = os.path.join(tmp_path, "ckpt.pt")
+        agent.save(path)
+        ckpt = torch.load(path, map_location="cpu")
+        del ckpt["gamma"]  # simulate a pre-persistence checkpoint
+        torch.save(ckpt, path)
+        assert ppo.load_agent(path).gamma == 0.99
+        # ...but not into a different arch.
+        with pytest.raises(ValueError):
+            PPOAgent(len(ACTIONS), arch="perceiver-shared-v2").load(path)
 
 
 class TestLegacyValueTrunkShim:
@@ -251,74 +245,69 @@ class TestLegacyValueTrunkShim:
         }
         torch.save(ckpt, path)
 
-    def test_legacy_load_resave_roundtrip(self):
+    def test_legacy_load_resave_roundtrip(self, tmp_path):
         _seed_all(11)
         agent = PPOAgent(len(ACTIONS))
-        with tempfile.TemporaryDirectory() as d:
-            legacy = os.path.join(d, "legacy.pt")
-            self._save_legacy(agent, legacy)
-            first = ppo.load_agent(legacy)
-            assert first.critic.value_trunk is first.critic.critic_adapter
+        legacy = os.path.join(tmp_path, "legacy.pt")
+        self._save_legacy(agent, legacy)
+        first = ppo.load_agent(legacy)
+        assert first.critic.value_trunk is first.critic.critic_adapter
 
-            # Re-save the shimmed agent (the league seeding path): the save
-            # must strip the aliased value_trunk.* duplicates...
-            resaved = os.path.join(d, "resaved.pt")
-            first.save(resaved)
-            ckpt = torch.load(resaved, map_location="cpu")
-            assert not any(
-                k.startswith("value_trunk") for k in ckpt["critic_state_dict"]
-            )
-            # ...and the reload must shim again, with the trained weights.
-            second = ppo.load_agent(resaved)
-            assert second.critic.value_trunk is second.critic.critic_adapter
-            want = first.critic.critic_adapter.state_dict()
-            got = second.critic.value_trunk.state_dict()
-            for k, v in want.items():
-                assert torch.equal(v, got[k]), k
+        # Re-save the shimmed agent (the league seeding path): the save
+        # must strip the aliased value_trunk.* duplicates...
+        resaved = os.path.join(tmp_path, "resaved.pt")
+        first.save(resaved)
+        ckpt = torch.load(resaved, map_location="cpu")
+        assert not any(k.startswith("value_trunk") for k in ckpt["critic_state_dict"])
+        # ...and the reload must shim again, with the trained weights.
+        second = ppo.load_agent(resaved)
+        assert second.critic.value_trunk is second.critic.critic_adapter
+        want = first.critic.critic_adapter.state_dict()
+        got = second.critic.value_trunk.state_dict()
+        for k, v in want.items():
+            assert torch.equal(v, got[k]), k
 
-    def test_preexisting_aliased_resave_loads(self):
+    def test_preexisting_aliased_resave_loads(self, tmp_path):
         # The on-disk signature this shim extension fixes: value_trunk.*
         # present as a shallow tensor-equal copy of critic_adapter.* (written
         # by a save() that predates the strip).
         _seed_all(12)
         agent = PPOAgent(len(ACTIONS))
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "aliased.pt")
-            agent.save(path)
-            ckpt = torch.load(path, map_location="cpu")
-            cs = {
-                k: v
-                for k, v in ckpt["critic_state_dict"].items()
-                if not k.startswith("value_trunk")
-            }
-            for k, v in list(cs.items()):
-                if k.startswith("critic_adapter."):
-                    cs["value_trunk." + k[len("critic_adapter.") :]] = v.clone()
-            ckpt["critic_state_dict"] = cs
-            torch.save(ckpt, path)
+        path = os.path.join(tmp_path, "aliased.pt")
+        agent.save(path)
+        ckpt = torch.load(path, map_location="cpu")
+        cs = {
+            k: v
+            for k, v in ckpt["critic_state_dict"].items()
+            if not k.startswith("value_trunk")
+        }
+        for k, v in list(cs.items()):
+            if k.startswith("critic_adapter."):
+                cs["value_trunk." + k[len("critic_adapter.") :]] = v.clone()
+        ckpt["critic_state_dict"] = cs
+        torch.save(ckpt, path)
 
-            loaded = ppo.load_agent(path)
-            assert loaded.critic.value_trunk is loaded.critic.critic_adapter
-            want = agent.critic.critic_adapter.state_dict()
-            got = loaded.critic.value_trunk.state_dict()
-            for k, v in want.items():
-                assert torch.equal(v, got[k]), k
+        loaded = ppo.load_agent(path)
+        assert loaded.critic.value_trunk is loaded.critic.critic_adapter
+        want = agent.critic.critic_adapter.state_dict()
+        got = loaded.critic.value_trunk.state_dict()
+        for k, v in want.items():
+            assert torch.equal(v, got[k]), k
 
-    def test_truncated_deep_trunk_does_not_shim(self):
+    def test_truncated_deep_trunk_does_not_shim(self, tmp_path):
         # A real deep-trunk checkpoint missing only its deep layer is NOT the
         # legacy signature (value_trunk.0/1 differ from critic_adapter.*):
         # the shim must not silently alias it.
         _seed_all(13)
         agent = PPOAgent(len(ACTIONS))
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "truncated.pt")
-            agent.save(path)
-            ckpt = torch.load(path, map_location="cpu")
-            for k in ("value_trunk.3.weight", "value_trunk.3.bias"):
-                del ckpt["critic_state_dict"][k]
-            torch.save(ckpt, path)
-            loaded = ppo.load_agent(path)
-            assert loaded.critic.value_trunk is not loaded.critic.critic_adapter
+        path = os.path.join(tmp_path, "truncated.pt")
+        agent.save(path)
+        ckpt = torch.load(path, map_location="cpu")
+        for k in ("value_trunk.3.weight", "value_trunk.3.bias"):
+            del ckpt["critic_state_dict"][k]
+        torch.save(ckpt, path)
+        loaded = ppo.load_agent(path)
+        assert loaded.critic.value_trunk is not loaded.critic.critic_adapter
 
 
 class TestNoAuxCritic:
