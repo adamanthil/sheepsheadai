@@ -3,13 +3,13 @@ was checked against the audit's classifier (runs/label_audit_202612/
 label_audit.py) on 48,000 of C1's play rows: identical in every class."""
 
 from sheepshead.game import PARTNER_BY_JD
-from sheepshead.tests.game_test_utils import make_game, run_script
-from sheepshead.tests.test_game_scenarios import (
+from sheepshead.tests.core.test_game_scenarios import (
     BLIND_A,
     BLIND_K,
     HANDS_A,
     HANDS_K,
 )
+from sheepshead.tests.game_test_utils import make_game, run_script
 from sheepshead.training.void_follows import void_follow_class
 
 

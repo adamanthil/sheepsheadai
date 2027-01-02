@@ -2,7 +2,7 @@
 
 These pin the CURRENT numeric behavior of the shaping/reward functions used
 by the trainers, computed against fully deterministic games (built the same
-way as sheepshead/tests/test_game_scenarios.py, via ``make_game``). They are
+way as test_game_scenarios.py, via ``make_game``). They are
 not a statement that the shaping is "correct" Sheepshead strategy advice --
 several of the constants here are ad-hoc human-tuned nudges. If a refactor of
 training_utils.py changes one of these values, that's a behavior change to

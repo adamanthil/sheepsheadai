@@ -20,10 +20,10 @@ from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, PARTNER_BY_JD
 from sheepshead.rl.pfsp_runtime import play_population_game
 from sheepshead.search.ismcts import ISMCTSConfig, ISMCTSTeacher
 from sheepshead.search.oracle_streams import OracleStreams
+from sheepshead.tests.core.test_card_locations import play_random_game
 from sheepshead.tests.ppo_test_helpers import play_episodes
+from sheepshead.tests.search.test_ismcts_oracle_leaves import _to_first_play_node
 from sheepshead.tests.seeding import seed_all
-from sheepshead.tests.test_card_locations import play_random_game
-from sheepshead.tests.test_ismcts_oracle_leaves import _to_first_play_node
 from sheepshead.training import pretrain_oracle
 
 pytestmark = pytest.mark.slow

@@ -7,7 +7,7 @@ spawned worker has already imported it before its initializer runs, and
 ``PPOAgent`` places its networks at construction. Anything that reads a device
 later than that is reading it too late.
 
-Compilation itself is stubbed out — ``sheepshead/tests/test_search_encode_path``
+Compilation itself is stubbed out — ``sheepshead/tests/agent/test_search_encode_path``
 covers the wrapper, and paying inductor codegen here would buy nothing.
 """
 

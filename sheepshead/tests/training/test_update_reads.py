@@ -98,7 +98,7 @@ def _void_row(game_idx=0):
     two defenders behind it. Legal plays, sorted: QH QD JS 9D KS 7S, the
     last two fail."""
     from sheepshead.tests.game_test_utils import run_script
-    from sheepshead.tests.test_void_follows import _row, _scenario_a
+    from sheepshead.tests.training.test_void_follows import _row, _scenario_a
 
     game = _scenario_a()
     run_script(game, [(1, "PLAY 8C"), (2, "PLAY AC")])

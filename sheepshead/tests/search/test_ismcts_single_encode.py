@@ -12,7 +12,7 @@ import pytest
 import torch
 
 from sheepshead.search.ismcts import ISMCTSTeacher, TreeSearch
-from sheepshead.tests.test_ismcts_oracle_leaves import (
+from sheepshead.tests.search.test_ismcts_oracle_leaves import (
     _agent,
     _config,
     _to_first_play_node,

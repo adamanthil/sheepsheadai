@@ -68,8 +68,8 @@ uv run python -m sheepshead.devtools.check_goldens
 
 A commit that changes outputs on purpose says so with a
 `Changes-Network-Outputs:` trailer. See
-[sheepshead/tests/README.md](../sheepshead/tests/README.md) for the suite map
-and the trailer format.
+[sheepshead/tests/README.md](../sheepshead/tests/README.md) for the suite's
+layout and the trailer format.
 
 ## Generated API types
 

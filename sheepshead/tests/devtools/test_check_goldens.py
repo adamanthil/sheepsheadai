@@ -31,7 +31,7 @@ class TestIsWatched:
         assert is_watched("sheepshead/training/policy_iteration.py")
 
     def test_tests_and_analysis_are_not(self):
-        assert not is_watched("sheepshead/tests/test_arch_golden.py")
+        assert not is_watched("sheepshead/tests/agent/test_arch_golden.py")
         assert not is_watched("sheepshead/research/leaster_scan.py")
         assert not is_watched("sheepshead/devtools/check_goldens.py")
         assert not is_watched("app/server/main.py")

@@ -14,8 +14,7 @@ from sheepshead.game import (
     Game,
     turns,
 )
-from sheepshead.tests.game_test_utils import act, make_game, run_script
-from sheepshead.tests.test_game_scenarios import (
+from sheepshead.tests.core.test_game_scenarios import (
     BLIND_A,
     BLIND_B,
     BLIND_K,
@@ -25,6 +24,7 @@ from sheepshead.tests.test_game_scenarios import (
     TRICKS_A,
     play_trick,
 )
+from sheepshead.tests.game_test_utils import act, make_game, run_script
 
 
 def _scenario_a():
