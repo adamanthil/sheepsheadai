@@ -59,7 +59,7 @@ of the higher layers.
 | `layering.py` | the package's import layers, read from the source: shared by `test_import_layering.py` and the `core_agent` marker |
 | `game_test_utils.py` | `make_game` from fixed hands, `act` / `run_script` by action name, `sole_actor`, `decision_row`, a seeded `play_random_game` |
 | `scenario_deals.py` | the hand-verified scenarios' fixed deals and trick scripts, `play_trick`, `scenario_a_after_the_bury` |
-| `distill_test_helpers.py` | `fresh_agent` (recall arch), `ScriptedCommittee` (deterministic ISMCTS stand-in), `worker_state` / `generate_game` for the corpus generator |
+| `distill_test_helpers.py` | `fresh_agent` (recall arch), `worker_state` / `generate_game` for the corpus generator, which searches with a deterministic ISMCTS stand-in |
 | `ismcts_test_helpers.py` | default `fresh_agent`, oracle-critic `seeded_agent`, `small_config`, `to_first_play_node` / `drive_to_second_bury` deal drivers |
 | `suit_renaming_helpers.py` | `rename_card` / `rename_action` under a renaming of the fail suits, for the suit-symmetry tests |
 

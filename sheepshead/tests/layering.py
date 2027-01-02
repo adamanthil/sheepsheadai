@@ -31,7 +31,7 @@ LEAVES = ("research", "devtools")
 APP_MAX_RANK = RANKS["agent"]
 
 
-def module_name(path: Path) -> str:
+def _module_name(path: Path) -> str:
     parts = path.relative_to(PACKAGE.parent).with_suffix("").parts
     if parts[-1] == "__init__":
         parts = parts[:-1]
@@ -46,7 +46,7 @@ def layer(module: str) -> str:
 
 
 MODULES = {
-    module_name(p): p
+    _module_name(p): p
     for p in PACKAGE.rglob("*.py")
     if "tests" not in p.relative_to(PACKAGE).parts
 }
@@ -72,7 +72,7 @@ def imports(path: Path) -> set[str]:
     return found
 
 
-def reached_layers(path: Path) -> set[str]:
+def _reached_layers(path: Path) -> set[str]:
     """The package layers a test file imports from, directly or through
     the test helpers and other test modules it imports."""
     layers: set[str] = set()
@@ -99,5 +99,5 @@ def within_core_and_agent(path: Path) -> bool:
     """Whether a test file reaches only core and agent, the layers the app
     may import."""
     return all(
-        RANKS.get(name, len(RANKS)) <= APP_MAX_RANK for name in reached_layers(path)
+        RANKS.get(name, len(RANKS)) <= APP_MAX_RANK for name in _reached_layers(path)
     )

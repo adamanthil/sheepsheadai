@@ -12,7 +12,7 @@ from sheepshead.training.distill_corpus import play_corpus_game, set_worker_stat
 ARCH = "perceiver-recall"
 
 
-class ScriptedCommittee:
+class _ScriptedCommittee:
     """ISMCTSTeacher stand-in: deterministic committee replicates with a
     LARGE Q spread (always material under the real shrinkage) favoring the
     lowest-id valid action. Carries the engine config the target builder
@@ -58,7 +58,7 @@ def worker_state(agent, **overrides):
         "p_max": overrides.pop("p_max", 1.0),
     }
     args.update(overrides)
-    set_worker_state(agent, ScriptedCommittee(), args)
+    set_worker_state(agent, _ScriptedCommittee(), args)
     return args
 
 
