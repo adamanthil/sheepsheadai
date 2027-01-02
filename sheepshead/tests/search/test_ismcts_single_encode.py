@@ -12,19 +12,19 @@ import pytest
 import torch
 
 from sheepshead.search.ismcts import ISMCTSTeacher, TreeSearch
-from sheepshead.tests.search.test_ismcts_oracle_leaves import (
-    _agent,
-    _config,
-    _to_first_play_node,
+from sheepshead.tests.ismcts_test_helpers import (
+    seeded_agent,
+    small_config,
+    to_first_play_node,
 )
 
 
 def _recorded_search(d_rollout, critic_mode="oracle"):
     """Run a search and return one row per encode request:
     (simulation, kind, seat, decision fingerprint, memory going in)."""
-    agent = _agent(critic_mode)
-    game, observer, forced = _to_first_play_node(agent)
-    teacher = ISMCTSTeacher(agent, _config(d_rollout=d_rollout))
+    agent = seeded_agent(critic_mode)
+    game, observer, forced = to_first_play_node(agent)
+    teacher = ISMCTSTeacher(agent, small_config(d_rollout=d_rollout))
     rows = []
 
     class Recording(TreeSearch):

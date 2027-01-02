@@ -2,10 +2,13 @@
 
 Not collected by pytest (no ``test_`` prefix). Provides fixed-deal game
 construction and a scripted-action driver so scenario tests can assert
-hand-computed expectations against fully deterministic games.
+hand-computed expectations against fully deterministic games, a seeded
+random game, and a decision's stored row.
 """
 
-from sheepshead.game import ACTION_IDS, DECK, Game
+import random
+
+from sheepshead.game import ACTION_IDS, DECK, Game, turns
 
 
 def make_game(hands, blind, **kwargs):
@@ -63,3 +66,38 @@ def sole_actor(game):
     actors = [p.position for p in game.players if p.get_valid_action_ids()]
     assert len(actors) == 1, f"expected exactly one actor, got {actors}"
     return actors[0]
+
+
+def decision_row(game, seat):
+    """What a stored decision row keeps of the position for ``seat``: its
+    observed state and the full-information oracle state."""
+    player = game.players[seat - 1]
+    return {
+        "state": player.get_state_dict(),
+        "oracle_state": player.get_oracle_state_dict(),
+    }
+
+
+def play_random_game(seed: int, mode: int, on_decision=None):
+    """A full game of uniformly random legal actions. Returns the game and
+    one oracle event stream per seat, in the dataset schema of
+    ``pretrain_oracle generate`` (``obs`` + ``is_action``): the seat's
+    decisions, with a last-trick frame after every completed trick."""
+    rng = random.Random(seed)
+    game = Game(partner_selection_mode=mode, seed=seed)
+    streams = {
+        seat: {"obs": [], "is_action": []} for seat in range(1, len(game.players) + 1)
+    }
+    for player, valid in turns(game):
+        if on_decision is not None:
+            on_decision(game, player)
+        stream = streams[player.position]
+        stream["obs"].append(player.get_oracle_state_dict())
+        stream["is_action"].append(True)
+        player.act(rng.choice(sorted(valid)))
+        if game.was_trick_just_completed and not game.is_done():
+            for seat in game.players:
+                frames = streams[seat.position]
+                frames["obs"].append(seat.get_last_trick_oracle_state_dict())
+                frames["is_action"].append(False)
+    return game, streams

@@ -13,6 +13,8 @@ from sheepshead.tests.distill_test_helpers import (
     fresh_agent,
     generate_game,
 )
+from sheepshead.tests.game_test_utils import decision_row, run_script
+from sheepshead.tests.scenario_deals import scenario_a_after_the_bury
 from sheepshead.training import update_reads as ur
 
 
@@ -97,12 +99,9 @@ def _void_row(game_idx=0):
     """Scenario A after 8C, AC: seat 3, void in clubs with trump and fail,
     two defenders behind it. Legal plays, sorted: QH QD JS 9D KS 7S, the
     last two fail."""
-    from sheepshead.tests.game_test_utils import run_script
-    from sheepshead.tests.training.test_void_follows import _row, _scenario_a
-
-    game = _scenario_a()
+    game = scenario_a_after_the_bury()
     run_script(game, [(1, "PLAY 8C"), (2, "PLAY AC")])
-    ev = _row(game, 3) | {
+    ev = decision_row(game, 3) | {
         "kind": "action",
         "valid_actions": sorted(game.players[2].get_valid_action_ids()),
         "search_target": [0.5, 0.2, 0.1, 0.1, 0.05, 0.05],

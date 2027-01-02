@@ -20,9 +20,9 @@ from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, PARTNER_BY_JD
 from sheepshead.rl.pfsp_runtime import play_population_game
 from sheepshead.search.ismcts import ISMCTSConfig, ISMCTSTeacher
 from sheepshead.search.oracle_streams import OracleStreams
-from sheepshead.tests.core.test_card_locations import play_random_game
+from sheepshead.tests.game_test_utils import play_random_game
+from sheepshead.tests.ismcts_test_helpers import to_first_play_node
 from sheepshead.tests.ppo_test_helpers import play_episodes
-from sheepshead.tests.search.test_ismcts_oracle_leaves import _to_first_play_node
 from sheepshead.tests.seeding import seed_all
 from sheepshead.training import pretrain_oracle
 
@@ -267,7 +267,7 @@ def test_a_recurrent_oracle_still_requires_every_frame():
 def test_search_evaluates_history_leaves_without_capturing_a_stream():
     seed_all(8)
     agent = PPOAgent(len(ACTIONS), critic_mode="oracle", arch=V2)
-    game, observer, forced_public = _to_first_play_node(agent)
+    game, observer, forced_public = to_first_play_node(agent)
     teacher = ISMCTSTeacher(
         agent, ISMCTSConfig(iters={h: 16 for h in ("pick", "partner", "bury", "play")})
     )

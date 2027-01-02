@@ -2,8 +2,6 @@
 card located at every decision, and the table equal to an independent
 rebuild from the hero's own event stream."""
 
-import random
-
 import numpy as np
 import pytest
 
@@ -25,37 +23,11 @@ from sheepshead.game import (
     PARTNER_BY_CALLED_ACE,
     PARTNER_BY_JD,
     UNDER_TOKEN,
-    Game,
-    turns,
 )
 from sheepshead.research.oracle_history_probe import build_card_locations
+from sheepshead.tests.game_test_utils import play_random_game
 
 GAMES_PER_MODE = 400
-
-
-def play_random_game(seed: int, mode: int, on_decision=None):
-    """A full game of uniformly random legal actions. Returns the game and
-    one oracle event stream per seat, in the dataset schema of
-    ``pretrain_oracle generate`` (``obs`` + ``is_action``): the seat's
-    decisions, with a last-trick frame after every completed trick."""
-    rng = random.Random(seed)
-    game = Game(partner_selection_mode=mode, seed=seed)
-    streams = {
-        seat: {"obs": [], "is_action": []} for seat in range(1, len(game.players) + 1)
-    }
-    for player, valid in turns(game):
-        if on_decision is not None:
-            on_decision(game, player)
-        stream = streams[player.position]
-        stream["obs"].append(player.get_oracle_state_dict())
-        stream["is_action"].append(True)
-        player.act(rng.choice(sorted(valid)))
-        if game.was_trick_just_completed and not game.is_done():
-            for seat in game.players:
-                frames = streams[seat.position]
-                frames["obs"].append(seat.get_last_trick_oracle_state_dict())
-                frames["is_action"].append(False)
-    return game, streams
 
 
 @pytest.mark.slow
