@@ -9,7 +9,6 @@ from __future__ import annotations
 import os
 import uuid
 
-import httpx2
 import pytest
 import torch
 
@@ -20,7 +19,8 @@ from server.services.persistence import reviews as reviews_db
 from server.services.persistence.review_reads import STANDING_SQL
 from server.services.persistence.sessions import create_session
 from server.services.review_bands import is_notable, standing
-from server.tests.test_hand_history import _play_hand
+from server.tests.clients import asgi_client
+from server.tests.played_hands import play_hand
 from sheepshead.agent.ppo import PPOAgent
 from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE
 
@@ -87,19 +87,13 @@ def _review_kind(decision: dict) -> str:
     return "call" if decision["kind"] == "under" else decision["kind"]
 
 
-def _client(app) -> httpx2.AsyncClient:
-    return httpx2.AsyncClient(
-        transport=httpx2.ASGITransport(app=app), base_url="http://t"
-    )
-
-
 @needs_db
 async def test_history_rows_say_where_the_review_stands(db_app, agent):
     app, pool = db_app
-    _, players = await _play_hand(pool, 0, PARTNER_BY_CALLED_ACE)
+    _, players = await play_hand(pool, 0, PARTNER_BY_CALLED_ACE)
     auth = await _verified(pool, players[1])
 
-    async with _client(app) as client:
+    async with asgi_client(app) as client:
         waiting = (await client.get("/api/account/hands", headers=auth)).json()
         await _work_queue(pool, agent, players[1])
         done = (await client.get("/api/account/hands", headers=auth)).json()
@@ -115,7 +109,7 @@ async def test_history_rows_say_where_the_review_stands(db_app, agent):
     assert review["status"] == "reviewed"
     # The row and the hand's own page band the same decisions.
     game_id = done["hands"][0]["game_id"]
-    async with _client(app) as client:
+    async with asgi_client(app) as client:
         page = (
             await client.get(f"/api/account/hands/{game_id}/review", headers=auth)
         ).json()
@@ -132,14 +126,14 @@ async def test_history_rows_say_where_the_review_stands(db_app, agent):
 @needs_db
 async def test_a_hand_review_lists_every_decision_of_the_seat(db_app, agent):
     app, pool = db_app
-    game, players = await _play_hand(pool, 0, PARTNER_BY_CALLED_ACE, ai_seats=(4, 5))
+    game, players = await play_hand(pool, 0, PARTNER_BY_CALLED_ACE, ai_seats=(4, 5))
     auth = await _verified(pool, players[2])
     await _work_queue(pool, agent, players[2])
     game_id = await pool.fetchval(
         "SELECT game_id FROM game_player WHERE player_id = $1", players[2]
     )
 
-    async with _client(app) as client:
+    async with asgi_client(app) as client:
         r = await client.get(f"/api/account/hands/{game_id}/review", headers=auth)
 
     assert r.status_code == 200, r.text
@@ -200,13 +194,13 @@ async def test_a_hand_review_lists_every_decision_of_the_seat(db_app, agent):
 @needs_db
 async def test_a_hand_waiting_for_review_has_no_decisions_yet(db_app):
     app, pool = db_app
-    _, players = await _play_hand(pool, 0, PARTNER_BY_CALLED_ACE)
+    _, players = await play_hand(pool, 0, PARTNER_BY_CALLED_ACE)
     auth = await _verified(pool, players[1])
     game_id = await pool.fetchval(
         "SELECT game_id FROM game_player WHERE player_id = $1", players[1]
     )
 
-    async with _client(app) as client:
+    async with asgi_client(app) as client:
         r = await client.get(f"/api/account/hands/{game_id}/review", headers=auth)
         other = await client.get(
             f"/api/account/hands/{uuid.uuid4()}/review", headers=auth
@@ -221,15 +215,15 @@ async def test_a_hand_waiting_for_review_has_no_decisions_yet(db_app):
 @needs_db
 async def test_someone_elses_hand_is_not_found(db_app, agent):
     app, pool = db_app
-    _, players = await _play_hand(pool, 0, PARTNER_BY_CALLED_ACE)
+    _, players = await play_hand(pool, 0, PARTNER_BY_CALLED_ACE)
     await _verified(pool, players[1])
     game_id = await pool.fetchval(
         "SELECT game_id FROM game_player WHERE player_id = $1", players[1]
     )
-    _, strangers = await _play_hand(pool, 1, PARTNER_BY_CALLED_ACE)
+    _, strangers = await play_hand(pool, 1, PARTNER_BY_CALLED_ACE)
     stranger = await _verified(pool, strangers[1])
 
-    async with _client(app) as client:
+    async with asgi_client(app) as client:
         r = await client.get(f"/api/account/hands/{game_id}/review", headers=stranger)
 
     assert r.status_code == 404
@@ -238,15 +232,13 @@ async def test_someone_elses_hand_is_not_found(db_app, agent):
 @needs_db
 async def test_review_totals_add_up_across_hands(db_app, agent):
     app, pool = db_app
-    _, players = await _play_hand(pool, 0, PARTNER_BY_CALLED_ACE)
+    _, players = await play_hand(pool, 0, PARTNER_BY_CALLED_ACE)
     for seed in (1, 6):
-        await _play_hand(
-            pool, seed, PARTNER_BY_CALLED_ACE, seat_players={1: players[1]}
-        )
+        await play_hand(pool, seed, PARTNER_BY_CALLED_ACE, seat_players={1: players[1]})
     auth = await _verified(pool, players[1])
     await _work_queue(pool, agent, players[1])
 
-    async with _client(app) as client:
+    async with asgi_client(app) as client:
         r = await client.get("/api/account/review", headers=auth)
 
     assert r.status_code == 200, r.text
@@ -289,15 +281,13 @@ async def test_review_lists_are_capped_but_their_counts_are_not(
     db_app, agent, monkeypatch
 ):
     app, pool = db_app
-    _, players = await _play_hand(pool, 0, PARTNER_BY_CALLED_ACE)
+    _, players = await play_hand(pool, 0, PARTNER_BY_CALLED_ACE)
     for seed in (1, 6, 7, 8):
-        await _play_hand(
-            pool, seed, PARTNER_BY_CALLED_ACE, seat_players={1: players[1]}
-        )
+        await play_hand(pool, seed, PARTNER_BY_CALLED_ACE, seat_players={1: players[1]})
     auth = await _verified(pool, players[1])
     await _work_queue(pool, agent, players[1])
 
-    async with _client(app) as client:
+    async with asgi_client(app) as client:
         whole = (await client.get("/api/account/review", headers=auth)).json()
         monkeypatch.setattr(review_reads, "REVIEW_LIST_SIZE", 1)
         capped = (await client.get("/api/account/review", headers=auth)).json()
@@ -341,11 +331,11 @@ async def test_stored_decisions_are_banded_as_the_engine_bands_them(db_app):
 @needs_db
 async def test_review_endpoints_need_a_confirmed_account(db_app):
     app, pool = db_app
-    _, players = await _play_hand(pool, 0, PARTNER_BY_CALLED_ACE)
+    _, players = await play_hand(pool, 0, PARTNER_BY_CALLED_ACE)
     token = await create_session(pool, players[1])
     guest = {"Authorization": f"Bearer {token}"}
 
-    async with _client(app) as client:
+    async with asgi_client(app) as client:
         totals = await client.get("/api/account/review", headers=guest)
         hand = await client.get(
             f"/api/account/hands/{uuid.uuid4()}/review", headers=guest
@@ -358,12 +348,12 @@ async def test_review_endpoints_need_a_confirmed_account(db_app):
 @needs_db
 async def test_the_queue_page_is_for_administrators_only(db_app, agent):
     app, pool = db_app
-    _, players = await _play_hand(pool, 0, PARTNER_BY_CALLED_ACE)
+    _, players = await play_hand(pool, 0, PARTNER_BY_CALLED_ACE)
     member = await _verified(pool, players[1])
     admin = await _verified(pool, players[2], admin=True)
     await _work_queue(pool, agent, players[1])
 
-    async with _client(app) as client:
+    async with asgi_client(app) as client:
         refused = await client.get("/api/admin/review-queue", headers=member)
         r = await client.get("/api/admin/review-queue", headers=admin)
 

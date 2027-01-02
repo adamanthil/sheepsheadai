@@ -6,69 +6,23 @@ Opt-in like test_api_flow: set TEST_DATABASE_URL to a migrated database.
 from __future__ import annotations
 
 import os
-import random
 import uuid
 
 import httpx2
 import pytest
 
-from server.runtime.seats import GAME_SEATS
 from server.services.persistence import history
 from server.services.persistence.game_table import ensure_game_table
-from server.services.persistence.games import fire_game_hooks
-from server.services.persistence.hand_setup import persist_started_game
 from server.services.persistence.players import ensure_player
 from server.services.persistence.sessions import create_session
-from server.services.persistence.snapshots import (
-    capture_post_state,
-    capture_pre_state,
-)
-from server.tests.table_setup import ai_table, sit
-from sheepshead.game import PARTNER_BY_CALLED_ACE, PARTNER_BY_JD, Game, turns
+from server.tests.played_hands import play_hand
+from sheepshead.game import PARTNER_BY_CALLED_ACE, PARTNER_BY_JD, Game
 
 TEST_DB = os.environ.get("TEST_DATABASE_URL", "")
 
 pytestmark = pytest.mark.skipif(
     not TEST_DB, reason="TEST_DATABASE_URL not set (needs a migrated Postgres)"
 )
-
-
-async def _play_hand(
-    pool,
-    seed: int,
-    partner_mode: int,
-    ai_seats: tuple[int, ...] = (),
-    seat_players: dict[int, uuid.UUID] | None = None,
-) -> tuple[Game, dict[int, uuid.UUID]]:
-    """Deal ``Game(seed)`` at a fresh table and play it out with uniformly
-    random legal moves (seeded), firing the persistence hooks for every
-    move. Returns the finished game and each human seat's player id.
-    ``seat_players`` seats existing players; the rest are new guests."""
-    table = ai_table(
-        str(uuid.uuid4()), f"history {seed}", rules={"partnerMode": partner_mode}
-    )
-    players: dict[int, uuid.UUID] = {}
-    for seat in GAME_SEATS:
-        if seat in ai_seats:
-            continue
-        pid = (seat_players or {}).get(seat) or uuid.uuid4()
-        await ensure_player(pool, pid, None)
-        players[seat] = pid
-        sit(table, seat, f"h{seat}", player_id=str(pid))
-    game = Game(partner_selection_mode=partner_mode, seed=seed)
-    table.game = game
-    table.status = "playing"
-    await ensure_game_table(pool, table.id, table.name, False)
-    await persist_started_game(pool, table, game)
-
-    rng = random.Random(seed)
-    for player, valid in turns(game):
-        seat = player.position
-        pre = capture_pre_state(game)
-        assert player.act(rng.choice(sorted(valid)))
-        post = capture_post_state(game)
-        await fire_game_hooks(table, pre, post, seat=seat, by_ai=seat in ai_seats)
-    return game, players
 
 
 def _engine_view(game: Game, seat: int) -> tuple[str, int, str]:
@@ -110,7 +64,7 @@ CASES = [
 @pytest.mark.parametrize(("partner_mode", "seed"), CASES)
 async def test_derived_points_match_the_engine(db_app, partner_mode, seed):
     _, pool = db_app
-    game, players = await _play_hand(pool, seed, partner_mode)
+    game, players = await play_hand(pool, seed, partner_mode)
 
     for seat, pid in players.items():
         page = await history.hand_history(pool, pid)
@@ -129,21 +83,21 @@ async def test_seeds_still_reach_their_cases(db_app):
     # Guards the CASES table: a rules change that reroutes random play
     # would otherwise quietly stop covering the rare cases.
     _, pool = db_app
-    game, _ = await _play_hand(pool, 6, PARTNER_BY_JD)
+    game, _ = await play_hand(pool, 6, PARTNER_BY_JD)
     assert game.partner == game.picker and "JD" not in game.bury
-    game, _ = await _play_hand(pool, 7, PARTNER_BY_JD)
+    game, _ = await play_hand(pool, 7, PARTNER_BY_JD)
     assert game.partner == game.picker and "JD" in game.bury
-    game, _ = await _play_hand(pool, 21, PARTNER_BY_JD)
+    game, _ = await play_hand(pool, 21, PARTNER_BY_JD)
     assert not game.is_leaster and not game.get_final_picker_points()
-    game, _ = await _play_hand(pool, 16, PARTNER_BY_CALLED_ACE)
+    game, _ = await play_hand(pool, 16, PARTNER_BY_CALLED_ACE)
     assert game.is_leaster
-    game, _ = await _play_hand(pool, 1, PARTNER_BY_CALLED_ACE)
+    game, _ = await play_hand(pool, 1, PARTNER_BY_CALLED_ACE)
     assert game.alone_called
 
 
 async def test_history_flags_counts_and_opponent_mix(db_app):
     _, pool = db_app
-    _, players = await _play_hand(pool, 0, PARTNER_BY_CALLED_ACE, ai_seats=(4, 5))
+    _, players = await play_hand(pool, 0, PARTNER_BY_CALLED_ACE, ai_seats=(4, 5))
     pid = players[1]
     await pool.execute(
         "UPDATE game_player SET ai_actions = 3, score = 2 WHERE player_id = $1", pid
@@ -225,7 +179,7 @@ async def test_history_needs_a_verified_account(db_app):
 
 async def test_history_endpoint_serves_the_callers_hands(db_app):
     app, pool = db_app
-    _, players = await _play_hand(pool, 0, PARTNER_BY_CALLED_ACE)
+    _, players = await play_hand(pool, 0, PARTNER_BY_CALLED_ACE)
     pid = players[2]
     await pool.execute(
         "INSERT INTO account (player_id, username, email, password_hash, "

@@ -15,8 +15,8 @@ import pytest
 
 from server.services.persistence.players import ensure_player
 from server.services.persistence.sessions import create_session
-from server.tests.test_hand_history import _play_hand
-from server.tests.test_review_api import _client
+from server.tests.clients import asgi_client
+from server.tests.played_hands import play_hand
 from sheepshead.game import PARTNER_BY_CALLED_ACE, PARTNER_BY_JD
 
 TEST_DB = os.environ.get("TEST_DATABASE_URL", "")
@@ -74,12 +74,12 @@ async def test_game_stats_count_new_hands_in_every_window(db_app):
     # The admin's own account, made before the snapshot; it plays nothing.
     admin = await _account(pool, uuid.uuid4(), admin=True)
 
-    async with _client(app) as client:
+    async with asgi_client(app) as client:
         before = await _stats(client, admin)
         # One person alone with the AI, called ace...
-        await _play_hand(pool, 3, PARTNER_BY_CALLED_ACE, ai_seats=(2, 3, 4, 5))
+        await play_hand(pool, 3, PARTNER_BY_CALLED_ACE, ai_seats=(2, 3, 4, 5))
         # ...and five people, one with an account, J♦.
-        _, players = await _play_hand(pool, 4, PARTNER_BY_JD)
+        _, players = await play_hand(pool, 4, PARTNER_BY_JD)
         await _account(pool, players[1])
         after = await _stats(client, admin)
 
@@ -130,12 +130,12 @@ async def test_game_stats_with_people_counts_hands_with_the_ai(db_app):
     app, pool = db_app
     admin = await _account(pool, uuid.uuid4(), admin=True)
 
-    async with _client(app) as client:
+    async with asgi_client(app) as client:
         before = await _stats(client, admin)
         # Two people and three AI seats: both people's seats count...
-        _, pair = await _play_hand(pool, 5, PARTNER_BY_CALLED_ACE, ai_seats=(3, 4, 5))
+        _, pair = await play_hand(pool, 5, PARTNER_BY_CALLED_ACE, ai_seats=(3, 4, 5))
         # ...and a hand of only people adds nothing.
-        await _play_hand(pool, 6, PARTNER_BY_CALLED_ACE)
+        await play_hand(pool, 6, PARTNER_BY_CALLED_ACE)
         after = await _stats(client, admin)
 
     scores = await pool.fetch(
@@ -163,7 +163,7 @@ async def test_game_stats_are_for_administrators_only(db_app):
     app, pool = db_app
     member = await _account(pool, uuid.uuid4())
 
-    async with _client(app) as client:
+    async with asgi_client(app) as client:
         refused = await client.get("/api/admin/game-stats", headers=member)
         anonymous = await client.get("/api/admin/game-stats")
 
