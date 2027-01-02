@@ -3,15 +3,10 @@ place, the AI standing in only where five are needed."""
 
 from __future__ import annotations
 
-import uuid
-
 import httpx2
 import pytest
-from fastapi import Request
 
-import server.runtime.deal_flow as deal_flow
 import server.runtime.dealing as dealing
-from server.api.auth import PlayerIdentity, current_player
 from server.runtime.manager import tables
 from server.runtime.models import OwnerState, Place, SitOut, Table
 from server.runtime.next_deal import pass_the_deal, seat_first_deal
@@ -33,6 +28,7 @@ from server.runtime.table_view import (
     viewer_standings,
 )
 from server.runtime.views import record_hand_result
+from server.tests.clients import as_player
 from server.tests.table_setup import ai_table, by_seat, sit, wait_for_place
 from sheepshead.game import turns
 
@@ -67,26 +63,9 @@ def _play_a_hand(table: Table) -> None:
 
 
 @pytest.fixture
-async def client(app, monkeypatch):
-    async def noop(*args, **kwargs):
-        return None
-
-    monkeypatch.setattr(deal_flow, "get_db_pool", lambda: object())
-    monkeypatch.setattr(deal_flow, "ensure_game_table", noop)
-    monkeypatch.setattr(deal_flow, "persist_started_game", noop)
-    monkeypatch.setattr(deal_flow, "schedule_ai_turns", lambda *a, **k: None)
-    monkeypatch.setattr(dealing, "build_table_agent", lambda s: object())
-
-    def fake_player(request: Request) -> PlayerIdentity:
-        return PlayerIdentity(id=uuid.UUID(request.headers["x-test-player"]))
-
-    app.dependency_overrides[current_player] = fake_player
-    try:
-        transport = httpx2.ASGITransport(app=app)
-        async with httpx2.AsyncClient(transport=transport, base_url="http://test") as c:
-            yield c
-    finally:
-        app.dependency_overrides.clear()
+def client(client, stub_deal_flow):
+    """The shared client, dealing without a database, model or AI loop."""
+    return client
 
 
 async def _post(client, table: Table, cid: str, path: str, **body) -> httpx2.Response:
@@ -94,7 +73,7 @@ async def _post(client, table: Table, cid: str, path: str, **body) -> httpx2.Res
     return await client.post(
         f"/api/tables/{table.id}/{path}",
         json={"client_id": cid, **body},
-        headers={"x-test-player": conn.player_id or ""},
+        headers=as_player(conn.player_id),
     )
 
 

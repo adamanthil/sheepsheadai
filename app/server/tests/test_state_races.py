@@ -6,17 +6,14 @@ import asyncio
 import time
 import uuid
 
-import httpx2
-from fastapi import Request
-
-from server.api.auth import PlayerIdentity, current_player
 from server.runtime.manager import prune_table_state, tables
 from server.runtime.models import ClientConn, OwnerState, Table
 from server.runtime.places import step_away
+from server.tests.clients import as_player
 from server.tests.table_setup import ai_table, sit
 
 
-async def test_concurrent_seat_grab_yields_one_winner(app):
+async def test_concurrent_seat_grab_yields_one_winner(client):
     table = Table(id="t1", name="race")
     p1, p2 = uuid.uuid4(), uuid.uuid4()
     table.clients["c1"] = ClientConn(
@@ -27,29 +24,18 @@ async def test_concurrent_seat_grab_yields_one_winner(app):
     )
     tables.tables["t1"] = table
 
-    def fake_player(request: Request) -> PlayerIdentity:
-        return PlayerIdentity(id=uuid.UUID(request.headers["x-test-player"]))
-
-    app.dependency_overrides[current_player] = fake_player
-    try:
-        transport = httpx2.ASGITransport(app=app)
-        async with httpx2.AsyncClient(
-            transport=transport, base_url="http://test"
-        ) as client:
-            r1, r2 = await asyncio.gather(
-                client.post(
-                    "/api/tables/t1/seat",
-                    json={"client_id": "c1", "seat": 3},
-                    headers={"x-test-player": str(p1)},
-                ),
-                client.post(
-                    "/api/tables/t1/seat",
-                    json={"client_id": "c2", "seat": 3},
-                    headers={"x-test-player": str(p2)},
-                ),
-            )
-    finally:
-        app.dependency_overrides.clear()
+    r1, r2 = await asyncio.gather(
+        client.post(
+            "/api/tables/t1/seat",
+            json={"client_id": "c1", "seat": 3},
+            headers=as_player(p1),
+        ),
+        client.post(
+            "/api/tables/t1/seat",
+            json={"client_id": "c2", "seat": 3},
+            headers=as_player(p2),
+        ),
+    )
 
     assert sorted([r1.status_code, r2.status_code]) == [200, 409]
     # Exactly one of the two owns the seat.

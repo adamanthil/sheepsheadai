@@ -83,10 +83,13 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 # A test that blocks this long dumps every thread's traceback to stderr, so a
 # hang names its culprit instead of sitting silent (it does not abort the run).
-faulthandler_timeout = 300
+# Set past the longest test that is not hung: the first program smoke test,
+# which also runs its module's shared setup, takes about 5 minutes on CI.
+faulthandler_timeout = 480
 testpaths = ["sheepshead/tests", "app/server/tests"]
 markers = [
-    "slow: long-running training/architecture tests; deselect with -m 'not slow'",
+    "slow: a test over about 2 s; deselect with -m 'not slow' for the fast loop",
+    "core_agent: derived in sheepshead/tests/conftest.py, not written by hand: the test's imports stay within core and agent, the layers the app may import",
 ]
 
 # Linux (CI, Docker) gets CPU-only torch wheels: the CUDA distribution is

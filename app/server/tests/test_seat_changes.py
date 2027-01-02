@@ -5,13 +5,8 @@ from __future__ import annotations
 import time
 import uuid
 
-import httpx2
-import pytest
-from fastapi import Request
-
 from server.api import auth
 from server.api import tables as tables_api
-from server.api.auth import PlayerIdentity, current_player
 from server.runtime.dealing import new_game_for_table
 from server.runtime.manager import tables
 from server.runtime.models import OwnerState, Table
@@ -24,6 +19,7 @@ from server.runtime.places import (
 )
 from server.runtime.seats import GAME_SEATS
 from server.services.persistence.sessions import hash_token
+from server.tests.clients import as_player
 from server.tests.table_setup import ai_table, sit
 
 
@@ -40,30 +36,13 @@ def _table_in_play() -> tuple[Table, uuid.UUID, uuid.UUID]:
     return table, seated, spectator
 
 
-@pytest.fixture
-async def client(app):
-    def fake_player(request: Request) -> PlayerIdentity:
-        return PlayerIdentity(id=uuid.UUID(request.headers["x-test-player"]))
-
-    app.dependency_overrides[current_player] = fake_player
-    try:
-        transport = httpx2.ASGITransport(app=app)
-        async with httpx2.AsyncClient(transport=transport, base_url="http://test") as c:
-            yield c
-    finally:
-        app.dependency_overrides.clear()
-        for table in tables.tables.values():
-            if table.ai_task:
-                table.ai_task.cancel()
-
-
 async def test_seated_player_cannot_hop_seats_mid_hand(client):
     table, seated, _ = _table_in_play()
 
     r = await client.post(
         "/api/tables/t/seat",
         json={"client_id": "seated", "seat": 4},
-        headers={"x-test-player": str(seated)},
+        headers=as_player(seated),
     )
 
     assert r.status_code == 409
@@ -82,7 +61,7 @@ async def test_waiting_client_can_take_over_their_due_ai_seat_mid_hand(client):
     r = await client.post(
         "/api/tables/t/seat",
         json={"client_id": "spectator", "seat": 1},
-        headers={"x-test-player": str(spectator)},
+        headers=as_player(spectator),
     )
 
     assert r.status_code == 200
@@ -98,7 +77,7 @@ async def test_a_watcher_asks_to_be_dealt_in_before_taking_a_seat(client):
     r = await client.post(
         "/api/tables/t/seat",
         json={"client_id": "spectator", "seat": 4},
-        headers={"x-test-player": str(spectator)},
+        headers=as_player(spectator),
     )
 
     assert (r.status_code, r.json()["detail"]) == (409, "seat_not_open")
@@ -113,7 +92,7 @@ async def test_a_waiting_client_takes_only_the_seat_they_are_due(client):
     r = await client.post(
         "/api/tables/t/seat",
         json={"client_id": "spectator", "seat": 4},
-        headers={"x-test-player": str(spectator)},
+        headers=as_player(spectator),
     )
 
     assert (r.status_code, r.json()["detail"]) == (409, "seat_not_open")
@@ -126,7 +105,7 @@ async def test_unseated_client_cannot_take_human_seat_mid_hand(client):
     r = await client.post(
         "/api/tables/t/seat",
         json={"client_id": "spectator", "seat": 2},
-        headers={"x-test-player": str(spectator)},
+        headers=as_player(spectator),
     )
 
     assert r.status_code == 409
@@ -139,7 +118,7 @@ async def test_timed_out_player_may_only_take_back_their_own_seat(client):
     # The turn timer moved them out of the seat ai4 now holds.
     take_over(table, table.lineup[4], "spectator")
     time_out(table, "spectator")
-    headers = {"x-test-player": str(spectator)}
+    headers = as_player(spectator)
 
     elsewhere = await client.post(
         "/api/tables/t/seat",
@@ -172,7 +151,7 @@ async def test_nobody_else_takes_a_timed_out_players_seat(client):
     r = await client.post(
         "/api/tables/t/seat",
         json={"client_id": "other", "seat": 4},
-        headers={"x-test-player": str(other)},
+        headers=as_player(other),
     )
 
     assert (r.status_code, r.json()["detail"]) == (409, "seat_not_open")
@@ -260,7 +239,7 @@ async def test_unseated_client_cannot_take_another_humans_dealt_seat(client):
     r = await client.post(
         "/api/tables/t/seat",
         json={"client_id": "spectator", "seat": 3},
-        headers={"x-test-player": str(spectator)},
+        headers=as_player(spectator),
     )
 
     assert (r.status_code, r.json()["detail"]) == (409, "seat_not_open")
@@ -275,7 +254,7 @@ async def test_owner_may_take_back_their_human_dealt_seat(client):
     r = await client.post(
         "/api/tables/t/seat",
         json={"client_id": "gone", "seat": 3},
-        headers={"x-test-player": owner.player_id or ""},
+        headers=as_player(owner.player_id),
     )
 
     assert r.status_code == 200
@@ -291,7 +270,7 @@ async def test_timed_out_owner_may_take_back_their_human_dealt_seat(client):
     r = await client.post(
         "/api/tables/t/seat",
         json={"client_id": "seated", "seat": 2},
-        headers={"x-test-player": str(seated)},
+        headers=as_player(seated),
     )
 
     assert r.status_code == 200
@@ -305,7 +284,7 @@ async def test_take_seat_now_ends_the_wait_for_the_next_deal(client):
     r = await client.post(
         "/api/tables/t/seat",
         json={"client_id": "spectator", "seat": 1},
-        headers={"x-test-player": str(spectator)},
+        headers=as_player(spectator),
     )
 
     assert r.status_code == 200
@@ -320,7 +299,7 @@ async def test_asking_for_a_seat_as_the_hand_ends_means_the_next_one(client):
     r = await client.post(
         "/api/tables/t/seat",
         json={"client_id": "spectator", "seat": 4},
-        headers={"x-test-player": str(spectator)},
+        headers=as_player(spectator),
     )
 
     assert r.status_code == 200

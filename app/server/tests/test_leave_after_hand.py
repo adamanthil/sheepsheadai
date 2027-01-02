@@ -5,21 +5,15 @@ from __future__ import annotations
 
 import asyncio
 import json
-import uuid
 
-import httpx2
-import pytest
-from fastapi import Request
-
-from server.api.auth import PlayerIdentity, current_player
-from server.runtime.dealing import new_game_for_table
 from server.runtime.departures import LEFT_WS_CODE
 from server.runtime.lifecycle import finish_hand
 from server.runtime.manager import tables
 from server.runtime.models import ClientConn, Table
 from server.runtime.places import forget
 from server.runtime.table_view import public_table
-from server.tests.table_setup import ai_table, by_seat, sit
+from server.tests.clients import as_player
+from server.tests.table_setup import by_seat, hosted_table, sit
 
 
 class _RecordingSocket:
@@ -41,12 +35,10 @@ def _join(table: Table, cid: str, seat: int | None) -> ClientConn:
 
 
 def _table_in_play() -> Table:
-    table = ai_table("t", "after hand")
-    table.host_client_id = _join(table, "host", seat=5).client_id
-    _join(table, "guest", seat=2)
-    table.game = new_game_for_table(table)
-    table.status = "playing"
-    tables.tables[table.id] = table
+    """The host and guest in play, each with a recording socket."""
+    table = hosted_table("after hand")
+    for conn in table.clients.values():
+        conn.sockets.add(_RecordingSocket())  # type: ignore[arg-type]
     return table
 
 
@@ -54,25 +46,8 @@ def _socket(conn: ClientConn) -> _RecordingSocket:
     return next(iter(conn.sockets))  # type: ignore[return-value]
 
 
-@pytest.fixture
-async def client(app):
-    def fake_player(request: Request) -> PlayerIdentity:
-        return PlayerIdentity(id=uuid.UUID(request.headers["x-test-player"]))
-
-    app.dependency_overrides[current_player] = fake_player
-    try:
-        transport = httpx2.ASGITransport(app=app)
-        async with httpx2.AsyncClient(transport=transport, base_url="http://test") as c:
-            yield c
-    finally:
-        app.dependency_overrides.clear()
-        for table in tables.tables.values():
-            if table.ai_task:
-                table.ai_task.cancel()
-
-
 def _as(conn: ClientConn) -> dict:
-    return {"x-test-player": conn.player_id or ""}
+    return as_player(conn.player_id)
 
 
 async def test_guest_leaves_when_the_hand_ends(client):

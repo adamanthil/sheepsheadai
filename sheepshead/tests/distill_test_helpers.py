@@ -6,13 +6,13 @@ from types import SimpleNamespace
 
 from sheepshead.agent.ppo import PPOAgent
 from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE
-from sheepshead.tests.ppo_test_helpers import seed_all
+from sheepshead.tests.seeding import seed_all
 from sheepshead.training.distill_corpus import play_corpus_game, set_worker_state
 
 ARCH = "perceiver-recall"
 
 
-class ScriptedCommittee:
+class _ScriptedCommittee:
     """ISMCTSTeacher stand-in: deterministic committee replicates with a
     LARGE Q spread (always material under the real shrinkage) favoring the
     lowest-id valid action. Carries the engine config the target builder
@@ -58,7 +58,7 @@ def worker_state(agent, **overrides):
         "p_max": overrides.pop("p_max", 1.0),
     }
     args.update(overrides)
-    set_worker_state(agent, ScriptedCommittee(), args)
+    set_worker_state(agent, _ScriptedCommittee(), args)
     return args
 
 

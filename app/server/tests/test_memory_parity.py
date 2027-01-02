@@ -15,17 +15,15 @@ import copy
 import types
 import uuid
 
-import httpx2
 import pytest
 import torch
-from fastapi import Request
 
-from server.api.auth import PlayerIdentity, current_player
 from server.runtime import ai_loop, turn_timer
 from server.runtime.ai_loop import schedule_ai_turns
 from server.runtime.dealing import new_game_for_table
 from server.runtime.manager import tables
 from server.runtime.views import get_actor_seat
+from server.tests.clients import as_player
 from server.tests.table_setup import ai_table, sit
 from sheepshead.agent.observation import last_trick_observation_for, observation_for
 from sheepshead.agent.ppo import PPOAgent, device
@@ -55,7 +53,7 @@ def _training_replay(agent: PPOAgent, game) -> list[tuple[int, int]]:
 
 
 @pytest.mark.parametrize("arch", ["full", "perceiver-shared-v2"])
-async def test_table_memory_matches_the_training_schedule(app, monkeypatch, arch):
+async def test_table_memory_matches_the_training_schedule(client, monkeypatch, arch):
     torch.manual_seed(0)
     reference = PPOAgent(len(ACTIONS), critic_mode="limited", arch=arch)
     served = copy.deepcopy(reference)
@@ -89,31 +87,23 @@ async def test_table_memory_matches_the_training_schedule(app, monkeypatch, arch
     )
     monkeypatch.setattr(turn_timer, "turn_timeout_seconds", lambda: 3600.0)
 
-    def fake_player(request: Request) -> PlayerIdentity:
-        return PlayerIdentity(id=uuid.UUID(request.headers["x-test-player"]))
-
-    app.dependency_overrides[current_player] = fake_player
     try:
-        async with httpx2.AsyncClient(
-            transport=httpx2.ASGITransport(app=app), base_url="http://test"
-        ) as client:
-            schedule_ai_turns(table)
-            for seat, action in moves:
-                if table.ai_task:
-                    await table.ai_task  # the AIs play up to the next human
-                if seat not in HUMAN_SEATS:
-                    continue
-                assert get_actor_seat(table) == seat
-                r = await client.post(
-                    "/api/tables/parity/action",
-                    json={"client_id": f"h{seat}", "action_id": action},
-                    headers={"x-test-player": str(players[seat])},
-                )
-                assert r.status_code == 200, r.text
+        schedule_ai_turns(table)
+        for seat, action in moves:
             if table.ai_task:
-                await table.ai_task
+                await table.ai_task  # the AIs play up to the next human
+            if seat not in HUMAN_SEATS:
+                continue
+            assert get_actor_seat(table) == seat
+            r = await client.post(
+                "/api/tables/parity/action",
+                json={"client_id": f"h{seat}", "action_id": action},
+                headers=as_player(players[seat]),
+            )
+            assert r.status_code == 200, r.text
+        if table.ai_task:
+            await table.ai_task
     finally:
-        app.dependency_overrides.clear()
         turn_timer.cancel_turn_timer(table)
 
     assert table.game is not None and table.game.is_done()

@@ -6,19 +6,13 @@ import json
 import time
 import uuid
 
-import httpx2
-import pytest
-from fastapi import Request
-
 from server.api import auth
 from server.api import tables as tables_api
-from server.api.auth import PlayerIdentity, current_player
-from server.runtime.dealing import new_game_for_table
-from server.runtime.manager import tables
-from server.runtime.models import ClientConn, OwnerState, Table
+from server.runtime.models import ClientConn, OwnerState
 from server.runtime.places import step_away
 from server.services.persistence.sessions import hash_token
-from server.tests.table_setup import ai_table, sit
+from server.tests.clients import as_player
+from server.tests.table_setup import hosted_table
 
 
 class _RecordingSocket:
@@ -33,44 +27,12 @@ class _RecordingSocket:
         self.closed_with = code
 
 
-def _join(table: Table, cid: str, seat: int | None) -> ClientConn:
-    return sit(table, seat, cid)
-
-
-def _table_in_play() -> Table:
-    table = ai_table("t", "kick")
-    host = _join(table, "host", seat=5)
-    table.host_client_id = host.client_id
-    _join(table, "pest", seat=2)
-    table.game = new_game_for_table(table)
-    table.status = "playing"
-    tables.tables[table.id] = table
-    return table
-
-
-@pytest.fixture
-async def client(app):
-    def fake_player(request: Request) -> PlayerIdentity:
-        return PlayerIdentity(id=uuid.UUID(request.headers["x-test-player"]))
-
-    app.dependency_overrides[current_player] = fake_player
-    try:
-        transport = httpx2.ASGITransport(app=app)
-        async with httpx2.AsyncClient(transport=transport, base_url="http://test") as c:
-            yield c
-    finally:
-        app.dependency_overrides.clear()
-        for table in tables.tables.values():
-            if table.ai_task:
-                table.ai_task.cancel()
-
-
 def _as(conn: ClientConn) -> dict:
-    return {"x-test-player": conn.player_id or ""}
+    return as_player(conn.player_id)
 
 
 async def test_host_removes_a_seated_player(client):
-    table = _table_in_play()
+    table = hosted_table("kick", guest="pest")
     host, pest = table.clients["host"], table.clients["pest"]
     ws = _RecordingSocket()
     pest.sockets.add(ws)  # type: ignore[arg-type]
@@ -94,7 +56,7 @@ async def test_host_removes_a_seated_player(client):
 
 
 async def test_only_the_host_can_remove(client):
-    table = _table_in_play()
+    table = hosted_table("kick", guest="pest")
     pest = table.clients["pest"]
 
     r = await client.post(
@@ -108,7 +70,7 @@ async def test_only_the_host_can_remove(client):
 
 
 async def test_host_cannot_remove_themselves(client):
-    table = _table_in_play()
+    table = hosted_table("kick", guest="pest")
 
     r = await client.post(
         "/api/tables/t/kick",
@@ -122,7 +84,7 @@ async def test_host_cannot_remove_themselves(client):
 async def test_removed_player_cannot_rejoin(client, monkeypatch):
     # The ban is checked before the join touches the database.
     monkeypatch.setattr(tables_api, "get_db_pool", lambda: object())
-    table = _table_in_play()
+    table = hosted_table("kick", guest="pest")
     banned = str(uuid.uuid4())
     table.banned_player_ids.add(banned)
     # Their session token resolves from the auth cache, so no DB is needed.
@@ -139,7 +101,7 @@ async def test_removed_player_cannot_rejoin(client, monkeypatch):
 
 
 async def test_removing_an_away_player_excuses_the_seat_their_ai_holds(client):
-    table = _table_in_play()
+    table = hosted_table("kick", guest="pest")
     pest = table.clients["pest"]
     # They disconnected; their seat's AI plays it for them.
     step_away(table, pest.client_id, OwnerState.DROPPED)

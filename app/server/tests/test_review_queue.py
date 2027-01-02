@@ -19,8 +19,8 @@ from server.services.hand_review import ReplayError
 from server.services.persistence import accounts as accounts_db
 from server.services.persistence import reviews as reviews_db
 from server.services.persistence.reviews import MAX_ATTEMPTS
+from server.tests.played_hands import play_hand
 from server.tests.table_setup import sit
-from server.tests.test_hand_history import _play_hand
 from sheepshead.agent.ppo import PPOAgent
 from sheepshead.game import ACTIONS, PARTNER_BY_CALLED_ACE, Game
 
@@ -71,7 +71,7 @@ async def _queued(pool, player_id: uuid.UUID) -> reviews_db.QueuedSeat:
 
 async def _guest_then_registered(pool, seed: int = 0) -> uuid.UUID:
     """Play a hand as guests, then register seat 1's player."""
-    _, players = await _play_hand(pool, seed, PARTNER_BY_CALLED_ACE)
+    _, players = await play_hand(pool, seed, PARTNER_BY_CALLED_ACE)
     await _register(pool, players[1])
     await reviews_db.enqueue_player(pool, players[1])
     return players[1]
@@ -87,7 +87,7 @@ async def test_a_finished_hand_queues_only_registered_seats(db_app):
     await ensure_player(pool, registered, None)
     await _register(pool, registered)
 
-    _, players = await _play_hand(
+    _, players = await play_hand(
         pool, 0, PARTNER_BY_CALLED_ACE, seat_players={1: registered}
     )
 
@@ -101,8 +101,8 @@ async def test_a_finished_hand_queues_only_registered_seats(db_app):
 @needs_db
 async def test_registering_queues_the_hands_already_played(db_app):
     _, pool = db_app
-    _, players = await _play_hand(pool, 0, PARTNER_BY_CALLED_ACE)
-    _, more = await _play_hand(
+    _, players = await play_hand(pool, 0, PARTNER_BY_CALLED_ACE)
+    _, more = await play_hand(
         pool, 1, PARTNER_BY_CALLED_ACE, seat_players={3: players[1]}
     )
     assert await _review_rows(pool, players[1]) == []
@@ -159,8 +159,8 @@ async def test_the_worker_stores_a_review_under_its_model(db_app, agent):
 @needs_db
 async def test_the_worker_takes_the_newest_hand_first(db_app):
     _, pool = db_app
-    _, players = await _play_hand(pool, 0, PARTNER_BY_CALLED_ACE)
-    await _play_hand(pool, 1, PARTNER_BY_CALLED_ACE, seat_players={2: players[1]})
+    _, players = await play_hand(pool, 0, PARTNER_BY_CALLED_ACE)
+    await play_hand(pool, 1, PARTNER_BY_CALLED_ACE, seat_players={2: players[1]})
     await _register(pool, players[1])
     await reviews_db.enqueue_player(pool, players[1])
 

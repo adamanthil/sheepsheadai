@@ -481,7 +481,8 @@ def h2h_duplicate(
     ``workers``: deals are independent deterministic games, so they are
     sharded across processes (spawn, one torch thread each) and merged in
     deal order — bit-identical to the serial loop (verified by
-    tests/test_h2h_parallel.py). None = os.cpu_count() - 2; 1 = serial.
+    sheepshead/tests/eval/test_h2h_parallel.py). None = os.cpu_count() - 2;
+    1 = serial.
     """
     import random as _random
 

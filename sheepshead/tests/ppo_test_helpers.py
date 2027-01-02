@@ -6,21 +6,11 @@ seats); ``prepare_minibatch_inputs`` mirrors update()'s preprocessing so
 the minibatch builders can be tested on realistic events.
 """
 
-import random
 from types import SimpleNamespace
-
-import numpy as np
-import torch
 
 from sheepshead.agent.ppo import PPOAgent
 from sheepshead.game import PARTNER_BY_CALLED_ACE, PARTNER_BY_JD
 from sheepshead.rl import pfsp_runtime
-
-
-def seed_all(seed: int) -> None:
-    random.seed(seed)
-    np.random.seed(seed)
-    torch.manual_seed(seed)
 
 
 def play_episodes(agent: PPOAgent, n: int, collect_oracle: bool, seed0: int) -> None:

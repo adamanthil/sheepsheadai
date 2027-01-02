@@ -34,8 +34,9 @@ The frontend's own settings are in `app/web/.env.example`.
 
 ```bash
 uv run pytest                                   # both Python suites
-uv run pytest sheepshead/tests                  # training suite (~2 min)
-uv run pytest sheepshead/tests -m "not slow"    # fast subset (~15 s)
+uv run pytest sheepshead/tests                  # training suite (~12 min)
+uv run pytest sheepshead/tests -m "not slow"    # fast subset (~1 min)
+uv run pytest sheepshead/tests -m core_agent    # the layers the app imports (~10 s)
 uv run pytest app/server/tests                  # server suite, no database needed
 ```
 
@@ -67,8 +68,8 @@ uv run python -m sheepshead.devtools.check_goldens
 
 A commit that changes outputs on purpose says so with a
 `Changes-Network-Outputs:` trailer. See
-[sheepshead/tests/README.md](../sheepshead/tests/README.md) for the suite map
-and the trailer format.
+[sheepshead/tests/README.md](../sheepshead/tests/README.md) for the suite's
+layout and the trailer format.
 
 ## Generated API types
 
@@ -132,11 +133,12 @@ hooks skip when `node_modules` is missing.
 |---|---|
 | `lint` | the prek hooks over the whole tree |
 | `server` | server tests against Postgres, schema drift |
-| `training` | the full training suite |
+| `training-core-agent` | the model manifest's shape; the training suite's `core_agent` tests |
+| `training` | the rest of the training suite: the model-building pipeline |
 | `goldens` | bit-exact network and search outputs against the previous commit |
 | `web` | generated-type drift, typecheck, eslint, prettier, Vitest, build |
 | `e2e` | Playwright against the real API, web build and Postgres |
-| `images` | builds the production images; `main` only, after every job above passes |
+| `images` | builds the production images; `main` only, after every job above but `training` passes |
 | `deploy` | deploys the images; only when `DEPLOY_ENABLED` is set |
 
 Deployment is covered in [deploy.md](deploy.md).
