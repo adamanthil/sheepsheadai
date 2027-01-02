@@ -79,6 +79,41 @@ class StubAgent:
 
 
 @pytest.fixture
+async def client(app):
+    """An async client on the hermetic app whose caller is the player its
+    request names with ``clients.as_player``, so no session is needed.
+    Tables' AI turns still running afterwards are cancelled."""
+    from server.api.auth import current_player
+    from server.runtime.manager import tables
+    from server.tests.clients import asgi_client, header_player
+
+    app.dependency_overrides[current_player] = header_player
+    try:
+        async with asgi_client(app, "http://test") as c:
+            yield c
+    finally:
+        app.dependency_overrides.clear()
+        for table in tables.tables.values():
+            if table.ai_task:
+                table.ai_task.cancel()
+
+
+@pytest.fixture
+def stub_deal_flow(monkeypatch):
+    """Deal hands without a database, a model or the AI turn loop."""
+    from server.runtime import deal_flow, dealing
+
+    async def noop(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(deal_flow, "get_db_pool", lambda: object())
+    monkeypatch.setattr(deal_flow, "ensure_game_table", noop)
+    monkeypatch.setattr(deal_flow, "persist_started_game", noop)
+    monkeypatch.setattr(deal_flow, "schedule_ai_turns", lambda *a, **k: None)
+    monkeypatch.setattr(dealing, "build_table_agent", lambda s: object())
+
+
+@pytest.fixture
 async def db_app(app, monkeypatch):
     """The hermetic app fixture, but with a live pool wired to TEST_DATABASE_URL
     (httpx2's ASGITransport does not run the lifespan, so do its DB work here)."""

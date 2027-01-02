@@ -4,16 +4,13 @@ that carry on as people come and go."""
 
 from __future__ import annotations
 
-import uuid
 from types import SimpleNamespace
 
 import httpx2
 import pytest
-from fastapi import Request
 
 import server.runtime.dealing as dealing
 import server.runtime.seating as seating
-from server.api.auth import PlayerIdentity, current_player
 from server.runtime.manager import tables
 from server.runtime.models import OwnerState, Table
 from server.runtime.next_deal import pass_the_deal, seat_first_deal
@@ -28,6 +25,7 @@ from server.runtime.places import (
 from server.runtime.scores import assign_score_columns
 from server.runtime.table_view import place_state, public_table
 from server.runtime.views import record_hand_result
+from server.tests.clients import as_player
 from server.tests.table_setup import ai_table, wait_for_place
 from sheepshead.game import turns
 
@@ -320,25 +318,11 @@ async def test_a_disconnect_while_sitting_out_marks_the_place_away(monkeypatch):
     assert notices == []  # no seat changed hands
 
 
-@pytest.fixture
-async def client(app):
-    def fake_player(request: Request) -> PlayerIdentity:
-        return PlayerIdentity(id=uuid.UUID(request.headers["x-test-player"]))
-
-    app.dependency_overrides[current_player] = fake_player
-    try:
-        transport = httpx2.ASGITransport(app=app)
-        async with httpx2.AsyncClient(transport=transport, base_url="http://test") as c:
-            yield c
-    finally:
-        app.dependency_overrides.clear()
-
-
 async def _resize(client, table: Table, cid: str, size: int) -> httpx2.Response:
     return await client.post(
         f"/api/tables/{table.id}/size",
         json={"client_id": cid, "size": size},
-        headers={"x-test-player": table.clients[cid].player_id or ""},
+        headers=as_player(table.clients[cid].player_id),
     )
 
 

@@ -6,18 +6,14 @@ import json
 import time
 import uuid
 
-import httpx2
-import pytest
-from fastapi import Request
-
 from server.api import auth
 from server.api import tables as tables_api
-from server.api.auth import PlayerIdentity, current_player
 from server.runtime.dealing import new_game_for_table
 from server.runtime.manager import tables
 from server.runtime.models import ClientConn, OwnerState, Table
 from server.runtime.places import step_away
 from server.services.persistence.sessions import hash_token
+from server.tests.clients import as_player
 from server.tests.table_setup import ai_table, sit
 
 
@@ -48,25 +44,8 @@ def _table_in_play() -> Table:
     return table
 
 
-@pytest.fixture
-async def client(app):
-    def fake_player(request: Request) -> PlayerIdentity:
-        return PlayerIdentity(id=uuid.UUID(request.headers["x-test-player"]))
-
-    app.dependency_overrides[current_player] = fake_player
-    try:
-        transport = httpx2.ASGITransport(app=app)
-        async with httpx2.AsyncClient(transport=transport, base_url="http://test") as c:
-            yield c
-    finally:
-        app.dependency_overrides.clear()
-        for table in tables.tables.values():
-            if table.ai_task:
-                table.ai_task.cancel()
-
-
 def _as(conn: ClientConn) -> dict:
-    return {"x-test-player": conn.player_id or ""}
+    return as_player(conn.player_id)
 
 
 async def test_host_removes_a_seated_player(client):

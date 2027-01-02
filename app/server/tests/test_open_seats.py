@@ -5,13 +5,9 @@ from __future__ import annotations
 
 import uuid
 
-import httpx2
-import pytest
-from fastapi import Request
-
-from server.api.auth import PlayerIdentity, current_player
 from server.runtime.manager import TableManager, tables
 from server.runtime.seats import GAME_SEATS
+from server.tests.clients import as_player
 from server.tests.table_setup import sit
 
 
@@ -29,20 +25,6 @@ async def test_new_table_opens_with_an_ai_in_every_seat():
     ]
 
 
-@pytest.fixture
-async def client(app):
-    def fake_player(request: Request) -> PlayerIdentity:
-        return PlayerIdentity(id=uuid.UUID(request.headers["x-test-player"]))
-
-    app.dependency_overrides[current_player] = fake_player
-    try:
-        transport = httpx2.ASGITransport(app=app)
-        async with httpx2.AsyncClient(transport=transport, base_url="http://test") as c:
-            yield c
-    finally:
-        app.dependency_overrides.clear()
-
-
 async def test_moving_seats_hands_the_old_seat_back_to_its_ai(client):
     table = await tables.create_table("move", {})
     player = uuid.uuid4()
@@ -52,7 +34,7 @@ async def test_moving_seats_hands_the_old_seat_back_to_its_ai(client):
     r = await client.post(
         f"/api/tables/{table.id}/seat",
         json={"client_id": "p", "seat": 1},
-        headers={"x-test-player": str(player)},
+        headers=as_player(player),
     )
 
     assert r.status_code == 200

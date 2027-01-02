@@ -35,7 +35,7 @@ def outbox(monkeypatch):
 
 
 @pytest.fixture
-async def client(db_app):
+async def db_client(db_app):
     app, _ = db_app
     transport = httpx2.ASGITransport(app=app)
     async with httpx2.AsyncClient(transport=transport, base_url="http://test") as c:
@@ -57,15 +57,15 @@ async def _emailed_token(outbox: list[dict]) -> str:
     return outbox[-1]["text"].split("#token=")[1].split()[0]
 
 
-async def _guest(client) -> tuple[str, str]:
+async def _guest(db_client) -> tuple[str, str]:
     """Join a table as a guest; returns (player_id, session token)."""
-    created = await client.post("/api/tables", json={"name": "acct"})
-    joined = await client.post(
+    created = await db_client.post("/api/tables", json={"name": "acct"})
+    joined = await db_client.post(
         f"/api/tables/{created.json()['id']}/join",
         json={"display_name": "Guesty", "host_key": created.json()["host_key"]},
     )
     j = joined.json()
-    await client.patch(
+    await db_client.patch(
         f"/api/players/{j['player_id']}",
         json={"name": "Guesty"},
         headers=_bearer(j["session_token"]),
@@ -73,11 +73,11 @@ async def _guest(client) -> tuple[str, str]:
     return j["player_id"], j["session_token"]
 
 
-async def test_register_upgrades_the_guest_in_place_then_verifies(client, outbox):
-    player_id, token = await _guest(client)
+async def test_register_upgrades_the_guest_in_place_then_verifies(db_client, outbox):
+    player_id, token = await _guest(db_client)
     username, email = _fresh()
 
-    r = await client.post(
+    r = await db_client.post(
         "/api/account/register",
         json={"username": username, "email": email.upper(), "password": "hunter22!"},
         headers=_bearer(token),
@@ -99,49 +99,49 @@ async def test_register_upgrades_the_guest_in_place_then_verifies(client, outbox
 
     verify_token = await _emailed_token(outbox)
     assert outbox[-1]["to"] == email
-    r = await client.post("/api/account/verify", json={"token": verify_token})
+    r = await db_client.post("/api/account/verify", json={"token": verify_token})
     assert r.status_code == 200
     assert r.json()["email_verified"] is True
     # Single use.
-    r = await client.post("/api/account/verify", json={"token": verify_token})
+    r = await db_client.post("/api/account/verify", json={"token": verify_token})
     assert r.status_code == 400
 
-    me = (await client.get("/api/account/me", headers=_bearer(token))).json()
+    me = (await db_client.get("/api/account/me", headers=_bearer(token))).json()
     assert me["player_id"] == player_id
     assert me["account"]["email_verified"] is True
 
 
-async def test_register_without_identity_mints_one(client, outbox):
+async def test_register_without_identity_mints_one(db_client, outbox):
     username, email = _fresh()
-    r = await client.post(
+    r = await db_client.post(
         "/api/account/register",
         json={"username": username, "email": email, "password": "hunter22!"},
     )
     assert r.status_code == 201
     token = r.json()["session_token"]
     assert token
-    me = (await client.get("/api/account/me", headers=_bearer(token))).json()
+    me = (await db_client.get("/api/account/me", headers=_bearer(token))).json()
     assert me["account"]["username"] == username
 
 
-async def test_register_conflicts(client, outbox):
-    player_id, token = await _guest(client)
+async def test_register_conflicts(db_client, outbox):
+    player_id, token = await _guest(db_client)
     username, email = _fresh()
-    ok = await client.post(
+    ok = await db_client.post(
         "/api/account/register",
         json={"username": username, "email": email, "password": "hunter22!"},
         headers=_bearer(token),
     )
     assert ok.status_code == 201
 
-    again = await client.post(
+    again = await db_client.post(
         "/api/account/register",
         json={"username": _fresh()[0], "email": _fresh()[1], "password": "hunter22!"},
         headers=_bearer(token),
     )
     assert again.json()["detail"] == "already_registered"
 
-    same_name = await client.post(
+    same_name = await db_client.post(
         "/api/account/register",
         json={"username": username.upper(), "email": _fresh()[1], "password": "x" * 8},
     )
@@ -150,7 +150,7 @@ async def test_register_conflicts(client, outbox):
         "username_taken",
     )
 
-    same_email = await client.post(
+    same_email = await db_client.post(
         "/api/account/register",
         json={"username": _fresh()[0], "email": email, "password": "x" * 8},
     )
@@ -159,28 +159,28 @@ async def test_register_conflicts(client, outbox):
         "email_taken",
     )
 
-    avail = await client.get(
+    avail = await db_client.get(
         "/api/account/username-available", params={"u": username.lower()}
     )
     assert avail.json() == {"available": False}
-    avail = await client.get(
+    avail = await db_client.get(
         "/api/account/username-available", params={"u": _fresh()[0]}
     )
     assert avail.json() == {"available": True}
 
 
-async def test_login_by_email_or_username_on_another_device(client, outbox, db_app):
+async def test_login_by_email_or_username_on_another_device(db_client, outbox, db_app):
     _, pool = db_app
-    player_id, token = await _guest(client)
+    player_id, token = await _guest(db_client)
     username, email = _fresh()
-    await client.post(
+    await db_client.post(
         "/api/account/register",
         json={"username": username, "email": email, "password": "hunter22!"},
         headers=_bearer(token),
     )
 
     for login in (email.upper(), username.lower()):
-        r = await client.post(
+        r = await db_client.post(
             "/api/account/login", json={"login": login, "password": "hunter22!"}
         )
         assert r.status_code == 200, login
@@ -195,10 +195,10 @@ async def test_login_by_email_or_username_on_another_device(client, outbox, db_a
     )
     assert last_ip == "127.0.0.1"
 
-    wrong = await client.post(
+    wrong = await db_client.post(
         "/api/account/login", json={"login": username, "password": "wrong-pass"}
     )
-    unknown = await client.post(
+    unknown = await db_client.post(
         "/api/account/login",
         json={"login": _fresh()[1], "password": "hunter22!"},
     )
@@ -206,79 +206,81 @@ async def test_login_by_email_or_username_on_another_device(client, outbox, db_a
     assert wrong.json() == unknown.json() == {"detail": "invalid_credentials"}
 
 
-async def test_logout_ends_only_that_session(client, outbox):
-    _, guest_token = await _guest(client)
+async def test_logout_ends_only_that_session(db_client, outbox):
+    _, guest_token = await _guest(db_client)
     username, email = _fresh()
-    await client.post(
+    await db_client.post(
         "/api/account/register",
         json={"username": username, "email": email, "password": "hunter22!"},
         headers=_bearer(guest_token),
     )
-    login = await client.post(
+    login = await db_client.post(
         "/api/account/login", json={"login": username, "password": "hunter22!"}
     )
     other_device = login.json()["session_token"]
     assert (
-        await client.get("/api/account/me", headers=_bearer(other_device))
+        await db_client.get("/api/account/me", headers=_bearer(other_device))
     ).status_code == 200
 
-    r = await client.post("/api/account/logout", headers=_bearer(other_device))
+    r = await db_client.post("/api/account/logout", headers=_bearer(other_device))
     assert r.status_code == 200
 
     assert (
-        await client.get("/api/account/me", headers=_bearer(other_device))
+        await db_client.get("/api/account/me", headers=_bearer(other_device))
     ).status_code == 401
     assert (
-        await client.get("/api/account/me", headers=_bearer(guest_token))
+        await db_client.get("/api/account/me", headers=_bearer(guest_token))
     ).status_code == 200
 
 
-async def test_resend_verification(client, outbox):
-    _, token = await _guest(client)
-    none = await client.post("/api/account/resend-verification", headers=_bearer(token))
+async def test_resend_verification(db_client, outbox):
+    _, token = await _guest(db_client)
+    none = await db_client.post(
+        "/api/account/resend-verification", headers=_bearer(token)
+    )
     assert none.json()["detail"] == "no_account"
 
     username, email = _fresh()
-    await client.post(
+    await db_client.post(
         "/api/account/register",
         json={"username": username, "email": email, "password": "hunter22!"},
         headers=_bearer(token),
     )
     first = await _emailed_token(outbox)
-    r = await client.post("/api/account/resend-verification", headers=_bearer(token))
+    r = await db_client.post("/api/account/resend-verification", headers=_bearer(token))
     assert r.status_code == 200
     second = await _emailed_token(outbox)
     assert second != first
 
-    await client.post("/api/account/verify", json={"token": second})
-    r = await client.post("/api/account/resend-verification", headers=_bearer(token))
+    await db_client.post("/api/account/verify", json={"token": second})
+    r = await db_client.post("/api/account/resend-verification", headers=_bearer(token))
     assert r.json()["detail"] == "already_verified"
 
 
-async def test_password_reset_signs_out_everywhere(client, outbox):
-    _, guest_token = await _guest(client)
+async def test_password_reset_signs_out_everywhere(db_client, outbox):
+    _, guest_token = await _guest(db_client)
     username, email = _fresh()
-    await client.post(
+    await db_client.post(
         "/api/account/register",
         json={"username": username, "email": email, "password": "hunter22!"},
         headers=_bearer(guest_token),
     )
-    login = await client.post(
+    login = await db_client.post(
         "/api/account/login", json={"login": email, "password": "hunter22!"}
     )
     other_device = login.json()["session_token"]
     # Prime the auth cache so the reset has to evict, not just delete.
     assert (
-        await client.get("/api/account/me", headers=_bearer(other_device))
+        await db_client.get("/api/account/me", headers=_bearer(other_device))
     ).status_code == 200
 
     # Unknown addresses get the same answer and no email.
     sent_before = len(outbox)
-    r = await client.post("/api/account/forgot", json={"email": _fresh()[1]})
+    r = await db_client.post("/api/account/forgot", json={"email": _fresh()[1]})
     await asyncio.sleep(0)
     assert r.status_code == 202 and len(outbox) == sent_before
 
-    r = await client.post("/api/account/forgot", json={"email": email.upper()})
+    r = await db_client.post("/api/account/forgot", json={"email": email.upper()})
     assert r.status_code == 202
     for _ in range(5):  # the lookup itself runs in the background
         await asyncio.sleep(0.02)
@@ -286,7 +288,7 @@ async def test_password_reset_signs_out_everywhere(client, outbox):
             break
     reset_token = await _emailed_token(outbox)
 
-    r = await client.post(
+    r = await db_client.post(
         "/api/account/reset", json={"token": reset_token, "password": "new-pass-99"}
     )
     assert r.status_code == 200, r.text
@@ -296,35 +298,35 @@ async def test_password_reset_signs_out_everywhere(client, outbox):
 
     for old in (guest_token, other_device):
         assert (
-            await client.get("/api/account/me", headers=_bearer(old))
+            await db_client.get("/api/account/me", headers=_bearer(old))
         ).status_code == 401
     assert (
-        await client.get("/api/account/me", headers=_bearer(fresh_token))
+        await db_client.get("/api/account/me", headers=_bearer(fresh_token))
     ).status_code == 200
 
-    old_pw = await client.post(
+    old_pw = await db_client.post(
         "/api/account/login", json={"login": email, "password": "hunter22!"}
     )
-    new_pw = await client.post(
+    new_pw = await db_client.post(
         "/api/account/login", json={"login": email, "password": "new-pass-99"}
     )
     assert (old_pw.status_code, new_pw.status_code) == (401, 200)
 
-    again = await client.post(
+    again = await db_client.post(
         "/api/account/reset", json={"token": reset_token, "password": "another-1"}
     )
     assert again.status_code == 400
 
 
-async def test_badge_shows_only_once_verified_and_without_rejoin(client, outbox):
+async def test_badge_shows_only_once_verified_and_without_rejoin(db_client, outbox):
     from server.runtime.manager import tables
     from server.runtime.table_view import public_table
     from server.tests.table_setup import by_seat
 
-    created = await client.post("/api/tables", json={"name": "badge"})
+    created = await db_client.post("/api/tables", json={"name": "badge"})
     table_id = created.json()["id"]
     joined = (
-        await client.post(
+        await db_client.post(
             f"/api/tables/{table_id}/join",
             json={"display_name": "Bea", "host_key": created.json()["host_key"]},
         )
@@ -339,13 +341,13 @@ async def test_badge_shows_only_once_verified_and_without_rejoin(client, outbox)
     assert joined["table"]["hostAccount"] is None
 
     username, email = _fresh()
-    await client.post(
+    await db_client.post(
         "/api/account/register",
         json={"username": username, "email": email, "password": "hunter22!"},
         headers=_bearer(token),
     )
     # Unverified: no badge, even on a fresh join.
-    again = await client.post(
+    again = await db_client.post(
         f"/api/tables/{table_id}/join",
         json={"display_name": "Bea"},
         headers=_bearer(token),
@@ -353,7 +355,7 @@ async def test_badge_shows_only_once_verified_and_without_rejoin(client, outbox)
     assert by_seat(again.json()["table"], "account")[seat] is None
     assert again.json()["table"]["hostAccount"] is None
 
-    await client.post(
+    await db_client.post(
         "/api/account/verify", json={"token": await _emailed_token(outbox)}
     )
     table = public_table(tables.get_table(table_id))
@@ -366,37 +368,37 @@ async def test_badge_shows_only_once_verified_and_without_rejoin(client, outbox)
     assert all(p["account"] is None for p in table["places"] if p["isAI"])
 
 
-async def test_password_change_keeps_this_session_and_ends_the_rest(client, outbox):
-    _, this_device = await _guest(client)
+async def test_password_change_keeps_this_session_and_ends_the_rest(db_client, outbox):
+    _, this_device = await _guest(db_client)
     username, email = _fresh()
-    await client.post(
+    await db_client.post(
         "/api/account/register",
         json={"username": username, "email": email, "password": "hunter22!"},
         headers=_bearer(this_device),
     )
-    login = await client.post(
+    login = await db_client.post(
         "/api/account/login", json={"login": username, "password": "hunter22!"}
     )
     other_device = login.json()["session_token"]
     # Prime the auth cache so the change has to evict, not just delete.
     assert (
-        await client.get("/api/account/me", headers=_bearer(other_device))
+        await db_client.get("/api/account/me", headers=_bearer(other_device))
     ).status_code == 200
 
-    wrong = await client.post(
+    wrong = await db_client.post(
         "/api/account/password",
         json={"current_password": "not-it-000", "new_password": "new-pass-99"},
         headers=_bearer(this_device),
     )
     assert (wrong.status_code, wrong.json()["detail"]) == (403, "invalid_credentials")
-    weak = await client.post(
+    weak = await db_client.post(
         "/api/account/password",
         json={"current_password": "hunter22!", "new_password": "short"},
         headers=_bearer(this_device),
     )
     assert weak.status_code == 422
 
-    r = await client.post(
+    r = await db_client.post(
         "/api/account/password",
         json={"current_password": "hunter22!", "new_password": "new-pass-99"},
         headers=_bearer(this_device),
@@ -404,24 +406,24 @@ async def test_password_change_keeps_this_session_and_ends_the_rest(client, outb
     assert r.status_code == 200, r.text
 
     assert (
-        await client.get("/api/account/me", headers=_bearer(this_device))
+        await db_client.get("/api/account/me", headers=_bearer(this_device))
     ).status_code == 200
     assert (
-        await client.get("/api/account/me", headers=_bearer(other_device))
+        await db_client.get("/api/account/me", headers=_bearer(other_device))
     ).status_code == 401
-    old_pw = await client.post(
+    old_pw = await db_client.post(
         "/api/account/login", json={"login": email, "password": "hunter22!"}
     )
-    new_pw = await client.post(
+    new_pw = await db_client.post(
         "/api/account/login", json={"login": email, "password": "new-pass-99"}
     )
     assert (old_pw.status_code, new_pw.status_code) == (401, 200)
 
 
-async def test_password_change_needs_an_account(client):
-    _, guest_token = await _guest(client)
+async def test_password_change_needs_an_account(db_client):
+    _, guest_token = await _guest(db_client)
 
-    r = await client.post(
+    r = await db_client.post(
         "/api/account/password",
         json={"current_password": "whatever-1", "new_password": "new-pass-99"},
         headers=_bearer(guest_token),

@@ -7,11 +7,8 @@ import asyncio
 import uuid
 from contextlib import asynccontextmanager
 
-import httpx2
 import pytest
-from fastapi import Request
 
-from server.api.auth import PlayerIdentity, current_player
 from server.runtime import ai_loop, lifecycle
 from server.runtime.ai_loop import schedule_ai_turns
 from server.runtime.dealing import new_game_for_table
@@ -20,6 +17,7 @@ from server.runtime.models import Table
 from server.runtime.places import forget
 from server.runtime.settle import settle_hand
 from server.services.persistence import games as games_hooks
+from server.tests.clients import as_player
 from server.tests.recording_pool import RecordingConn, RecordingPool
 from server.tests.table_setup import ai_table, sit
 from sheepshead.game import ACTION_IDS
@@ -143,20 +141,6 @@ async def test_drain_settles_every_live_hand_excusing_everyone(pool):
         assert counters[gp_id][0] > 0 and counters[gp_id][1] == counters[gp_id][0]
 
 
-@pytest.fixture
-async def client(app):
-    def fake_player(request: Request) -> PlayerIdentity:
-        return PlayerIdentity(id=uuid.UUID(request.headers["x-test-player"]))
-
-    app.dependency_overrides[current_player] = fake_player
-    try:
-        transport = httpx2.ASGITransport(app=app)
-        async with httpx2.AsyncClient(transport=transport, base_url="http://test") as c:
-            yield c
-    finally:
-        app.dependency_overrides.clear()
-
-
 async def test_host_close_settles_the_hand_charging_only_the_host(client, pool):
     table = _table_in_play()
     host = table.clients["h2"]
@@ -164,7 +148,7 @@ async def test_host_close_settles_the_hand_charging_only_the_host(client, pool):
     r = await client.post(
         "/api/tables/t/close",
         json={"client_id": "h2"},
-        headers={"x-test-player": host.player_id or ""},
+        headers=as_player(host.player_id),
     )
 
     assert r.status_code == 200, r.text
@@ -182,7 +166,7 @@ async def test_no_move_is_accepted_while_a_hand_settles(client, pool):
     r = await client.post(
         "/api/tables/t/action",
         json={"client_id": "h2", "action_id": ACTION_IDS["PASS"]},
-        headers={"x-test-player": conn.player_id or ""},
+        headers=as_player(conn.player_id),
     )
 
     assert (r.status_code, r.json()["detail"]) == (409, "table_closing")
